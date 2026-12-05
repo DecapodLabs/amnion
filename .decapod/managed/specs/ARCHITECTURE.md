@@ -1,11 +1,11 @@
 # Architecture
 
 ## Direction
-Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.2.0, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases.
+Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.0, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases.
 
 ## Current Facts
-- Single-crate Cargo package (`Cargo.toml`, version `0.2.0`, `rust-version = "1.90"`).
-- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI, and enriches read-only from Decapod.
+- Single-crate Cargo package (`Cargo.toml`, version `0.3.0`, `rust-version = "1.90"`).
+- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI, enriches read-only from Decapod, binds contextual requests with `selection.context.v1`, aggregates a bounded portfolio `AttentionInbox`, and verifies canonical `ActionReceiptAck` receipts in `ReceiptAckLedger`.
 
 ## Topology
 ```mermaid
@@ -33,7 +33,7 @@ flowchart LR
 - Distributed both standalone (`cargo install` / GitHub release binary) and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
 
 ## Data and Contracts
-- Inbound `pincher.host.v1` envelopes (`src/events.rs`), reconciled `amnion.projection.v1` JSON snapshot (`src/projection.rs`), receipt-backed `ActionReceipt` (`src/actions.rs`), and ephemeral UI preferences (`~/.cache/amnion/ui-state.json`).
+- Inbound `pincher.host.v1` envelopes (`src/events.rs`), versioned `selection.context.v1` (`SelectionContext`, `RequestMode`), reconciled `amnion.projection.v1` JSON snapshot with `projections`, `inbox` (`AttentionInbox`), and `selection_context` (`src/projection.rs`, `src/main.rs`), canonical `ActionReceiptAck` + `ReceiptAckLedger` (`src/actions.rs`), and ephemeral UI preferences (`~/.cache/amnion/ui-state.json`).
 
 ## Delivery Plan
 - Maintain `pincher.host.v1` producer/consumer compatibility with Pincher and strict authority separation with Decapod across all releases.
@@ -65,7 +65,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `1d20383841441e34ee88f89973bf6daba230963cbb83cbaceaad1d487260be3b`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (1 files)
+- Repository signal fingerprint: `d9a80e273fac60fe4910d7015eda100985c2faa6d9fb5de95573d2b7a6976f26`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

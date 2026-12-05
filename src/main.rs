@@ -3,9 +3,9 @@ use amnion::app::{App, UiPreferences};
 use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodSourceMode,
 };
-use amnion::events::SourceFreshness;
-use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig};
-use amnion::projection::{IntentProjection, Reducer};
+use amnion::events::{SelectionContext, SourceFreshness};
+use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
+use amnion::projection::{AttentionInbox, IntentProjection, Reducer};
 use amnion::{fixtures, ui};
 use clap::Parser;
 use crossterm::event::{self, Event};
@@ -70,6 +70,8 @@ struct ProjectionSnapshot {
     decapod_freshness: SourceFreshness,
     decapod_mode: DecapodSourceMode,
     projections: Vec<IntentProjection>,
+    inbox: AttentionInbox,
+    selection_context: Option<SelectionContext>,
     diagnostics: Vec<String>,
 }
 
@@ -167,6 +169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut runtime = LiveRuntime::new(&cli, repo.clone());
             let projections = runtime.refresh();
             let mut app = App::new(projections);
+            app.set_default_repo_id(canonical_repo_id(&repo));
             app.set_source_metadata(
                 runtime.source_label(),
                 runtime.pincher_freshness.clone(),
@@ -212,8 +215,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let default_repo_id = canonical_repo_id(repo);
     let snapshot = if cli.fixture {
         let state = Reducer::new().reduce(fixtures::demo_events());
+        let projections = state.projections();
+        let inbox = state.attention_inbox();
+        let selection_context = projections
+            .first()
+            .map(|p| p.to_selection_context(&default_repo_id));
         ProjectionSnapshot {
             schema_version: "amnion.projection.v1",
             amnion_version: env!("CARGO_PKG_VERSION"),
@@ -222,12 +231,18 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             pincher_freshness: SourceFreshness::Fresh,
             decapod_freshness: SourceFreshness::Fresh,
             decapod_mode: DecapodSourceMode::CliRpc,
-            projections: state.projections(),
+            projections,
+            inbox,
+            selection_context,
             diagnostics: state.diagnostics,
         }
     } else {
         let mut runtime = LiveRuntime::new(cli, repo.to_path_buf());
         let projections = runtime.refresh();
+        let inbox = runtime.reducer.state().attention_inbox();
+        let selection_context = projections
+            .first()
+            .map(|p| p.to_selection_context(&default_repo_id));
         let mut diagnostics = runtime.diagnostics.clone();
         diagnostics.extend(runtime.reducer.state().diagnostics.iter().cloned());
         ProjectionSnapshot {
@@ -239,6 +254,8 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             decapod_freshness: runtime.decapod_freshness,
             decapod_mode: runtime.decapod_mode,
             projections,
+            inbox,
+            selection_context,
             diagnostics,
         }
     };

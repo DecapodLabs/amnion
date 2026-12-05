@@ -1,27 +1,57 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "0f8c1b8f171a4abd6a179f37aba41c05ff5d586c"
+    "accepted_commit": "e1f920c65e51a58c6af6f68ec6d7fe869d1c2f7b",
+    "release": "v0.2.0"
   },
   "change": {
-    "id": "change_01M92Y3T1Q31215B3YAPGQZ6TB",
-    "base_commit": "0f8c1b8f171a4abd6a179f37aba41c05ff5d586c",
+    "id": "change_01M93815X9QTD6KC4SRJZFPVCJ",
+    "base_commit": "e1f920c65e51a58c6af6f68ec6d7fe869d1c2f7b",
     "target_base": "origin/main"
+  },
+  "claims": {
+    "claim-canonical-receipt-ack": {
+      "statement": "ReceiptAckLedger transitions local decision/run state to acknowledged only after verifying an exact authorized Decapod ActionReceiptAck (sha256, freshness, actor, repo, subject_rev, operation, scope, custody, request_id) and explicitly handles replay, duplicate, late, cross-repo mismatch, revocation, and interruption.",
+      "falsifier": "Any unauthorized, tampered, stale, replayed, duplicate, late, cross-repo, or post-interruption receipt transitions local decision/run state to acknowledged, or revocation fails to re-open human attention.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/contextual_interaction.rs::canonical_deny_and_cancel_receipts_transition_decision_and_run_state",
+        "tests/contextual_interaction.rs::receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocation_and_interruption"
+      ]
+    },
+    "claim-portfolio-inbox-and-proofs": {
+      "statement": "AttentionInbox deduplicates repeated cross-repo observations by canonical_decision_id within bounded 128-item capacity, separates HumanDecisionRequired/AutomatedRemediation/StaleEvidence/UnavailableSource/Advisory without fabricated priority/progress/success metrics, and distinguishes verified_current/historical/claimed_unverified/blocked/incomplete proof states.",
+      "falsifier": "Duplicate canonical_decision_id entries are not merged, automated remediation is misclassified as HumanDecisionRequired, fabricated score/progress keys appear in JSON, or historical/claimed proof qualifies as ReadyForReview.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/contextual_interaction.rs::historical_vs_current_authoritative_proof_states_are_distinct",
+        "tests/contextual_interaction.rs::portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories"
+      ]
+    },
+    "claim-selection-context-v1": {
+      "statement": "SelectionContext (selection.context.v1) and RequestMode enforce ReadOnly non-mutation locally, preserve compatible selection across views, detect stale rev/branch drift, clear on repo change, and reject authority escalation or secret/raw-source leakage.",
+      "falsifier": "Any test passes a mutating action in ReadOnly mode, allows grants_authority/include_raw_source/secrets through validation, or retains selection across a repo change.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/contextual_interaction.rs::read_only_mode_blocks_all_mutating_actions_and_routes_explain_safely",
+        "tests/contextual_interaction.rs::selection_context_v1_lifecycle_revalidation_and_secret_boundaries"
+      ]
+    }
   },
   "checkpoints": [
     {
-      "id": "cp-amnion-v020",
-      "summary": "Deliver Amnion v0.2.0 live Pincher adapter, Decapod enrichment, governed actions, and living specs",
-      "input_digest": "sha256:30ff0db52d760853563b876d3f278d161c7f4cdd1b4c53cf0b071f82e126c287"
-    },
-    {
-      "id": "cp-amnion-v020-specs",
-      "summary": "Align Amnion v0.2.0 living specs, proof profile, and approved plan",
-      "input_digest": "sha256:45458b1a4a56e7af5f7476af81e79ba179ea0e78ca1b641ccdbf7b474268a002"
+      "id": "chk-amnion-v030-contextual",
+      "summary": "Implement Amnion v0.3.0 (DecapodLabs/amnion#10): selection.context.v1 + RequestMode, bounded cross-repo AttentionInbox + authoritative proof states, canonical ActionReceiptAck ledger, narrow monochrome TUI + backwards-compatible --json, living specs, and 53 passing tests.",
+      "input_digest": "sha256:1403d051701b6eb398d0585f8a603c7462ca062e3f88ac2b0810b495c1bd497f",
+      "proof_refs": [
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo fmt --check",
+        "cargo test"
+      ]
     }
   ],
   "intents": {
-    "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB": {
+    "intent:change_01M93815X9QTD6KC4SRJZFPVCJ": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -31,14 +61,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+      "id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
-      "refined_intent": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
+      "raw_intent": "Context-bound conversation and portfolio-wide human attention (DecapodLabs/amnion#10)",
+      "refined_intent": "Context-bound conversation and portfolio-wide human attention (DecapodLabs/amnion#10)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -51,61 +81,184 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Connect Amnion to real pincher.host.v1 streams/CLI/HTTP, reconcile authoritative Decapod evidence read-only, add receipt-backed human actions and drill-down UX.",
+      "intent": "Implement selection.context.v1 with ReadOnly/GovernedChange routing and stale invalidation, bounded cross-repo AttentionInbox with category separation and authoritative proof states, canonical ActionReceiptAck with replay/mismatch/revocation/interruption handling, thin TUI/CLI v0.3.0 with backwards-compatible --json, and comprehensive regressions.",
       "phases": [],
-      "proof_hooks": [],
+      "proof_hooks": [
+        "cargo fmt --check",
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo test",
+        "decapod validate"
+      ],
       "schema_version": "1.1.0",
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Amnion v0.2.0 live Pincher adapter, Decapod enrichment, and governed actions",
-      "todo_ids": [],
+      "title": "Amnion v0.3.0: Context-bound conversation, portfolio-wide human attention inbox, and receipt-backed acks (DecapodLabs/amnion#10)",
+      "todo_ids": [
+        "code_01m937xzqcn9s80k"
+      ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796470380Z"
+      "updated_at": "1796479325Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:e375e34ff86e274e35815ae5c48dce95acd91ab41915cf4c188f64057fbebaaf",
-      "checks": [],
-      "current_phase": "intent",
+      "artifact_hash": "sha256:340a5c2867a7d10397a3c88fd2ce80c643569ea863961d8e9ccac1e7cc0312fb",
+      "checks": [
+        {
+          "name": "cargo-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-fmt",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-test",
+          "status": "passed"
+        }
+      ],
+      "current_phase": "verification",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
             "kind": "refined",
             "sequence": 3
+          },
+          {
+            "detail": "trajectory:branch_01M938161AAGP44ED8NCH8HG7Q",
+            "event_id": "event:4",
+            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "kind": "trajectory_step_recorded",
+            "sequence": 4
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 3,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
-        "trajectories": {}
+        "trajectories": {
+          "branch_01M938161AAGP44ED8NCH8HG7Q": {
+            "evidence_only": true,
+            "id": "branch_01M938161AAGP44ED8NCH8HG7Q",
+            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "steps": [
+              {
+                "action": "verification",
+                "command": "cargo fmt --check",
+                "custody_event_id": "event:4",
+                "observations": [
+                  "Cargo.toml",
+                  "src/events.rs",
+                  "src/actions.rs",
+                  "src/pincher_adapter.rs",
+                  "src/decapod_enrichment.rs",
+                  "src/projection.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/main.rs",
+                  "src/lib.rs",
+                  "tests/projection_replay.rs",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  "README.md",
+                  "src/events.rs",
+                  "src/actions.rs",
+                  "src/pincher_adapter.rs",
+                  "src/decapod_enrichment.rs",
+                  "src/projection.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/main.rs",
+                  "src/lib.rs",
+                  "tests/projection_replay.rs",
+                  "tests/contextual_interaction.rs",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt"
+                ],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 4,
+                "validation_findings": []
+              }
+            ]
+          }
+        }
       },
-      "declared_commands": [],
+      "declared_commands": [
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo fmt --check",
+        "cargo test"
+      ],
       "destination": "pull request",
-      "evidence": [],
-      "inspected_files": [],
-      "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
-      "modified_files": [],
+      "evidence": [
+        "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt"
+      ],
+      "inspected_files": [
+        "Cargo.toml",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/pincher_adapter.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "tests/projection_replay.rs"
+      ],
+      "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+      "modified_files": [
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/SECURITY.md",
+        ".decapod/managed/specs/SEMANTICS.md",
+        ".decapod/managed/specs/VALIDATION.md",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/pincher_adapter.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "tests/contextual_interaction.rs",
+        "tests/projection_replay.rs"
+      ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M92Y3T6N4R0REKQGPHVWTPPA",
+      "run_id": "branch_01M938161AAGP44ED8NCH8HG7Q",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "fend_01m92y3c2d4q2gn6",
+      "task_id": "code_01m937xzqcn9s80k",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

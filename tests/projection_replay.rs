@@ -399,10 +399,15 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
         }
     }
 
-    // 1. Human approves via UI -> receipt acknowledged, projection MUST remain WaitingApproval!
+    // 1. Human switches to GovernedChange and approves via UI -> receipt acknowledged, projection MUST remain WaitingApproval!
     let state = Reducer::new().reduce(fixtures::events_for(FixtureScenario::AwaitingApproval));
     let mut app = App::new(state.projections());
     let router = MockRouter;
+    app.handle_key_with_router(
+        KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+        &router,
+        Path::new("."),
+    );
     app.handle_key_with_router(
         KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
         &router,

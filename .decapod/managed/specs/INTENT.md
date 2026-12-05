@@ -7,12 +7,13 @@ Amnion is the calm, projection-first human interaction layer for Decapod-governe
 - **Primary users:** Engineers overseeing and directing Pincher-executed, Decapod-governed software changes locally from the terminal (`amnion` or `darkmatter amnion`).
 - **Core separation of authority:** Decapod is the sole authority for custody, approvals, validation, proofs, and promotion readiness; Pincher executes inference, tools, patches, and automatic governance; Amnion renders reconciled projections and routes receipt-backed human action requests.
 
-## Implemented Capabilities (v0.2.0)
-- **Canonical `pincher.host.v1` Event Normalization & Deterministic Reducer (`src/events.rs`, `src/projection.rs`):** Processes `pincher.host.v1` envelopes (`intent.created`, `run.started`, `assistant.delta`/`message`, `tool.*`, `action.admitted`/`denied`, `approval.*`, `validation.*`, `proof.*`, `run.interrupted`/`resumed`/`ready`/`failed`, `handoff.*`, `source.unavailable`) deterministically with idempotent deduplication, validation-attempt supersession, conflict detection, and strict Decapod-backed readiness gating.
-- **Live Pincher Source Adapter (`src/pincher_adapter.rs`):** Tails persisted `pincher.host.v1` JSONL event logs, queries `pincher serve` over authenticated loopback HTTP, or invokes `--pincher-bin` CLI with explicit freshness (`Fresh`, `Stale`, `Unavailable`).
-- **Read-Only Decapod Enrichment (`src/decapod_enrichment.rs`):** Reconciles authoritative Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or read-only `.decapod/governance.json` evidence onto Pincher runtime projections without mutating `.decapod/`.
-- **Receipt-Backed Human Action Routing (`src/actions.rs`):** Routes `submit_intent`, `decide`, `send_message`, `cancel_run`, and `resume_run` to Pincher and tracks explicit `ActionReceipt` states (`Requested`, `Acknowledged`, `Rejected`, `TimedOut`, `Unavailable`) without optimistic governance mutations.
-- **Accessible Calm Terminal UI & Restart Recovery (`src/app.rs`, `src/ui.rs`, `src/main.rs`):** Progressive disclosure tabs (`Summary/Custody`, `Conversation`, `Workspace/Files`, `Validation/Proofs`, `Events/Raw`), intent composer, decision/cancel/resume modals, `--monochrome`/`NO_COLOR` non-color text badges, narrow-width responsive rendering down to `40x12`, `--json` snapshot output, and ephemeral UI preference persistence in `~/.cache/amnion/ui-state.json`.
+## Implemented Capabilities (v0.3.0)
+- **Versioned Selection Context & Mode-Bound Routing (`selection.context.v1`, `src/events.rs`, `src/actions.rs`, `src/pincher_adapter.rs`):** Defines `SelectionContext` (`schema_version`, `repo_id`, `accepted_rev`, `workspace_branch`, `entity_kind`, `entity_id`, `label`, `provenance`, `freshness`, `scope`, `source_refs`) and `RequestMode` (`ReadOnly` | `GovernedChange`). Routes explain/investigate (`ReadOnly`) and fresh-intent governed changes (`GovernedChange`) through Pincher with user-editable scope while enforcing locally via `GuardedActionRouter` and `SelectionContext::validate_for_dispatch` that `ReadOnly` cannot dispatch mutating actions and selection never grants authorization or transfers secrets/raw source. Detects stale revisions/branches and clears selection on repository change while preserving compatible selection across views.
+- **Portfolio-Wide Human Attention & Decision Inbox (`src/projection.rs`, `src/decapod_enrichment.rs`, `src/app.rs`, `src/ui.rs`):** Projects a bounded `AttentionInbox` (max 128 items with explicit truncation count) deduplicated across repositories by `canonical_decision_id`, separating `HumanDecisionRequired`, `AutomatedRemediation`, `StaleEvidence`, `UnavailableSource`, and `Advisory` without fabricating priority scores, progress percentages, or aggregate success metrics. Surfaces authoritative Pincher #14 / Decapod proof states (`verified_current`, `historical`, `claimed_unverified`, `blocked`, `incomplete`).
+- **Canonical Receipt-Backed Action Acknowledgements (`src/actions.rs`, `src/projection.rs`):** Defines `ActionReceiptAck` and `ReceiptAckLedger` binding `receipt_id`, `receipt_sha256`, `actor`, `repo_id`, `subject_rev`, `operation` (`approve` | `deny` | `cancel` | `resume`), `scope`, `custody_id`, `request_id`, `freshness`, and `status`. Local decision/run state transitions to acknowledged only after verifying an exact authorized canonical Decapod receipt, explicitly rejecting replay, duplicate/late receipts, cross-repo mismatches, unauthorized sources, and handling revocation and interruption.
+- **Canonical `pincher.host.v1` Event Normalization & Deterministic Reducer (`src/events.rs`, `src/projection.rs`):** Processes `pincher.host.v1` envelopes (`intent.created`, `run.started`, `assistant.delta`/`message`, `tool.*`, `action.admitted`/`denied`, `approval.*`, `validation.*`, `proof.*`, `proof.historical`, `remediation.*`, `advisory.recorded`, `action.receipt.ack`, `run.interrupted`/`resumed`/`ready`/`failed`, `handoff.*`, `source.unavailable`) deterministically with idempotent deduplication and strict Decapod-backed readiness gating.
+- **Live Pincher Source Adapter & Read-Only Decapod Enrichment (`src/pincher_adapter.rs`, `src/decapod_enrichment.rs`):** Tails persisted `pincher.host.v1` JSONL event logs, queries `pincher serve` over authenticated loopback HTTP, or invokes `--pincher-bin` CLI with canonical `repo_id` attribution, and reconciles read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` evidence without mutating `.decapod/`.
+- **Thin Terminal TUI & Backwards-Compatible CLI (`src/app.rs`, `src/ui.rs`, `src/main.rs`):** Renders selection context chip, `[MODE:RO]`/`[MODE:GOV]` indicator, historical vs current proof badges (`[PRF:CUR]`, `[PRF:HIS]`, `[PRF:CLM]`, `[PRF:BLK]`, `[PRF:INC]`), and keyboard-navigable monochrome Portfolio Inbox (`6`/`i`, narrow-width safe at 80 cols and 40x12). Extends `--json` output with `inbox` and `selection_context` alongside existing `projections`.
 
 ## Scope
 - Foreground Rust library and Ratatui terminal client (`src/main.rs`, `src/app.rs`, `src/ui.rs`), canonical `pincher.host.v1` event parser and deterministic reducer (`src/events.rs`, `src/projection.rs`), live Pincher source adapter (`src/pincher_adapter.rs`), read-only Decapod enrichment (`src/decapod_enrichment.rs`), receipt-backed human action router (`src/actions.rs`), and deterministic regression fixtures (`src/fixtures.rs`).
@@ -49,15 +50,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 16 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (1)
-- Core modules: 11 | Workflows: 1 | Integration targets: 1
+- Tracked significant codebase files: 17 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (2)
+- Core modules: 11 | Workflows: 1 | Integration targets: 2
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `1d20383841441e34ee88f89973bf6daba230963cbb83cbaceaad1d487260be3b`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (1 files)
+- Repository signal fingerprint: `d9a80e273fac60fe4910d7015eda100985c2faa6d9fb5de95573d2b7a6976f26`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

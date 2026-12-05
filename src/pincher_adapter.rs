@@ -114,6 +114,10 @@ impl PincherSourceAdapter {
         &self.config
     }
 
+    pub fn repo_id(&self) -> String {
+        canonical_repo_id(&self.config.repo)
+    }
+
     pub fn transport_label(&self) -> String {
         if let Some(url) = &self.config.pincher_url {
             format!("pincher/http ({url})")
@@ -141,7 +145,13 @@ impl PincherSourceAdapter {
         };
 
         match outcome {
-            Ok(events) => {
+            Ok(mut events) => {
+                let default_repo_id = self.repo_id();
+                for event in &mut events {
+                    if event.repo_id.is_none() {
+                        event.repo_id = Some(default_repo_id.clone());
+                    }
+                }
                 self.last_error = None;
                 let freshness = self.compute_freshness(now_unix, !events.is_empty());
                 PincherPollResult {
@@ -635,14 +645,20 @@ fn collect_jsonl_files(
     }
 }
 
+/// Deterministic canonical repository identifier (`repo:<short-sha256>`).
+pub fn canonical_repo_id(repo: &Path) -> String {
+    let full = repo_hash(repo);
+    format!("repo:{}", &full[..16])
+}
+
 /// Deterministic SHA-256 hex digest of the canonical repository path.
 pub fn repo_hash(repo: &Path) -> String {
     let canonical = fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
     sha256_hex(canonical.to_string_lossy().as_bytes())
 }
 
-/// Pure safe Rust SHA-256 (FIPS 180-4) for deterministic repo path hashing.
-fn sha256_hex(input: &[u8]) -> String {
+/// Pure safe Rust SHA-256 (FIPS 180-4) for deterministic repo path and receipt hashing.
+pub fn sha256_hex(input: &[u8]) -> String {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,

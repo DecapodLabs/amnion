@@ -1,6 +1,12 @@
-use crate::actions::{ActionReceipt, ActionRouter, DecisionAction, ReadOnlyActionRouter};
-use crate::events::SourceFreshness;
-use crate::projection::{Activity, IntentProjection};
+use crate::actions::{
+    ActionReceipt, ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter,
+    ReadOnlyActionRouter, ReceiptState, enforce_request_mode, next_request_id,
+};
+use crate::events::{
+    RequestMode, SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
+    SelectionScope, SourceFreshness, SourceType, now_iso8601,
+};
+use crate::projection::{Activity, AttentionInbox, AttentionItem, IntentProjection};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -47,16 +53,18 @@ pub enum DetailTab {
     Workspace,
     Validation,
     Events,
+    Inbox,
 }
 
 impl DetailTab {
-    pub fn all() -> [Self; 5] {
+    pub fn all() -> [Self; 6] {
         [
             Self::Summary,
             Self::Conversation,
             Self::Workspace,
             Self::Validation,
             Self::Events,
+            Self::Inbox,
         ]
     }
 
@@ -67,6 +75,7 @@ impl DetailTab {
             Self::Workspace => 3,
             Self::Validation => 4,
             Self::Events => 5,
+            Self::Inbox => 6,
         }
     }
 
@@ -77,6 +86,7 @@ impl DetailTab {
             Self::Workspace => "Workspace",
             Self::Validation => "Validation",
             Self::Events => "Events",
+            Self::Inbox => "Inbox",
         }
     }
 
@@ -86,17 +96,19 @@ impl DetailTab {
             Self::Conversation => Self::Workspace,
             Self::Workspace => Self::Validation,
             Self::Validation => Self::Events,
-            Self::Events => Self::Summary,
+            Self::Events => Self::Inbox,
+            Self::Inbox => Self::Summary,
         }
     }
 
     pub fn previous(self) -> Self {
         match self {
-            Self::Summary => Self::Events,
+            Self::Summary => Self::Inbox,
             Self::Conversation => Self::Summary,
             Self::Workspace => Self::Conversation,
             Self::Validation => Self::Workspace,
             Self::Events => Self::Validation,
+            Self::Inbox => Self::Events,
         }
     }
 }
@@ -107,6 +119,12 @@ pub enum InputMode {
     Normal,
     ComposeIntent {
         buffer: String,
+    },
+    ContextualPrompt {
+        mode: RequestMode,
+        buffer: String,
+        scope_paths: String,
+        editing_scope: bool,
     },
     ConfirmDecision {
         decision_id: String,
@@ -161,6 +179,12 @@ impl UiPreferences {
 pub struct App {
     projections: Vec<IntentProjection>,
     selected: usize,
+    pub inbox: AttentionInbox,
+    pub inbox_selected: usize,
+    pub selection_context: Option<SelectionContext>,
+    pub request_mode: RequestMode,
+    pub default_repo_id: String,
+    pub selection_notice: Option<String>,
     pub detail_scroll: u16,
     pub detail_open: bool,
     pub active_tab: DetailTab,
@@ -178,9 +202,23 @@ pub struct App {
 impl App {
     pub fn new(mut projections: Vec<IntentProjection>) -> Self {
         projections.sort_by(|left, right| left.intent_id.cmp(&right.intent_id));
+        let default_repo_id = projections
+            .first()
+            .and_then(|p| p.repo_id.clone())
+            .unwrap_or_else(|| "repo:local".to_string());
+        let inbox = AttentionInbox::from_projections(&projections);
+        let selection_context = projections
+            .first()
+            .map(|p| p.to_selection_context(&default_repo_id));
         Self {
             projections,
             selected: 0,
+            inbox,
+            inbox_selected: 0,
+            selection_context,
+            request_mode: RequestMode::ReadOnly,
+            default_repo_id,
+            selection_notice: None,
             detail_scroll: 0,
             detail_open: false,
             active_tab: DetailTab::Summary,
@@ -198,6 +236,124 @@ impl App {
 
     pub fn set_monochrome(&mut self, monochrome: bool) {
         self.monochrome = monochrome;
+    }
+
+    pub fn set_default_repo_id(&mut self, repo_id: impl Into<String>) {
+        self.default_repo_id = repo_id.into();
+        if let Some(proj) = self.selected_projection()
+            && self.selection_context.is_none()
+        {
+            self.selection_context = Some(proj.to_selection_context(&self.default_repo_id));
+        }
+    }
+
+    pub fn set_request_mode(&mut self, mode: RequestMode) {
+        self.request_mode = mode;
+    }
+
+    pub fn selected_inbox_item(&self) -> Option<&AttentionItem> {
+        self.inbox.items.get(self.inbox_selected)
+    }
+
+    pub fn next_inbox_item(&mut self) {
+        if !self.inbox.items.is_empty() {
+            self.inbox_selected = (self.inbox_selected + 1) % self.inbox.items.len();
+            self.sync_selection_from_inbox();
+        }
+    }
+
+    pub fn previous_inbox_item(&mut self) {
+        if !self.inbox.items.is_empty() {
+            self.inbox_selected = self
+                .inbox_selected
+                .checked_sub(1)
+                .unwrap_or(self.inbox.items.len() - 1);
+            self.sync_selection_from_inbox();
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selection_context = None;
+        self.selection_notice = Some("Selection cleared".to_string());
+    }
+
+    pub fn refresh_selection_from_current(&mut self) {
+        if let Some(proj) = self.selected_projection() {
+            let mut next = proj.to_selection_context(&self.default_repo_id);
+            if let Some(prev) = &self.selection_context
+                && prev.repo_id == next.repo_id
+                && prev.entity_id == next.entity_id
+            {
+                next.scope = prev.scope.clone();
+            }
+            self.selection_context = Some(next);
+            self.selection_notice = None;
+        }
+    }
+
+    pub fn revalidate_selection(
+        &mut self,
+        current_repo_id: &str,
+        current_accepted_rev: Option<&str>,
+        current_workspace_branch: Option<&str>,
+    ) -> Option<SelectionRevalidation> {
+        let ctx = self.selection_context.as_mut()?;
+        let outcome = ctx.revalidate(
+            current_repo_id,
+            current_accepted_rev,
+            current_workspace_branch,
+        );
+        match &outcome {
+            SelectionRevalidation::Cleared { reason } => {
+                self.selection_context = None;
+                self.selection_notice = Some(format!("Selection cleared: {reason}"));
+            }
+            SelectionRevalidation::Stale { reason } => {
+                self.selection_notice = Some(format!("Selection stale: {reason}"));
+            }
+            SelectionRevalidation::Preserved => {}
+        }
+        Some(outcome)
+    }
+
+    fn sync_selection_from_inbox(&mut self) {
+        if let Some(item) = self.selected_inbox_item().cloned() {
+            let kind = if item.decision_id.is_some() {
+                SelectionEntityKind::Decision
+            } else {
+                SelectionEntityKind::Intent
+            };
+            let entity_id = item
+                .decision_id
+                .clone()
+                .unwrap_or_else(|| item.canonical_decision_id.clone());
+            let source = item
+                .source_types
+                .first()
+                .cloned()
+                .unwrap_or(SourceType::Pincher);
+            let mut ctx = SelectionContext::new(
+                item.repo_id.clone(),
+                kind,
+                entity_id,
+                item.title.clone(),
+                SelectionProvenance {
+                    source,
+                    transport: None,
+                    observed_at: item.last_observed_at.clone(),
+                    authoritative: item.source_types.contains(&SourceType::Decapod),
+                },
+            )
+            .with_source_refs(vec![
+                format!("canonical_decision:{}", item.canonical_decision_id),
+                format!("intent:{}", item.intent_id),
+            ]);
+            if let Some(rev) = item.subject_rev {
+                ctx = ctx.with_accepted_rev(rev);
+            }
+            self.selection_context = Some(ctx);
+            self.selection_notice = None;
+        }
     }
 
     pub fn set_source_metadata(
@@ -234,6 +390,12 @@ impl App {
     pub fn update_projections(&mut self, mut projections: Vec<IntentProjection>) {
         let prev_id = self.selected_projection().map(|p| p.intent_id.clone());
         projections.sort_by(|left, right| left.intent_id.cmp(&right.intent_id));
+        self.inbox = AttentionInbox::from_projections(&projections);
+        if self.inbox.items.is_empty() {
+            self.inbox_selected = 0;
+        } else if self.inbox_selected >= self.inbox.items.len() {
+            self.inbox_selected = self.inbox.items.len() - 1;
+        }
         self.projections = projections;
         if let Some(wanted) = prev_id
             && let Some(idx) = self.projections.iter().position(|p| p.intent_id == wanted)
@@ -243,6 +405,26 @@ impl App {
             self.selected = 0;
         } else if self.selected >= self.projections.len() {
             self.selected = self.projections.len() - 1;
+        }
+
+        // Revalidate existing selection context against updated snapshot/repo.
+        if let Some(proj) = self.selected_projection() {
+            let repo_id = proj
+                .repo_id
+                .clone()
+                .unwrap_or_else(|| self.default_repo_id.clone());
+            let rev = proj
+                .accepted_rev
+                .clone()
+                .or_else(|| proj.commit_sha.clone());
+            let branch = proj.branch.clone();
+            if self.selection_context.is_some() {
+                self.revalidate_selection(&repo_id, rev.as_deref(), branch.as_deref());
+            } else {
+                self.selection_context = Some(proj.to_selection_context(&self.default_repo_id));
+            }
+        } else {
+            self.selection_context = None;
         }
     }
 
@@ -276,6 +458,7 @@ impl App {
         if !self.projections.is_empty() {
             self.selected = (self.selected + 1) % self.projections.len();
             self.detail_scroll = 0;
+            self.refresh_selection_from_current();
         }
     }
 
@@ -286,6 +469,7 @@ impl App {
                 .checked_sub(1)
                 .unwrap_or(self.projections.len() - 1);
             self.detail_scroll = 0;
+            self.refresh_selection_from_current();
         }
     }
 
@@ -323,13 +507,41 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
-            KeyCode::Down | KeyCode::Char('j') => self.next_intent(),
-            KeyCode::Up | KeyCode::Char('k') => self.previous_intent(),
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.active_tab == DetailTab::Inbox {
+                    self.next_inbox_item();
+                } else {
+                    self.next_intent();
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if self.active_tab == DetailTab::Inbox {
+                    self.previous_inbox_item();
+                } else {
+                    self.previous_intent();
+                }
+            }
+            KeyCode::Char(']') => self.next_inbox_item(),
+            KeyCode::Char('[') => self.previous_inbox_item(),
             KeyCode::Enter | KeyCode::Char('d') => {
                 self.detail_open = !self.detail_open;
                 self.detail_scroll = 0;
             }
             KeyCode::Char('v') => self.verbosity = self.verbosity.next(),
+            KeyCode::Char('m') => {
+                self.request_mode = self.request_mode.toggle();
+                self.status_notice =
+                    Some(format!("Mode switched to {}", self.request_mode.label()));
+            }
+            KeyCode::Char('R') => {
+                self.refresh_selection_from_current();
+                self.status_notice =
+                    Some("Selection context re-anchored to current view".to_string());
+            }
+            KeyCode::Char('C') => {
+                self.clear_selection();
+                self.status_notice = Some("Selection context cleared".to_string());
+            }
             KeyCode::Char('1') => {
                 self.active_tab = DetailTab::Summary;
                 self.detail_scroll = 0;
@@ -350,6 +562,10 @@ impl App {
                 self.active_tab = DetailTab::Events;
                 self.detail_scroll = 0;
             }
+            KeyCode::Char('6') | KeyCode::Char('i') => {
+                self.active_tab = DetailTab::Inbox;
+                self.detail_scroll = 0;
+            }
             KeyCode::Tab => {
                 self.active_tab = self.active_tab.next();
                 self.detail_scroll = 0;
@@ -364,15 +580,52 @@ impl App {
             KeyCode::PageUp | KeyCode::Char('K') => {
                 self.detail_scroll = self.detail_scroll.saturating_sub(4);
             }
-            KeyCode::Char('n') => {
-                self.input_mode = InputMode::ComposeIntent {
+            KeyCode::Char('e') => {
+                let scope_paths = self
+                    .selection_context
+                    .as_ref()
+                    .map(|ctx| ctx.scope.paths.join(","))
+                    .unwrap_or_default();
+                self.input_mode = InputMode::ContextualPrompt {
+                    mode: RequestMode::ReadOnly,
                     buffer: String::new(),
+                    scope_paths,
+                    editing_scope: false,
                 };
             }
-            KeyCode::Char('a') => self.open_decision_modal(DecisionAction::Approve),
-            KeyCode::Char('x') => self.open_decision_modal(DecisionAction::Deny),
+            KeyCode::Char('n') => {
+                if self.request_mode == RequestMode::ReadOnly {
+                    let scope_paths = self
+                        .selection_context
+                        .as_ref()
+                        .map(|ctx| ctx.scope.paths.join(","))
+                        .unwrap_or_default();
+                    self.input_mode = InputMode::ContextualPrompt {
+                        mode: RequestMode::ReadOnly,
+                        buffer: String::new(),
+                        scope_paths,
+                        editing_scope: false,
+                    };
+                } else {
+                    self.input_mode = InputMode::ComposeIntent {
+                        buffer: String::new(),
+                    };
+                }
+            }
+            KeyCode::Char('a') => {
+                if self.guard_mutating_key("decide.approve") {
+                    self.open_decision_modal(DecisionAction::Approve);
+                }
+            }
+            KeyCode::Char('x') => {
+                if self.guard_mutating_key("decide.deny") {
+                    self.open_decision_modal(DecisionAction::Deny);
+                }
+            }
             KeyCode::Char('r') => {
-                if let Some(proj) = self.selected_projection() {
+                if self.guard_mutating_key("send_message")
+                    && let Some(proj) = self.selected_projection()
+                {
                     if let Some(run_id) = proj.custody.run_id.clone() {
                         let decision_id = proj.first_open_decision().map(|d| d.decision_id.clone());
                         self.input_mode = InputMode::ReplyMessage {
@@ -387,7 +640,9 @@ impl App {
                 }
             }
             KeyCode::Char('c') => {
-                if let Some(proj) = self.selected_projection() {
+                if self.guard_mutating_key("cancel_run")
+                    && let Some(proj) = self.selected_projection()
+                {
                     if let Some(run_id) = proj.custody.run_id.clone() {
                         self.input_mode = InputMode::ConfirmCancel { run_id };
                     } else {
@@ -397,7 +652,9 @@ impl App {
                 }
             }
             KeyCode::Char('u') => {
-                if let Some(proj) = self.selected_projection() {
+                if self.guard_mutating_key("resume_run")
+                    && let Some(proj) = self.selected_projection()
+                {
                     if let Some(run_id) = proj.custody.run_id.clone() {
                         self.input_mode = InputMode::ResumeRun {
                             run_id,
@@ -411,6 +668,28 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    fn guard_mutating_key(&mut self, action_kind: &str) -> bool {
+        if let Err(reason) = enforce_request_mode(self.request_mode, action_kind) {
+            self.record_receipt(ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: action_kind.to_string(),
+                intent_id: self.selected_projection().map(|p| p.intent_id.clone()),
+                run_id: self
+                    .selected_projection()
+                    .and_then(|p| p.custody.run_id.clone()),
+                decision_id: self
+                    .selected_projection()
+                    .and_then(|p| p.first_open_decision().map(|d| d.decision_id.clone())),
+                state: ReceiptState::Rejected,
+                message: reason,
+                timestamp: now_iso8601(),
+                authoritative: false,
+            });
+            return false;
+        }
+        true
     }
 
     fn open_decision_modal(&mut self, action: DecisionAction) {
@@ -436,15 +715,56 @@ impl App {
     }
 
     fn handle_modal_key(&mut self, key: KeyEvent, router: &dyn ActionRouter, repo: &Path) {
+        let guarded = GuardedActionRouter::new(router, self.request_mode);
         match key.code {
             KeyCode::Esc => {
                 self.input_mode = InputMode::Normal;
                 self.status_notice = Some("Cancelled".to_string());
             }
+            KeyCode::Tab => {
+                if let InputMode::ContextualPrompt { editing_scope, .. } = &mut self.input_mode {
+                    *editing_scope = !*editing_scope;
+                }
+            }
             KeyCode::Enter => {
                 let mode = std::mem::take(&mut self.input_mode);
                 let receipt = match mode {
-                    InputMode::ComposeIntent { buffer } => router.submit_intent(repo, &buffer),
+                    InputMode::ComposeIntent { buffer } => {
+                        let req = ContextualRequest::governed_change(
+                            buffer,
+                            self.selection_context.clone(),
+                        );
+                        guarded.submit_contextual_request(repo, &req)
+                    }
+                    InputMode::ContextualPrompt {
+                        mode: req_mode,
+                        buffer,
+                        scope_paths,
+                        ..
+                    } => {
+                        let paths: Vec<String> = scope_paths
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                        let scope = SelectionScope::default().with_paths(paths);
+                        if let Some(ctx) = self.selection_context.as_mut() {
+                            ctx.scope = scope.clone();
+                        }
+                        let req = match req_mode {
+                            RequestMode::ReadOnly => {
+                                ContextualRequest::read_only(buffer, self.selection_context.clone())
+                                    .with_scope_override(scope)
+                            }
+                            RequestMode::GovernedChange => ContextualRequest::governed_change(
+                                buffer,
+                                self.selection_context.clone(),
+                            )
+                            .with_scope_override(scope),
+                        };
+                        guarded.submit_contextual_request(repo, &req)
+                    }
                     InputMode::ConfirmDecision {
                         decision_id,
                         run_id,
@@ -456,7 +776,7 @@ impl App {
                         } else {
                             Some(comment.as_str())
                         };
-                        router.decide(repo, &run_id, &decision_id, action, opt)
+                        guarded.decide(repo, &run_id, &decision_id, action, opt)
                     }
                     InputMode::ReplyMessage {
                         run_id,
@@ -464,7 +784,7 @@ impl App {
                         buffer,
                     } => {
                         if let Some(dec_id) = decision_id {
-                            router.decide(
+                            guarded.decide(
                                 repo,
                                 &run_id,
                                 &dec_id,
@@ -472,17 +792,17 @@ impl App {
                                 Some(&buffer),
                             )
                         } else {
-                            router.send_message(repo, &run_id, &buffer)
+                            guarded.send_message(repo, &run_id, &buffer)
                         }
                     }
-                    InputMode::ConfirmCancel { run_id } => router.cancel_run(repo, &run_id),
+                    InputMode::ConfirmCancel { run_id } => guarded.cancel_run(repo, &run_id),
                     InputMode::ResumeRun { run_id, buffer } => {
                         let opt = if buffer.trim().is_empty() {
                             None
                         } else {
                             Some(buffer.as_str())
                         };
-                        router.resume_run(repo, &run_id, opt)
+                        guarded.resume_run(repo, &run_id, opt)
                     }
                     InputMode::Normal => return,
                 };
@@ -494,6 +814,18 @@ impl App {
                 | InputMode::ResumeRun { buffer, .. } => {
                     buffer.pop();
                 }
+                InputMode::ContextualPrompt {
+                    buffer,
+                    scope_paths,
+                    editing_scope,
+                    ..
+                } => {
+                    if *editing_scope {
+                        scope_paths.pop();
+                    } else {
+                        buffer.pop();
+                    }
+                }
                 InputMode::ConfirmDecision { comment, .. } => {
                     comment.pop();
                 }
@@ -504,6 +836,18 @@ impl App {
                 | InputMode::ReplyMessage { buffer, .. }
                 | InputMode::ResumeRun { buffer, .. } => {
                     buffer.push(ch);
+                }
+                InputMode::ContextualPrompt {
+                    buffer,
+                    scope_paths,
+                    editing_scope,
+                    ..
+                } => {
+                    if *editing_scope {
+                        scope_paths.push(ch);
+                    } else {
+                        buffer.push(ch);
+                    }
                 }
                 InputMode::ConfirmDecision { comment, .. } => {
                     comment.push(ch);
@@ -635,7 +979,23 @@ mod tests {
         let mut app = App::new(state.projections());
         let router = AckRouter;
 
-        // Open approval confirm modal with 'a' and submit with Enter.
+        // Default ReadOnly mode must block approval mutation locally until switched.
+        app.handle_key_with_router(
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+            &router,
+            Path::new("."),
+        );
+        assert_eq!(app.input_mode, InputMode::Normal);
+        assert_eq!(app.action_receipts.len(), 1);
+        assert_eq!(app.action_receipts[0].state, ReceiptState::Rejected);
+
+        // Explicitly switch to GovernedChange via 'm', then approve with 'a' + Enter.
+        app.handle_key_with_router(
+            KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
+            &router,
+            Path::new("."),
+        );
+        assert_eq!(app.request_mode, RequestMode::GovernedChange);
         app.handle_key_with_router(
             KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
             &router,
@@ -649,9 +1009,9 @@ mod tests {
         );
 
         assert_eq!(app.input_mode, InputMode::Normal);
-        assert_eq!(app.action_receipts.len(), 1);
-        assert_eq!(app.action_receipts[0].state, ReceiptState::Acknowledged);
-        assert!(!app.action_receipts[0].authoritative);
+        assert_eq!(app.action_receipts.len(), 2);
+        assert_eq!(app.action_receipts[1].state, ReceiptState::Acknowledged);
+        assert!(!app.action_receipts[1].authoritative);
 
         // CRITICAL: projection must STILL be WaitingApproval until authoritative event arrives!
         let proj = app.selected_projection().expect("projection");

@@ -1,6 +1,7 @@
 use crate::actions::ReceiptState;
 use crate::app::{App, DetailTab, InputMode, Verbosity};
-use crate::projection::{Attention, IntentProjection};
+use crate::events::RequestMode;
+use crate::projection::{Attention, AttentionCategory, AuthoritativeProofState, IntentProjection};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -98,6 +99,53 @@ impl Palette {
             Style::default().fg(Color::DarkGray)
         }
     }
+
+    fn mode(&self, mode: RequestMode) -> Style {
+        if self.monochrome {
+            return match mode {
+                RequestMode::ReadOnly => Style::default().add_modifier(Modifier::BOLD),
+                RequestMode::GovernedChange => {
+                    Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                }
+            };
+        }
+        match mode {
+            RequestMode::ReadOnly => Style::default()
+                .fg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+            RequestMode::GovernedChange => Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        }
+    }
+
+    fn proof(&self, state: AuthoritativeProofState) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match state {
+            AuthoritativeProofState::VerifiedCurrent => Color::Green,
+            AuthoritativeProofState::Historical => Color::Magenta,
+            AuthoritativeProofState::ClaimedUnverified => Color::Yellow,
+            AuthoritativeProofState::Blocked => Color::Red,
+            AuthoritativeProofState::Incomplete => Color::DarkGray,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    fn category(&self, category: AttentionCategory) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match category {
+            AttentionCategory::HumanDecisionRequired => Color::Yellow,
+            AttentionCategory::AutomatedRemediation => Color::Cyan,
+            AttentionCategory::StaleEvidence => Color::Magenta,
+            AttentionCategory::UnavailableSource => Color::Red,
+            AttentionCategory::Advisory => Color::DarkGray,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
 }
 
 pub fn draw(frame: &mut Frame<'_>, app: &App) {
@@ -148,27 +196,48 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 }
 
 fn draw_header(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, compact: bool) {
-    let attention_count = app
-        .projections()
-        .iter()
-        .filter(|p| p.attention.requires_human())
-        .count();
-    let attention_summary = if attention_count > 0 {
-        format!(" | !{attention_count} attention")
+    let human_count = app.inbox.human_decision_count;
+    let attention_summary = if human_count > 0 {
+        format!(" !{human_count} human")
     } else {
-        " | calm".to_string()
+        " calm".to_string()
     };
+    let chip = app
+        .selection_context
+        .as_ref()
+        .map(|ctx| sanitize(&ctx.chip_label()))
+        .unwrap_or_else(|| "[CTX:none]".to_string());
 
     let line = if area.width < 60 {
         Line::from(vec![
             Span::styled(" AMNION ", palette.brand()),
-            Span::raw(format!(" {} {}", app.verbosity.label(), attention_summary)),
+            Span::raw(" "),
+            Span::styled(
+                app.request_mode.text_badge(),
+                palette.mode(app.request_mode),
+            ),
+            Span::raw(format!(" {}{}", app.verbosity.label(), attention_summary)),
+        ])
+    } else if area.width < 100 {
+        Line::from(vec![
+            Span::styled(" AMNION ", palette.brand()),
+            Span::raw(" "),
+            Span::styled(
+                app.request_mode.text_badge(),
+                palette.mode(app.request_mode),
+            ),
+            Span::raw(format!(" {chip} |{attention_summary}")),
         ])
     } else {
         Line::from(vec![
             Span::styled(" AMNION ", palette.brand()),
+            Span::raw(" "),
+            Span::styled(
+                app.request_mode.text_badge(),
+                palette.mode(app.request_mode),
+            ),
             Span::raw(format!(
-                " {} | Pincher: {} | Decapod: {}{}",
+                " {chip} | {} | P:{} D:{} |{}",
                 sanitize(&app.source_label),
                 sanitize(&app.pincher_freshness.label()),
                 sanitize(&app.decapod_freshness.label()),
@@ -191,35 +260,37 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::styled("status: ", palette.key()),
             Span::raw(sanitize(notice)),
         ])
-    } else if area.width < 68 {
+    } else if area.width < 82 {
         Line::from(vec![
             Span::styled("j/k", palette.key()),
             Span::raw(" nav "),
-            Span::styled("1-5", palette.key()),
+            Span::styled("1-6/i", palette.key()),
             Span::raw(" tab "),
-            Span::styled("n", palette.key()),
-            Span::raw(" new "),
+            Span::styled("e", palette.key()),
+            Span::raw(" ask "),
+            Span::styled("m", palette.key()),
+            Span::raw(" mode "),
             Span::styled("a/x", palette.key()),
             Span::raw(" dec "),
-            Span::styled("v", palette.key()),
-            Span::raw(" verb "),
             Span::styled("q", palette.key()),
             Span::raw(" quit"),
         ])
     } else {
         Line::from(vec![
             Span::styled("j/k", palette.key()),
-            Span::raw(" intents  "),
-            Span::styled("1-5/Tab", palette.key()),
-            Span::raw(" drill-down  "),
-            Span::styled("n", palette.key()),
-            Span::raw(" new  "),
+            Span::raw(" nav  "),
+            Span::styled("1-6/i", palette.key()),
+            Span::raw(" tabs/inbox  "),
+            Span::styled("e/n", palette.key()),
+            Span::raw(" ask/new  "),
+            Span::styled("m", palette.key()),
+            Span::raw(" mode  "),
             Span::styled("a/x/r", palette.key()),
-            Span::raw(" decide/reply  "),
+            Span::raw(" dec/reply  "),
             Span::styled("c/u", palette.key()),
             Span::raw(" cancel/resume  "),
             Span::styled("v", palette.key()),
-            Span::raw(" verbosity  "),
+            Span::raw(" verb  "),
             Span::styled("q", palette.key()),
             Span::raw(" quit"),
         ])
@@ -287,18 +358,6 @@ fn draw_intent_list(
 }
 
 fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
-    let Some(projection) = app.selected_projection() else {
-        frame.render_widget(
-            Paragraph::new("No governed intents available. Press 'n' to compose an intent.").block(
-                Block::default()
-                    .title(" Selected intent ")
-                    .borders(Borders::ALL),
-            ),
-            area,
-        );
-        return;
-    };
-
     let vertical = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(3)])
@@ -306,12 +365,45 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
 
     draw_tab_bar(frame, app, palette, vertical[0]);
 
+    if app.active_tab == DetailTab::Inbox {
+        let lines = build_inbox_tab(app, palette);
+        let title = format!(
+            " Inbox ({} items · {} repos) ",
+            app.inbox.items.len(),
+            app.inbox.repo_count
+        );
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            vertical[1],
+        );
+        return;
+    }
+
+    let Some(projection) = app.selected_projection() else {
+        frame.render_widget(
+            Paragraph::new(
+                "No governed intents available. Press 'e' to ask (read-only) or 'm' then 'n' to compose.",
+            )
+            .block(
+                Block::default()
+                    .title(" Selected intent ")
+                    .borders(Borders::ALL),
+            ),
+            vertical[1],
+        );
+        return;
+    };
+
     let lines = match app.active_tab {
         DetailTab::Summary => build_summary_tab(app, projection, palette),
         DetailTab::Conversation => build_conversation_tab(projection, palette),
         DetailTab::Workspace => build_workspace_tab(projection, palette),
         DetailTab::Validation => build_validation_tab(projection, palette),
         DetailTab::Events => build_events_tab(app, projection),
+        DetailTab::Inbox => unreachable!(),
     };
 
     let title = format!(
@@ -332,7 +424,7 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
 fn draw_tab_bar(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
     let mut spans = Vec::new();
     for tab in DetailTab::all() {
-        let label = if area.width < 55 {
+        let label = if area.width < 68 {
             format!(" {} ", tab.number())
         } else {
             format!(" {} {} ", tab.number(), tab.label())
@@ -383,6 +475,33 @@ fn build_summary_tab(
                 palette.status(&projection.attention),
             ),
         ]),
+        Line::from(vec![
+            Span::raw("Proof State: "),
+            Span::styled(
+                format!(
+                    "{} {}",
+                    projection.proof_state.text_badge(),
+                    projection.proof_state.label()
+                ),
+                palette.proof(projection.proof_state),
+            ),
+            Span::raw("   Mode: "),
+            Span::styled(
+                app.request_mode.text_badge(),
+                palette.mode(app.request_mode),
+            ),
+        ]),
+        Line::from(format!(
+            "Selection: {}   Scope: {}",
+            app.selection_context
+                .as_ref()
+                .map(|c| sanitize(&c.chip_label()))
+                .unwrap_or_else(|| "[CTX:none]".to_string()),
+            app.selection_context
+                .as_ref()
+                .map(|c| sanitize(&c.scope.summary()))
+                .unwrap_or_else(|| "none".to_string()),
+        )),
         Line::from(format!("Attention: {}", projection.attention.label())),
         Line::from(format!("Authority: {}", projection.authority.label())),
         Line::from(format!("Freshness: {}", projection.freshness.label())),
@@ -409,6 +528,13 @@ fn build_summary_tab(
                 .map_or("none", |s| s.label()),
         )),
     ];
+
+    if let Some(notice) = &app.selection_notice {
+        lines.push(Line::from(Span::styled(
+            format!("Selection notice: {}", sanitize(notice)),
+            palette.attention(),
+        )));
+    }
 
     if projection.branch.is_some()
         || projection.commit_sha.is_some()
@@ -663,11 +789,24 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
         "Proof Evidence:",
         Style::default().add_modifier(Modifier::BOLD),
     )));
+    lines.push(Line::from(vec![
+        Span::raw("  Authoritative Proof: "),
+        Span::styled(
+            format!(
+                "{} {}",
+                projection.proof_state.text_badge(),
+                projection.proof_state.label()
+            ),
+            palette.proof(projection.proof_state),
+        ),
+    ]));
     lines.push(Line::from(format!(
-        "  State: {:?}   Source: {}   Ref: {}",
+        "  State: {:?}   Source: {}   Ref: {}   Proof Commit: {}   Head: {}",
         proof.state,
         proof.source.as_ref().map_or("none", |s| s.label()),
         sanitize(proof.reference.as_deref().unwrap_or("-")),
+        sanitize(proof.commit_sha.as_deref().unwrap_or("-")),
+        sanitize(projection.commit_sha.as_deref().unwrap_or("-")),
     )));
     for err in &proof.details {
         lines.push(Line::from(format!("  ! {}", sanitize(err))));
@@ -750,6 +889,79 @@ fn build_events_tab(app: &App, projection: &IntentProjection) -> Vec<Line<'stati
     lines
 }
 
+fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let inbox = &app.inbox;
+    let mut lines = vec![
+        Line::from(format!(
+            "Portfolio Attention Inbox | Human: {} | Auto: {} | Stale: {} | Unavail: {} | Info: {}",
+            inbox.human_decision_count,
+            inbox.automated_remediation_count,
+            inbox.stale_evidence_count,
+            inbox.unavailable_source_count,
+            inbox.advisory_count,
+        )),
+        Line::from(format!(
+            "Mode: {} ({})   Nav: j/k or [/]   Refresh ctx: R",
+            app.request_mode.text_badge(),
+            app.request_mode.label(),
+        )),
+        Line::from(""),
+    ];
+
+    if inbox.items.is_empty() {
+        lines.push(Line::from(
+            "Inbox calm: no open human decisions, stale evidence, or unavailable sources.",
+        ));
+        return lines;
+    }
+
+    for (idx, item) in inbox.items.iter().enumerate() {
+        let cursor = if idx == app.inbox_selected { ">" } else { " " };
+        let dup_note = if item.observation_count > 1 {
+            format!(" x{}", item.observation_count)
+        } else {
+            String::new()
+        };
+        let row_style = if idx == app.inbox_selected {
+            palette.selected()
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{cursor} "), row_style),
+            Span::styled(item.category.text_badge(), palette.category(item.category)),
+            Span::raw(" "),
+            Span::styled(
+                item.proof_state.text_badge(),
+                palette.proof(item.proof_state),
+            ),
+            Span::styled(
+                format!(
+                    " {} [{}]{dup_note}",
+                    sanitize(&item.title),
+                    sanitize(&item.repo_id)
+                ),
+                row_style,
+            ),
+        ]));
+        lines.push(Line::from(format!(
+            "    id={} | {}",
+            sanitize(&item.canonical_decision_id),
+            sanitize(&item.reason),
+        )));
+    }
+
+    if inbox.truncated_count > 0 {
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!(
+            "... {} additional inbox item(s) truncated at bounded limit.",
+            inbox.truncated_count
+        )));
+    }
+
+    lines
+}
+
 fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
     vec![
         Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
@@ -796,7 +1008,7 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
 
     let (title, body_lines) = match &app.input_mode {
         InputMode::ComposeIntent { buffer } => (
-            " Compose New Intent ",
+            " Compose New Intent [MODE:GOV] ",
             vec![
                 Line::from("Describe the governed intent to submit to Pincher:"),
                 Line::from(""),
@@ -805,6 +1017,39 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                 Line::from("Enter: submit   Esc: cancel"),
             ],
         ),
+        InputMode::ContextualPrompt {
+            mode,
+            buffer,
+            scope_paths,
+            editing_scope,
+        } => {
+            let chip = app
+                .selection_context
+                .as_ref()
+                .map(|c| sanitize(&c.chip_label()))
+                .unwrap_or_else(|| "[CTX:none]".to_string());
+            let prompt_prefix = if *editing_scope { "  " } else { "> " };
+            let scope_prefix = if *editing_scope { "> " } else { "  " };
+            (
+                if *mode == RequestMode::ReadOnly {
+                    " Ask / Investigate [MODE:RO] "
+                } else {
+                    " Governed Change [MODE:GOV] "
+                },
+                vec![
+                    Line::from(format!("Context: {chip} ({})", mode.label())),
+                    Line::from(format!("{prompt_prefix}Prompt: {}_", sanitize(buffer))),
+                    Line::from(format!(
+                        "{scope_prefix}Scope paths (comma-sep): {}",
+                        sanitize(scope_paths)
+                    )),
+                    Line::from(
+                        "Context only: never grants authority or transfers secrets/raw source.",
+                    ),
+                    Line::from("Tab: switch field   Enter: submit   Esc: cancel"),
+                ],
+            )
+        }
         InputMode::ConfirmDecision {
             decision_id,
             run_id,

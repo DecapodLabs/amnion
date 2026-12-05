@@ -4,6 +4,388 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 pub const PINCHER_HOST_SCHEMA_V1: &str = "pincher.host.v1";
+pub const SELECTION_CONTEXT_SCHEMA_V1: &str = "selection.context.v1";
+
+/// Request execution mode separating non-mutating explanation/investigation from
+/// governed changes that require fresh Decapod intent, custody, and admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestMode {
+    #[default]
+    ReadOnly,
+    GovernedChange,
+}
+
+impl RequestMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::GovernedChange => "governed_change",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read-only (explain/investigate)",
+            Self::GovernedChange => "Governed change (fresh intent + admission)",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "[MODE:RO]",
+            Self::GovernedChange => "[MODE:GOV]",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::ReadOnly => Self::GovernedChange,
+            Self::GovernedChange => Self::ReadOnly,
+        }
+    }
+
+    pub fn allows_mutation(self) -> bool {
+        matches!(self, Self::GovernedChange)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionEntityKind {
+    Intent,
+    Task,
+    Obligation,
+    Component,
+    Evidence,
+    Decision,
+    Proof,
+    Run,
+    Workspace,
+    Unknown(String),
+}
+
+impl SelectionEntityKind {
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Intent => "intent",
+            Self::Task => "task",
+            Self::Obligation => "obligation",
+            Self::Component => "component",
+            Self::Evidence => "evidence",
+            Self::Decision => "decision",
+            Self::Proof => "proof",
+            Self::Run => "run",
+            Self::Workspace => "workspace",
+            Self::Unknown(value) => value.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionProvenance {
+    pub source: SourceType,
+    #[serde(default)]
+    pub transport: Option<String>,
+    pub observed_at: String,
+    #[serde(default)]
+    pub authoritative: bool,
+}
+
+/// User-editable scope attached to a `SelectionContext`.
+///
+/// Selection is strictly contextual: `grants_authority` and `include_raw_source`
+/// are validated to remain `false` before any request dispatch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SelectionScope {
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub grants_authority: bool,
+    #[serde(default)]
+    pub include_raw_source: bool,
+}
+
+impl SelectionScope {
+    pub fn with_paths(mut self, paths: Vec<String>) -> Self {
+        self.paths = paths;
+        self
+    }
+
+    pub fn with_notes(mut self, notes: impl Into<String>) -> Self {
+        let trimmed = notes.into().trim().to_string();
+        self.notes = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.paths.is_empty() {
+            parts.push(format!("paths={}", self.paths.join(",")));
+        }
+        if let Some(notes) = &self.notes
+            && !notes.is_empty()
+        {
+            parts.push(format!("notes={notes}"));
+        }
+        if parts.is_empty() {
+            "default (reference-only)".to_string()
+        } else {
+            parts.join(" ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionRevalidation {
+    Preserved,
+    Stale { reason: String },
+    Cleared { reason: String },
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum SelectionContextError {
+    #[error("unsupported selection schema version: {0}")]
+    UnsupportedSchema(String),
+    #[error("selection context is missing {0}")]
+    MissingField(&'static str),
+    #[error("selection context cannot grant authorization")]
+    AuthorityEscalationAttempt,
+    #[error("selection context must not automatically transfer raw source")]
+    RawSourceTransferAttempt,
+    #[error("selection context contains sensitive or secret material in {0}")]
+    SensitiveMaterial(&'static str),
+    #[error("selection context is stale or unavailable: {0}")]
+    StaleSelection(String),
+}
+
+/// Versioned selection context (`selection.context.v1`) over host/Decapod references.
+///
+/// Selection is context, never authorization, and never transfers secrets,
+/// raw source bodies, or arbitrary browser payloads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelectionContext {
+    pub schema_version: String,
+    pub repo_id: String,
+    #[serde(default)]
+    pub accepted_rev: Option<String>,
+    #[serde(default)]
+    pub workspace_branch: Option<String>,
+    pub entity_kind: SelectionEntityKind,
+    pub entity_id: String,
+    pub label: String,
+    pub provenance: SelectionProvenance,
+    #[serde(default)]
+    pub freshness: SourceFreshness,
+    #[serde(default)]
+    pub scope: SelectionScope,
+    #[serde(default)]
+    pub source_refs: Vec<String>,
+}
+
+impl SelectionContext {
+    pub fn new(
+        repo_id: impl Into<String>,
+        entity_kind: SelectionEntityKind,
+        entity_id: impl Into<String>,
+        label: impl Into<String>,
+        provenance: SelectionProvenance,
+    ) -> Self {
+        Self {
+            schema_version: SELECTION_CONTEXT_SCHEMA_V1.to_string(),
+            repo_id: repo_id.into(),
+            accepted_rev: None,
+            workspace_branch: None,
+            entity_kind,
+            entity_id: entity_id.into(),
+            label: label.into(),
+            provenance,
+            freshness: SourceFreshness::Fresh,
+            scope: SelectionScope::default(),
+            source_refs: Vec::new(),
+        }
+    }
+
+    pub fn with_accepted_rev(mut self, rev: impl Into<String>) -> Self {
+        self.accepted_rev = Some(rev.into());
+        self
+    }
+
+    pub fn with_workspace_branch(mut self, branch: impl Into<String>) -> Self {
+        self.workspace_branch = Some(branch.into());
+        self
+    }
+
+    pub fn with_freshness(mut self, freshness: SourceFreshness) -> Self {
+        self.freshness = freshness;
+        self
+    }
+
+    pub fn with_scope(mut self, scope: SelectionScope) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    pub fn with_source_refs(mut self, refs: Vec<String>) -> Self {
+        self.source_refs = refs;
+        self
+    }
+
+    pub fn is_stale(&self) -> bool {
+        matches!(
+            self.freshness,
+            SourceFreshness::Stale { .. } | SourceFreshness::Unavailable { .. }
+        )
+    }
+
+    /// Revalidates the selection against the current repository identity and
+    /// observed snapshot/revision.
+    ///
+    /// - Repository change -> `Cleared` (must not carry context across repositories).
+    /// - Accepted revision or workspace branch drift -> marks freshness `Stale` and returns `Stale`.
+    /// - Compatible repository and snapshot -> `Preserved` across views.
+    pub fn revalidate(
+        &mut self,
+        current_repo_id: &str,
+        current_accepted_rev: Option<&str>,
+        current_workspace_branch: Option<&str>,
+    ) -> SelectionRevalidation {
+        if self.repo_id != current_repo_id {
+            let reason = format!(
+                "repository changed ({} -> {})",
+                self.repo_id, current_repo_id
+            );
+            self.freshness = SourceFreshness::Stale { age_seconds: 0 };
+            return SelectionRevalidation::Cleared { reason };
+        }
+        if let (Some(prev_rev), Some(next_rev)) =
+            (self.accepted_rev.as_deref(), current_accepted_rev)
+            && prev_rev != next_rev
+        {
+            let reason = format!("accepted revision changed ({prev_rev} -> {next_rev})");
+            self.freshness = SourceFreshness::Stale { age_seconds: 0 };
+            return SelectionRevalidation::Stale { reason };
+        }
+        if let (Some(prev_br), Some(next_br)) =
+            (self.workspace_branch.as_deref(), current_workspace_branch)
+            && prev_br != next_br
+        {
+            let reason = format!("workspace branch changed ({prev_br} -> {next_br})");
+            self.freshness = SourceFreshness::Stale { age_seconds: 0 };
+            return SelectionRevalidation::Stale { reason };
+        }
+        SelectionRevalidation::Preserved
+    }
+
+    /// Validates that the selection context obeys all safety boundaries prior to
+    /// dispatch through Pincher.
+    pub fn validate_for_dispatch(&self, mode: RequestMode) -> Result<(), SelectionContextError> {
+        if self.schema_version != SELECTION_CONTEXT_SCHEMA_V1 {
+            return Err(SelectionContextError::UnsupportedSchema(
+                self.schema_version.clone(),
+            ));
+        }
+        if self.repo_id.trim().is_empty() {
+            return Err(SelectionContextError::MissingField("repo_id"));
+        }
+        if self.entity_id.trim().is_empty() {
+            return Err(SelectionContextError::MissingField("entity_id"));
+        }
+        if self.scope.grants_authority {
+            return Err(SelectionContextError::AuthorityEscalationAttempt);
+        }
+        if self.scope.include_raw_source {
+            return Err(SelectionContextError::RawSourceTransferAttempt);
+        }
+        if contains_sensitive_material(&self.label) {
+            return Err(SelectionContextError::SensitiveMaterial("label"));
+        }
+        if let Some(notes) = &self.scope.notes
+            && contains_sensitive_material(notes)
+        {
+            return Err(SelectionContextError::SensitiveMaterial("scope.notes"));
+        }
+        for path in &self.scope.paths {
+            if contains_sensitive_material(path) || is_sensitive_path(path) {
+                return Err(SelectionContextError::SensitiveMaterial("scope.paths"));
+            }
+        }
+        for reference in &self.source_refs {
+            if contains_sensitive_material(reference) || is_sensitive_path(reference) {
+                return Err(SelectionContextError::SensitiveMaterial("source_refs"));
+            }
+        }
+        if mode == RequestMode::GovernedChange && self.is_stale() {
+            return Err(SelectionContextError::StaleSelection(
+                self.freshness.label(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Compact, narrow-width-safe selection chip label for terminal headers.
+    pub fn chip_label(&self) -> String {
+        let rev = self
+            .accepted_rev
+            .as_deref()
+            .map(|r| {
+                let short: String = r.chars().take(7).collect();
+                format!("@{short}")
+            })
+            .unwrap_or_default();
+        let state = if self.is_stale() { "CTX:STALE" } else { "CTX" };
+        let short_label: String = self.label.chars().take(24).collect();
+        format!(
+            "[{state} {}:{}{rev}]",
+            self.entity_kind.label(),
+            short_label
+        )
+    }
+}
+
+pub fn contains_sensitive_material(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let markers = [
+        "begin private key",
+        "begin rsa private key",
+        "begin openssh private key",
+        "authorization:",
+        "bearer ",
+        "cookie:",
+        "set-cookie:",
+        "pincher_auth_token",
+        "decapod_session_password",
+        "ghp_",
+        "github_pat_",
+        "sk-ant-",
+        "sk-proj-",
+        "akia",
+        "x-api-key",
+        "document.cookie",
+        "localstorage",
+    ];
+    markers.iter().any(|marker| lower.contains(marker))
+}
+
+fn is_sensitive_path(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let file_name = lower.rsplit('/').next().unwrap_or(lower.as_str());
+    file_name == ".env"
+        || file_name.starts_with(".env.")
+        || file_name == "id_rsa"
+        || file_name == "id_ed25519"
+        || file_name.ends_with(".pem")
+        || file_name.ends_with(".key")
+        || lower.contains("/.ssh/")
+        || lower.contains("credentials.json")
+}
 
 /// The producer boundary identifies where an event originated.
 /// `Fixture` is intentionally distinct from live Pincher and authoritative Decapod producers.
@@ -89,6 +471,14 @@ pub struct SourceEvent {
     #[serde(default)]
     pub work_unit_id: Option<String>,
     #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub accepted_rev: Option<String>,
+    #[serde(default)]
+    pub workspace_branch: Option<String>,
+    #[serde(default)]
+    pub selection_context: Option<SelectionContext>,
+    #[serde(default)]
     pub payload: Value,
 }
 
@@ -126,6 +516,10 @@ impl SourceEvent {
             agent_id: None,
             todo_id: None,
             work_unit_id: None,
+            repo_id: None,
+            accepted_rev: None,
+            workspace_branch: None,
+            selection_context: None,
             payload: Value::Object(serde_json::Map::new()),
         }
     }
@@ -197,6 +591,26 @@ impl SourceEvent {
 
     pub fn with_work_unit(mut self, work_unit_id: impl Into<String>) -> Self {
         self.work_unit_id = Some(work_unit_id.into());
+        self
+    }
+
+    pub fn with_repo_id(mut self, repo_id: impl Into<String>) -> Self {
+        self.repo_id = Some(repo_id.into());
+        self
+    }
+
+    pub fn with_accepted_rev(mut self, rev: impl Into<String>) -> Self {
+        self.accepted_rev = Some(rev.into());
+        self
+    }
+
+    pub fn with_workspace_branch(mut self, branch: impl Into<String>) -> Self {
+        self.workspace_branch = Some(branch.into());
+        self
+    }
+
+    pub fn with_selection_context(mut self, selection: SelectionContext) -> Self {
+        self.selection_context = Some(selection);
         self
     }
 
