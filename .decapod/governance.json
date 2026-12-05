@@ -1,0 +1,113 @@
+{
+  "schema_version": "1.0.0",
+  "baseline": {
+    "accepted_commit": "0f8c1b8f171a4abd6a179f37aba41c05ff5d586c"
+  },
+  "change": {
+    "id": "change_01M92Y3T1Q31215B3YAPGQZ6TB",
+    "base_commit": "0f8c1b8f171a4abd6a179f37aba41c05ff5d586c",
+    "target_base": "origin/main"
+  },
+  "checkpoints": [
+    {
+      "id": "cp-amnion-v020",
+      "summary": "Deliver Amnion v0.2.0 live Pincher adapter, Decapod enrichment, governed actions, and living specs",
+      "input_digest": "sha256:30ff0db52d760853563b876d3f278d161c7f4cdd1b4c53cf0b071f82e126c287"
+    },
+    {
+      "id": "cp-amnion-v020-specs",
+      "summary": "Align Amnion v0.2.0 living specs, proof profile, and approved plan",
+      "input_digest": "sha256:45458b1a4a56e7af5f7476af81e79ba179ea0e78ca1b641ccdbf7b474268a002"
+    }
+  ],
+  "intents": {
+    "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB": {
+      "acceptance_criteria": [],
+      "assumptions": [],
+      "boundaries": [
+        "Current claimed task and isolated work branch"
+      ],
+      "constraints": [
+        "root"
+      ],
+      "created_sequence": 1,
+      "id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+      "instruction_origin": {
+        "source_ref": "caller:unverified"
+      },
+      "out_of_scope": [],
+      "proof_requirements": [],
+      "raw_intent": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
+      "refined_intent": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
+      "status": "refined",
+      "updated_sequence": 3
+    }
+  },
+  "sections": {
+    "plan": {
+      "constraints": {
+        "file_touch_budget": null,
+        "forbidden_paths": []
+      },
+      "deferred_questions": [],
+      "human_questions": [],
+      "intent": "Connect Amnion to real pincher.host.v1 streams/CLI/HTTP, reconcile authoritative Decapod evidence read-only, add receipt-backed human actions and drill-down UX.",
+      "phases": [],
+      "proof_hooks": [],
+      "schema_version": "1.1.0",
+      "state": "APPROVED",
+      "stop_conditions": [],
+      "title": "Amnion v0.2.0 live Pincher adapter, Decapod enrichment, and governed actions",
+      "todo_ids": [],
+      "unknowns": [],
+      "unresolved_contradictions": [],
+      "updated_at": "1796470380Z"
+    },
+    "trajectory": {
+      "active_boundaries": [
+        "Current claimed task and isolated work branch"
+      ],
+      "artifact_hash": "sha256:e375e34ff86e274e35815ae5c48dce95acd91ab41915cf4c188f64057fbebaaf",
+      "checks": [],
+      "current_phase": "intent",
+      "custody": {
+        "events": [
+          {
+            "event_id": "event:2",
+            "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+            "kind": "created",
+            "sequence": 2
+          },
+          {
+            "event_id": "event:3",
+            "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+            "kind": "refined",
+            "sequence": 3
+          }
+        ],
+        "knowledge_candidates": [],
+        "next_sequence": 3,
+        "schema_version": "1.1.0",
+        "trajectories": {}
+      },
+      "declared_commands": [],
+      "destination": "pull request",
+      "evidence": [],
+      "inspected_files": [],
+      "intent_id": "intent:change_01M92Y3T1Q31215B3YAPGQZ6TB",
+      "modified_files": [],
+      "next_transitions": [
+        "Refine plan and declare falsifiable checks"
+      ],
+      "repo_scope": [
+        "root"
+      ],
+      "run_id": "branch_01M92Y3T6N4R0REKQGPHVWTPPA",
+      "schema_version": "1.1.0",
+      "shortcut_risk_signals": [],
+      "task_id": "fend_01m92y3c2d4q2gn6",
+      "tool_calls": [],
+      "unresolved_assumptions": []
+    }
+  }
+}

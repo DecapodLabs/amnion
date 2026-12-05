@@ -1,9 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
-/// The producer boundary is provisional until Pincher publishes a compatible
-/// host contract. `Fixture` is intentionally distinct from a real producer.
+pub const PINCHER_HOST_SCHEMA_V1: &str = "pincher.host.v1";
+
+/// The producer boundary identifies where an event originated.
+/// `Fixture` is intentionally distinct from live Pincher and authoritative Decapod producers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceType {
@@ -49,22 +52,41 @@ impl SourceFreshness {
     }
 }
 
-/// A transport-neutral event envelope shaped by the currently available
-/// Pincher broker types. Its string event type is intentional: unknown future
-/// events must survive projection instead of being discarded by deserialization.
+/// Transport-neutral event envelope compatible with `pincher.host.v1` and
+/// synthesized Decapod read-only observations.
+///
+/// The string `event_type` is intentional: unknown future events must survive
+/// projection instead of being discarded during deserialization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceEvent {
+    #[serde(default)]
+    pub schema_version: Option<String>,
     pub event_id: String,
+    #[serde(alias = "kind")]
     pub event_type: String,
+    #[serde(alias = "timestamp")]
     pub source_timestamp: String,
+    #[serde(alias = "source")]
     pub source_type: SourceType,
     #[serde(default)]
+    pub sequence: Option<u64>,
+    #[serde(default)]
+    pub correlation_id: Option<String>,
+    #[serde(default)]
+    pub transport: Option<String>,
+    #[serde(default)]
     pub freshness: SourceFreshness,
+    #[serde(default)]
     pub intent_id: Option<String>,
+    #[serde(default)]
     pub run_id: Option<String>,
+    #[serde(default, alias = "session_id")]
     pub decapod_session_id: Option<String>,
+    #[serde(default)]
     pub agent_id: Option<String>,
+    #[serde(default)]
     pub todo_id: Option<String>,
+    #[serde(default)]
     pub work_unit_id: Option<String>,
     #[serde(default)]
     pub payload: Value,
@@ -89,10 +111,14 @@ impl SourceEvent {
         intent_id: impl Into<String>,
     ) -> Self {
         Self {
+            schema_version: None,
             event_id: event_id.into(),
             event_type: event_type.into(),
             source_timestamp: timestamp.into(),
             source_type,
+            sequence: None,
+            correlation_id: None,
+            transport: None,
             freshness: SourceFreshness::Fresh,
             intent_id: Some(intent_id.into()),
             run_id: None,
@@ -105,7 +131,7 @@ impl SourceEvent {
     }
 
     pub fn from_json(input: &str) -> Result<Self, EventParseError> {
-        let event: Self = serde_json::from_str(input)?;
+        let mut event: Self = serde_json::from_str(input)?;
         if event.event_id.trim().is_empty() {
             return Err(EventParseError::MissingField("event_id"));
         }
@@ -118,7 +144,30 @@ impl SourceEvent {
         if !timestamp_is_plausible(&event.source_timestamp) {
             return Err(EventParseError::InvalidField("source_timestamp"));
         }
+        if event.payload.is_null() {
+            event.payload = Value::Object(serde_json::Map::new());
+        }
         Ok(event)
+    }
+
+    pub fn with_schema_version(mut self, version: impl Into<String>) -> Self {
+        self.schema_version = Some(version.into());
+        self
+    }
+
+    pub fn with_sequence(mut self, sequence: u64) -> Self {
+        self.sequence = Some(sequence);
+        self
+    }
+
+    pub fn with_correlation_id(mut self, correlation_id: impl Into<String>) -> Self {
+        self.correlation_id = Some(correlation_id.into());
+        self
+    }
+
+    pub fn with_transport(mut self, transport: impl Into<String>) -> Self {
+        self.transport = Some(transport.into());
+        self
     }
 
     pub fn with_payload(mut self, payload: Value) -> Self {
@@ -163,6 +212,10 @@ impl SourceEvent {
             .map(str::to_owned)
     }
 
+    pub fn payload_bool(&self, key: &str) -> Option<bool> {
+        self.payload.get(key).and_then(Value::as_bool)
+    }
+
     pub fn payload_strings(&self, key: &str) -> Vec<String> {
         self.payload
             .get(key)
@@ -191,6 +244,105 @@ pub(crate) fn timestamp_is_plausible(timestamp: &str) -> bool {
                 .any(|byte| byte == b'+' || byte == b'-'))
 }
 
+pub fn now_unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn now_iso8601() -> String {
+    unix_seconds_to_iso8601(now_unix_seconds())
+}
+
+/// Converts a Unix timestamp (seconds since 1970-01-01T00:00:00Z) into RFC3339 UTC.
+pub fn unix_seconds_to_iso8601(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+
+    // Civil-from-days algorithm (Howard Hinnant), UTC proleptic Gregorian.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+/// Normalizes either an RFC3339 timestamp or a Decapod epoch-second timestamp
+/// (e.g. `"1796468762Z"` or `"1796468762"`) into RFC3339 UTC.
+pub fn normalize_timestamp(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if timestamp_is_plausible(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let digits = trimmed.strip_suffix('Z').unwrap_or(trimmed);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        let secs = digits.parse::<u64>().ok()?;
+        return Some(unix_seconds_to_iso8601(secs));
+    }
+    None
+}
+
+/// Parses an RFC3339 UTC/offset timestamp into approximate Unix seconds for
+/// freshness age calculations.
+pub fn parse_iso8601_unix_seconds(timestamp: &str) -> Option<i64> {
+    if !timestamp_is_plausible(timestamp) {
+        return None;
+    }
+    let year: i64 = timestamp.get(0..4)?.parse().ok()?;
+    let month: u32 = timestamp.get(5..7)?.parse().ok()?;
+    let day: u32 = timestamp.get(8..10)?.parse().ok()?;
+    let hour: i64 = timestamp.get(11..13)?.parse().ok()?;
+    let minute: i64 = timestamp.get(14..16)?.parse().ok()?;
+    let second: i64 = timestamp.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+
+    // Days-from-civil algorithm (Howard Hinnant).
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let d = day as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + (doe as i64) - 719_468;
+
+    let mut total = days * 86_400 + hour * 3_600 + minute * 60 + second;
+
+    // Handle optional ±HH:MM timezone offset.
+    if let Some(tail) = timestamp.get(19..)
+        && let Some(pos) = tail.find(['+', '-'])
+    {
+        let sign = if tail.as_bytes()[pos] == b'+' { 1 } else { -1 };
+        let offset = &tail[pos + 1..];
+        let mut parts = offset.split(':');
+        if let (Some(oh), Some(om)) = (parts.next(), parts.next())
+            && let (Ok(oh_val), Ok(om_val)) = (oh.parse::<i64>(), om.parse::<i64>())
+        {
+            total -= sign * (oh_val * 3_600 + om_val * 60);
+        }
+    }
+
+    Some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,5 +363,50 @@ mod tests {
             SourceEvent::from_json(input),
             Err(EventParseError::InvalidField("source_timestamp"))
         ));
+    }
+
+    #[test]
+    fn pincher_host_v1_fields_deserialize_and_backwards_compat_holds() {
+        let v1 = r#"{
+            "schema_version": "pincher.host.v1",
+            "event_id": "evt-100",
+            "event_type": "run.started",
+            "source_timestamp": "2026-12-05T11:00:00Z",
+            "source_type": "pincher",
+            "sequence": 42,
+            "correlation_id": "corr-7",
+            "transport": "jsonl",
+            "intent_id": "intent-1",
+            "run_id": "run-1",
+            "payload": {"branch": "agent/main-task"}
+        }"#;
+        let parsed = SourceEvent::from_json(v1).expect("pincher.host.v1 event");
+        assert_eq!(parsed.schema_version.as_deref(), Some("pincher.host.v1"));
+        assert_eq!(parsed.sequence, Some(42));
+        assert_eq!(parsed.correlation_id.as_deref(), Some("corr-7"));
+        assert_eq!(parsed.transport.as_deref(), Some("jsonl"));
+
+        // Legacy minimal envelope without v1 fields still parses cleanly.
+        let legacy = r#"{
+            "event_id": "evt-legacy",
+            "event_type": "work.started",
+            "source_timestamp": "2026-07-21T00:00:00Z",
+            "source_type": "pincher",
+            "intent_id": "intent-legacy"
+        }"#;
+        let parsed_legacy = SourceEvent::from_json(legacy).expect("legacy event");
+        assert_eq!(parsed_legacy.schema_version, None);
+        assert_eq!(parsed_legacy.sequence, None);
+    }
+
+    #[test]
+    fn epoch_and_iso8601_timestamp_roundtrip() {
+        let ts = unix_seconds_to_iso8601(1_700_000_000);
+        assert_eq!(ts, "2023-11-14T22:13:20Z");
+        assert_eq!(parse_iso8601_unix_seconds(&ts), Some(1_700_000_000));
+        assert_eq!(
+            normalize_timestamp("1700000000Z").as_deref(),
+            Some("2023-11-14T22:13:20Z")
+        );
     }
 }

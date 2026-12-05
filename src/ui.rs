@@ -1,55 +1,245 @@
-use crate::app::{App, Verbosity};
+use crate::actions::ReceiptState;
+use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::projection::{Attention, IntentProjection};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, List, ListItem, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+
+struct Palette {
+    monochrome: bool,
+}
+
+impl Palette {
+    fn new(monochrome: bool) -> Self {
+        Self { monochrome }
+    }
+
+    fn brand(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn key(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+        } else {
+            Style::default().fg(Color::Cyan)
+        }
+    }
+
+    fn selected(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        }
+    }
+
+    fn attention(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Yellow)
+        }
+    }
+
+    fn status(&self, attention: &Attention) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match attention {
+            Attention::None => Color::Green,
+            Attention::Approval
+            | Attention::EvidenceRequired
+            | Attention::HandoffDecision
+            | Attention::Interrupted => Color::Yellow,
+            Attention::StaleSource | Attention::AuthorityUnavailable => Color::Magenta,
+            _ => Color::Red,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    fn receipt(&self, state: ReceiptState) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match state {
+            ReceiptState::Acknowledged => Color::Green,
+            ReceiptState::Requested => Color::Yellow,
+            ReceiptState::Rejected | ReceiptState::TimedOut | ReceiptState::Unavailable => {
+                Color::Red
+            }
+        };
+        Style::default().fg(color)
+    }
+
+    fn active_tab(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn muted(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::DIM)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        }
+    }
+}
 
 pub fn draw(frame: &mut Frame<'_>, app: &App) {
+    let area = frame.area();
+    if area.width < 10 || area.height < 6 {
+        frame.render_widget(Paragraph::new("AMNION"), area);
+        return;
+    }
+
+    let palette = Palette::new(app.monochrome);
+    let compact_height = area.height < 16;
+    let header_height = if compact_height { 1 } else { 2 };
+    let footer_height = if compact_height { 1 } else { 2 };
+
     let outer = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
-            Constraint::Min(6),
-            Constraint::Length(2),
+            Constraint::Length(header_height),
+            Constraint::Min(4),
+            Constraint::Length(footer_height),
         ])
-        .split(frame.area());
+        .split(area);
 
-    let header = Paragraph::new(Line::from(vec![
-        Span::styled(
-            " AMNION ",
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::raw(" governed work, quietly visible"),
-    ]))
-    .block(Block::default().borders(Borders::BOTTOM));
-    frame.render_widget(header, outer[0]);
+    draw_header(frame, app, &palette, outer[0], compact_height);
 
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(34), Constraint::Min(35)])
-        .split(outer[1]);
-    draw_intent_list(frame, app, body[0]);
-    draw_detail(frame, app, body[1]);
+    if area.width < 76 {
+        let list_rows = if area.height < 18 { 4 } else { 6 };
+        let stacked = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(list_rows), Constraint::Min(4)])
+            .split(outer[1]);
+        draw_intent_list(frame, app, &palette, stacked[0], true);
+        draw_detail(frame, app, &palette, stacked[1]);
+    } else {
+        let body = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(34), Constraint::Min(40)])
+            .split(outer[1]);
+        draw_intent_list(frame, app, &palette, body[0], false);
+        draw_detail(frame, app, &palette, body[1]);
+    }
 
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled("↑/↓", Style::default().fg(Color::Cyan)),
-        Span::raw(" intents   "),
-        Span::styled("Enter/d", Style::default().fg(Color::Cyan)),
-        Span::raw(" detail   "),
-        Span::styled("v", Style::default().fg(Color::Cyan)),
-        Span::raw(" verbosity   "),
-        Span::styled("q", Style::default().fg(Color::Cyan)),
-        Span::raw(" quit"),
-    ]))
-    .block(Block::default().borders(Borders::TOP));
-    frame.render_widget(footer, outer[2]);
+    draw_footer(frame, app, &palette, outer[2], compact_height);
+
+    if !matches!(app.input_mode, InputMode::Normal) {
+        draw_modal(frame, app, &palette, area);
+    }
 }
 
-fn draw_intent_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
+fn draw_header(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, compact: bool) {
+    let attention_count = app
+        .projections()
+        .iter()
+        .filter(|p| p.attention.requires_human())
+        .count();
+    let attention_summary = if attention_count > 0 {
+        format!(" | !{attention_count} attention")
+    } else {
+        " | calm".to_string()
+    };
+
+    let line = if area.width < 60 {
+        Line::from(vec![
+            Span::styled(" AMNION ", palette.brand()),
+            Span::raw(format!(" {} {}", app.verbosity.label(), attention_summary)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(" AMNION ", palette.brand()),
+            Span::raw(format!(
+                " {} | Pincher: {} | Decapod: {}{}",
+                sanitize(&app.source_label),
+                sanitize(&app.pincher_freshness.label()),
+                sanitize(&app.decapod_freshness.label()),
+                attention_summary,
+            )),
+        ])
+    };
+
+    let widget = if compact {
+        Paragraph::new(line)
+    } else {
+        Paragraph::new(line).block(Block::default().borders(Borders::BOTTOM))
+    };
+    frame.render_widget(widget, area);
+}
+
+fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, compact: bool) {
+    let line = if let Some(notice) = &app.status_notice {
+        Line::from(vec![
+            Span::styled("status: ", palette.key()),
+            Span::raw(sanitize(notice)),
+        ])
+    } else if area.width < 68 {
+        Line::from(vec![
+            Span::styled("j/k", palette.key()),
+            Span::raw(" nav "),
+            Span::styled("1-5", palette.key()),
+            Span::raw(" tab "),
+            Span::styled("n", palette.key()),
+            Span::raw(" new "),
+            Span::styled("a/x", palette.key()),
+            Span::raw(" dec "),
+            Span::styled("v", palette.key()),
+            Span::raw(" verb "),
+            Span::styled("q", palette.key()),
+            Span::raw(" quit"),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("j/k", palette.key()),
+            Span::raw(" intents  "),
+            Span::styled("1-5/Tab", palette.key()),
+            Span::raw(" drill-down  "),
+            Span::styled("n", palette.key()),
+            Span::raw(" new  "),
+            Span::styled("a/x/r", palette.key()),
+            Span::raw(" decide/reply  "),
+            Span::styled("c/u", palette.key()),
+            Span::raw(" cancel/resume  "),
+            Span::styled("v", palette.key()),
+            Span::raw(" verbosity  "),
+            Span::styled("q", palette.key()),
+            Span::raw(" quit"),
+        ])
+    };
+
+    let widget = if compact {
+        Paragraph::new(line)
+    } else {
+        Paragraph::new(line).block(Block::default().borders(Borders::TOP))
+    };
+    frame.render_widget(widget, area);
+}
+
+fn draw_intent_list(
+    frame: &mut Frame<'_>,
+    app: &App,
+    palette: &Palette,
+    area: Rect,
+    compact: bool,
+) {
     let items = app
         .projections()
         .iter()
@@ -61,31 +251,45 @@ fn draw_intent_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 "·"
             };
             let name = projection.title.as_deref().unwrap_or(&projection.intent_id);
-            let text = format!(
-                "{marker} {}\n  {}",
-                sanitize(name),
-                projection.status.label()
-            );
+            let text = if compact {
+                format!(
+                    "{marker} {} {}",
+                    projection.status.text_badge(),
+                    sanitize(name)
+                )
+            } else {
+                format!(
+                    "{marker} {}\n  {} {}",
+                    sanitize(name),
+                    projection.status.text_badge(),
+                    projection.status.label()
+                )
+            };
             let style = if index == app.selected_index() {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                palette.selected()
             } else if projection.attention.requires_human() {
-                Style::default().fg(Color::Yellow)
+                palette.attention()
             } else {
                 Style::default()
             };
             ListItem::new(text).style(style)
         })
         .collect::<Vec<_>>();
-    let list = List::new(items)
-        .block(Block::default().title(" Intents ").borders(Borders::ALL))
-        .highlight_style(Style::default().add_modifier(Modifier::BOLD));
-    frame.render_widget(list, area);
+
+    let mut list_state = ListState::default();
+    if !app.projections().is_empty() {
+        list_state.select(Some(app.selected_index()));
+    }
+
+    let title = format!(" Intents ({}) ", app.projections().len());
+    let list = List::new(items).block(Block::default().title(title).borders(Borders::ALL));
+    frame.render_stateful_widget(list, area, &mut list_state);
 }
 
-fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect) {
+fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
     let Some(projection) = app.selected_projection() else {
         frame.render_widget(
-            Paragraph::new("No governed intents available").block(
+            Paragraph::new("No governed intents available. Press 'n' to compose an intent.").block(
                 Block::default()
                     .title(" Selected intent ")
                     .borders(Borders::ALL),
@@ -97,53 +301,58 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, area: Rect) {
 
     let vertical = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(7), Constraint::Min(5)])
+        .constraints([Constraint::Length(1), Constraint::Min(3)])
         .split(area);
-    let summary = summary_lines(projection, app.verbosity);
-    frame.render_widget(
-        Paragraph::new(Text::from(summary))
-            .block(
-                Block::default()
-                    .title(" Custody spine ")
-                    .borders(Borders::ALL),
-            )
-            .wrap(Wrap { trim: true }),
-        vertical[0],
-    );
 
-    let mut lines = app
-        .visible_activity()
-        .into_iter()
-        .map(|activity| {
-            let prefix = if activity.meaningful { "•" } else { "·" };
-            Line::from(format!(
-                "{prefix} {}  {}",
-                activity.timestamp,
-                sanitize(&activity.text)
-            ))
-        })
-        .collect::<Vec<_>>();
-    if app.detail_open {
-        lines.extend(detail_lines(projection, app.verbosity));
-    } else if lines.is_empty() {
-        lines.push(Line::from(
-            "No meaningful activity yet. Press Enter for detail.",
-        ));
-    }
+    draw_tab_bar(frame, app, palette, vertical[0]);
+
+    let lines = match app.active_tab {
+        DetailTab::Summary => build_summary_tab(app, projection, palette),
+        DetailTab::Conversation => build_conversation_tab(projection, palette),
+        DetailTab::Workspace => build_workspace_tab(projection, palette),
+        DetailTab::Validation => build_validation_tab(projection, palette),
+        DetailTab::Events => build_events_tab(app, projection),
+    };
+
     let title = format!(
-        " Activity · {} · {} ",
+        " {} · {} · {} ",
+        app.active_tab.label(),
         app.verbosity.label(),
-        if app.detail_open { "open" } else { "quiet" }
+        if app.detail_open { "expanded" } else { "calm" }
     );
     frame.render_widget(
         Paragraph::new(Text::from(lines))
             .block(Block::default().title(title).borders(Borders::ALL))
-            .wrap(Wrap { trim: true }),
+            .wrap(Wrap { trim: true })
+            .scroll((app.detail_scroll, 0)),
         vertical[1],
     );
 }
 
-fn summary_lines(projection: &IntentProjection, verbosity: Verbosity) -> Vec<Line<'static>> {
+fn draw_tab_bar(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
+    let mut spans = Vec::new();
+    for tab in DetailTab::all() {
+        let label = if area.width < 55 {
+            format!(" {} ", tab.number())
+        } else {
+            format!(" {} {} ", tab.number(), tab.label())
+        };
+        let style = if tab == app.active_tab {
+            palette.active_tab()
+        } else {
+            palette.muted()
+        };
+        spans.push(Span::styled(label, style));
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn build_summary_tab(
+    app: &App,
+    projection: &IntentProjection,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
     let name = projection.title.as_deref().unwrap_or("Untitled intent");
     let todo = projection
         .custody
@@ -157,56 +366,392 @@ fn summary_lines(projection: &IntentProjection, verbosity: Verbosity) -> Vec<Lin
         .as_ref()
         .map(|workspace| workspace.reference.clone())
         .unwrap_or_else(|| "Unknown".to_string());
-    vec![
+
+    let mut lines = vec![
         Line::from(vec![
             Span::styled(
                 sanitize(name),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             Span::raw("  "),
-            status_span(projection),
+            Span::styled(
+                format!(
+                    "{} {}",
+                    projection.status.text_badge(),
+                    projection.status.label()
+                ),
+                palette.status(&projection.attention),
+            ),
         ]),
         Line::from(format!("Attention: {}", projection.attention.label())),
         Line::from(format!("Authority: {}", projection.authority.label())),
         Line::from(format!("Freshness: {}", projection.freshness.label())),
         Line::from(format!(
-            "Todo: {todo}   Workspace: {}",
+            "Todo: {}   Workspace: {}",
+            sanitize(&todo),
             sanitize(&workspace)
         )),
         Line::from(format!(
-            "Validation: {:?}   Proof: {:?}",
-            projection.custody.validation.state, projection.custody.proof.state
+            "Validation: {:?} ({})   Proof: {:?} ({})",
+            projection.custody.validation.state,
+            projection
+                .custody
+                .validation
+                .source
+                .as_ref()
+                .map_or("none", |s| s.label()),
+            projection.custody.proof.state,
+            projection
+                .custody
+                .proof
+                .source
+                .as_ref()
+                .map_or("none", |s| s.label()),
         )),
-        if verbosity == Verbosity::Quiet {
-            Line::from("Press Enter to inspect custody, evidence, and source events.")
-        } else {
-            Line::from(format!(
-                "Custody: run={:?} session={:?} work-unit={:?}",
-                projection.custody.run_id,
-                projection.custody.decapod_session_id,
-                projection.custody.work_unit_id
-            ))
-        },
-    ]
-}
+    ];
 
-fn status_span(projection: &IntentProjection) -> Span<'static> {
-    let color = match projection.attention {
-        Attention::None => Color::Green,
-        Attention::Approval | Attention::EvidenceRequired | Attention::HandoffDecision => {
-            Color::Yellow
+    if projection.branch.is_some()
+        || projection.commit_sha.is_some()
+        || projection.transport.is_some()
+    {
+        lines.push(Line::from(format!(
+            "Branch: {}   Commit: {}   Transport: {}",
+            sanitize(projection.branch.as_deref().unwrap_or("-")),
+            sanitize(projection.commit_sha.as_deref().unwrap_or("-")),
+            sanitize(projection.transport.as_deref().unwrap_or("-")),
+        )));
+    }
+
+    if app.verbosity != Verbosity::Quiet || app.detail_open {
+        lines.push(Line::from(format!(
+            "Custody: run={} session={} work-unit={}",
+            sanitize(projection.custody.run_id.as_deref().unwrap_or("-")),
+            sanitize(
+                projection
+                    .custody
+                    .decapod_session_id
+                    .as_deref()
+                    .unwrap_or("-")
+            ),
+            sanitize(projection.custody.work_unit_id.as_deref().unwrap_or("-")),
+        )));
+    }
+
+    if !projection.pending_decisions.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Decisions (press 'a' approve, 'x' deny, 'r' reply):",
+            palette.attention(),
+        )));
+        for dec in &projection.pending_decisions {
+            lines.push(Line::from(format!(
+                "  [{}] {} ({}) — {} [options: {}]",
+                dec.state.label(),
+                sanitize(&dec.decision_id),
+                sanitize(&dec.decision_kind),
+                sanitize(&dec.reason),
+                sanitize(&dec.options.join("/")),
+            )));
         }
-        Attention::StaleSource | Attention::AuthorityUnavailable => Color::Magenta,
-        _ => Color::Red,
-    };
-    Span::styled(
-        projection.status.label().to_string(),
-        Style::default().fg(color).add_modifier(Modifier::BOLD),
-    )
+    }
+
+    if !projection.custody.blockers.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("Blockers:", palette.attention())));
+        for blocker in &projection.custody.blockers {
+            lines.push(Line::from(format!("  ! {}", sanitize(&blocker.cause))));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Recent activity:",
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    let activities = app.visible_activity();
+    if activities.is_empty() {
+        lines.push(Line::from(
+            "  No meaningful activity yet. Press Enter or '2'-'5' to drill down.",
+        ));
+    } else {
+        for activity in activities {
+            let prefix = if activity.meaningful { "•" } else { "·" };
+            lines.push(Line::from(format!(
+                "  {prefix} {}  {}",
+                activity.timestamp,
+                sanitize(&activity.text)
+            )));
+        }
+    }
+
+    if !app.action_receipts.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Action receipts (client routing only; awaits authoritative event):",
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for receipt in app.action_receipts.iter().rev().take(5) {
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    format!("[{}]", receipt.state.label()),
+                    palette.receipt(receipt.state),
+                ),
+                Span::raw(format!(
+                    " {} ({}): {}",
+                    sanitize(&receipt.action_kind),
+                    sanitize(&receipt.request_id),
+                    sanitize(&receipt.message)
+                )),
+            ]));
+        }
+    }
+
+    if app.detail_open {
+        lines.push(Line::from(""));
+        lines.extend(compact_detail_lines(projection));
+    }
+
+    lines
 }
 
-fn detail_lines(projection: &IntentProjection, verbosity: Verbosity) -> Vec<Line<'static>> {
+fn build_conversation_tab(projection: &IntentProjection, palette: &Palette) -> Vec<Line<'static>> {
+    if projection.conversation.is_empty() {
+        return vec![
+            Line::from("No conversational turns recorded yet."),
+            Line::from("Press 'r' to send a reply or 'n' to compose a new intent."),
+        ];
+    }
+    let mut lines = Vec::new();
+    for turn in &projection.conversation {
+        let streaming_tag = if turn.streaming {
+            " (streaming...)"
+        } else {
+            ""
+        };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("[{}]{streaming_tag}", turn.role.label()),
+                palette.key(),
+            ),
+            Span::raw(format!(" {}", turn.timestamp)),
+        ]));
+        for content_line in turn.content.lines() {
+            lines.push(Line::from(format!("  {}", sanitize(content_line))));
+        }
+        lines.push(Line::from(""));
+    }
+    lines
+}
+
+fn build_workspace_tab(projection: &IntentProjection, palette: &Palette) -> Vec<Line<'static>> {
     let mut lines = vec![
+        Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
+        Line::from(format!(
+            "Workspace: {}",
+            projection
+                .custody
+                .workspace
+                .as_ref()
+                .map(|w| format!("{} (known={})", sanitize(&w.reference), w.known))
+                .unwrap_or_else(|| "Unknown".to_string())
+        )),
+        Line::from(format!(
+            "Branch: {}",
+            sanitize(projection.branch.as_deref().unwrap_or("Unknown"))
+        )),
+        Line::from(format!(
+            "Commit SHA: {}",
+            sanitize(projection.commit_sha.as_deref().unwrap_or("Unknown"))
+        )),
+        Line::from(format!(
+            "Run: {}   Session: {}   Agent: {}",
+            sanitize(projection.custody.run_id.as_deref().unwrap_or("-")),
+            sanitize(
+                projection
+                    .custody
+                    .decapod_session_id
+                    .as_deref()
+                    .unwrap_or("-")
+            ),
+            sanitize(projection.custody.agent_id.as_deref().unwrap_or("-")),
+        )),
+        Line::from(""),
+        Line::from(Span::styled(
+            format!(
+                "Touched files ({}):",
+                projection.custody.touched_files.len()
+            ),
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+    ];
+
+    if projection.custody.touched_files.is_empty() {
+        lines.push(Line::from("  None observed"));
+    } else {
+        for path in &projection.custody.touched_files {
+            lines.push(Line::from(format!("  - {}", sanitize(path))));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!("Denied actions ({}):", projection.denied_actions.len()),
+        palette.attention(),
+    )));
+    if projection.denied_actions.is_empty() {
+        lines.push(Line::from("  None"));
+    } else {
+        for denied in &projection.denied_actions {
+            lines.push(Line::from(format!(
+                "  ! [{}] {} — {} (policy: {})",
+                denied.source.label(),
+                sanitize(denied.tool.as_deref().unwrap_or(&denied.action)),
+                sanitize(&denied.reason),
+                sanitize(denied.policy_ref.as_deref().unwrap_or("-")),
+            )));
+        }
+    }
+    lines
+}
+
+fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec<Line<'static>> {
+    let val = &projection.custody.validation;
+    let proof = &projection.custody.proof;
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "Current Validation:",
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(format!(
+            "  State: {:?}   Source: {}   Ref: {}   Commit: {}",
+            val.state,
+            val.source.as_ref().map_or("none", |s| s.label()),
+            sanitize(val.reference.as_deref().unwrap_or("-")),
+            sanitize(val.commit_sha.as_deref().unwrap_or("-")),
+        )),
+    ];
+    for err in &val.details {
+        lines.push(Line::from(format!("  ! {}", sanitize(err))));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "Validation History ({} attempts):",
+            projection.validation_history.len()
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if projection.validation_history.is_empty() {
+        lines.push(Line::from("  No attempts recorded"));
+    } else {
+        for attempt in &projection.validation_history {
+            lines.push(Line::from(format!(
+                "  • {} [{:?}] id={} source={} commit={}",
+                attempt.observed_at,
+                attempt.state,
+                sanitize(attempt.validation_id.as_deref().unwrap_or("-")),
+                attempt.source.label(),
+                sanitize(attempt.commit_sha.as_deref().unwrap_or("-")),
+            )));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "Proof Evidence:",
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(format!(
+        "  State: {:?}   Source: {}   Ref: {}",
+        proof.state,
+        proof.source.as_ref().map_or("none", |s| s.label()),
+        sanitize(proof.reference.as_deref().unwrap_or("-")),
+    )));
+    for err in &proof.details {
+        lines.push(Line::from(format!("  ! {}", sanitize(err))));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(format!(
+        "Authoritative Ready: {}",
+        if projection.has_authoritative_ready_evidence() {
+            "YES (Decapod validation + proof confirmed)"
+        } else {
+            "NO (requires Decapod validation + proof confirmation)"
+        }
+    )));
+
+    if let Some(handoff) = &projection.custody.handoff {
+        lines.push(Line::from(format!(
+            "Handoff: {} (ref={}, authoritative={})",
+            sanitize(&handoff.state),
+            sanitize(handoff.reference.as_deref().unwrap_or("-")),
+            handoff.authoritative
+        )));
+    }
+
+    if !projection.diagnostics.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Diagnostics:",
+            palette.attention(),
+        )));
+        for diag in &projection.diagnostics {
+            lines.push(Line::from(format!("  - {}", sanitize(diag))));
+        }
+    }
+
+    lines
+}
+
+fn build_events_tab(app: &App, projection: &IntentProjection) -> Vec<Line<'static>> {
+    let mut lines = vec![
+        Line::from(format!(
+            "Observed events: {}   Unknown preserved: {}   Diagnostics: {}",
+            projection.events.len(),
+            projection.unknown_events.len(),
+            projection.diagnostics.len()
+        )),
+        Line::from(""),
+    ];
+
+    for event in &projection.events {
+        let seq = event.sequence.map(|s| format!("#{s} ")).unwrap_or_default();
+        lines.push(Line::from(format!(
+            "{seq}{} · {} · {} ({})",
+            event.source_timestamp,
+            sanitize(&event.event_type),
+            event.source_type.label(),
+            sanitize(&event.event_id),
+        )));
+        if matches!(app.verbosity, Verbosity::Debug | Verbosity::Detailed) {
+            lines.push(Line::from(format!(
+                "  payload: {}",
+                sanitize(&event.payload.to_string())
+            )));
+        }
+    }
+
+    if !projection.unknown_events.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from("Preserved unknown events:"));
+        for event in &projection.unknown_events {
+            lines.push(Line::from(format!(
+                "  raw {} ({}): {}",
+                sanitize(&event.event_id),
+                sanitize(&event.event_type),
+                sanitize(&event.payload.to_string())
+            )));
+        }
+    }
+
+    lines
+}
+
+fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
+    vec![
         Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
         Line::from(format!(
             "Touched files: {}",
@@ -217,68 +762,117 @@ fn detail_lines(projection: &IntentProjection, verbosity: Verbosity) -> Vec<Line
                     .custody
                     .touched_files
                     .iter()
-                    .map(|path| sanitize(path))
+                    .map(|p| sanitize(p))
                     .collect::<Vec<_>>()
                     .join(", ")
             }
         )),
         Line::from(format!(
-            "Approvals: {}",
-            projection
-                .custody
-                .approvals
-                .iter()
-                .map(|approval| format!("{} [{}]", sanitize(&approval.id), approval.state))
-                .collect::<Vec<_>>()
-                .join(", ")
-                .if_empty(|| "None".to_string())
-        )),
-        Line::from(format!(
-            "Blockers: {}",
-            projection
-                .custody
-                .blockers
-                .iter()
-                .map(|blocker| sanitize(&blocker.cause))
-                .collect::<Vec<_>>()
-                .join("; ")
-                .if_empty(|| "None".to_string())
-        )),
-        Line::from(format!(
             "Diagnostics: {}",
-            projection
-                .diagnostics
-                .iter()
-                .map(|diagnostic| sanitize(diagnostic))
-                .collect::<Vec<_>>()
-                .join("; ")
-                .if_empty(|| "None".to_string())
+            if projection.diagnostics.is_empty() {
+                "None".to_string()
+            } else {
+                projection
+                    .diagnostics
+                    .iter()
+                    .map(|d| sanitize(d))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            }
         )),
         Line::from(format!(
             "Unknown events preserved: {}",
             projection.unknown_events.len()
         )),
-    ];
-    if matches!(verbosity, Verbosity::Detailed | Verbosity::Debug) {
-        lines.extend(projection.events.iter().map(|event| {
-            Line::from(format!(
-                "event {} · {} · {}",
-                sanitize(&event.event_id),
-                sanitize(&event.event_type),
-                event.source_type.label()
-            ))
-        }));
-    }
-    if verbosity == Verbosity::Debug {
-        lines.extend(projection.unknown_events.iter().map(|event| {
-            Line::from(format!(
-                "raw {}: {}",
-                sanitize(&event.event_id),
-                sanitize(&event.payload.to_string())
-            ))
-        }));
-    }
-    lines
+    ]
+}
+
+fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
+    let modal_width = area.width.saturating_sub(4).clamp(24, 68).min(area.width);
+    let modal_height = area.height.saturating_sub(2).clamp(6, 10).min(area.height);
+    let x = area.x + area.width.saturating_sub(modal_width) / 2;
+    let y = area.y + area.height.saturating_sub(modal_height) / 2;
+    let popup = Rect::new(x, y, modal_width, modal_height);
+
+    let (title, body_lines) = match &app.input_mode {
+        InputMode::ComposeIntent { buffer } => (
+            " Compose New Intent ",
+            vec![
+                Line::from("Describe the governed intent to submit to Pincher:"),
+                Line::from(""),
+                Line::from(format!("> {}_", sanitize(buffer))),
+                Line::from(""),
+                Line::from("Enter: submit   Esc: cancel"),
+            ],
+        ),
+        InputMode::ConfirmDecision {
+            decision_id,
+            run_id,
+            action,
+            comment,
+        } => (
+            " Confirm Human Decision ",
+            vec![
+                Line::from(format!(
+                    "Action: {}   Decision: {}   Run: {}",
+                    action.as_str().to_uppercase(),
+                    sanitize(decision_id),
+                    sanitize(run_id),
+                )),
+                Line::from(format!("Optional comment: {}_", sanitize(comment))),
+                Line::from("Note: submits receipt only; Decapod/Pincher confirms truth."),
+                Line::from("Enter: submit   Esc: cancel"),
+            ],
+        ),
+        InputMode::ReplyMessage {
+            run_id,
+            decision_id,
+            buffer,
+        } => (
+            " Reply to Run ",
+            vec![
+                Line::from(format!(
+                    "Run: {}   Decision: {}",
+                    sanitize(run_id),
+                    sanitize(decision_id.as_deref().unwrap_or("none"))
+                )),
+                Line::from(format!("> {}_", sanitize(buffer))),
+                Line::from("Enter: send   Esc: cancel"),
+            ],
+        ),
+        InputMode::ConfirmCancel { run_id } => (
+            " Confirm Cancel Run ",
+            vec![
+                Line::from(format!(
+                    "Request cancellation for run {}?",
+                    sanitize(run_id)
+                )),
+                Line::from(""),
+                Line::from("Enter: confirm cancel   Esc: back"),
+            ],
+        ),
+        InputMode::ResumeRun { run_id, buffer } => (
+            " Resume Run ",
+            vec![
+                Line::from(format!("Resume run {} (optional note):", sanitize(run_id))),
+                Line::from(format!("> {}_", sanitize(buffer))),
+                Line::from("Enter: resume   Esc: cancel"),
+            ],
+        ),
+        InputMode::Normal => return,
+    };
+
+    frame.render_widget(Clear, popup);
+    frame.render_widget(
+        Paragraph::new(Text::from(body_lines))
+            .block(
+                Block::default()
+                    .title(Span::styled(title, palette.brand()))
+                    .borders(Borders::ALL),
+            )
+            .wrap(Wrap { trim: true }),
+        popup,
+    );
 }
 
 fn sanitize(value: &str) -> String {
@@ -288,22 +882,14 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
-trait EmptyFallback {
-    fn if_empty(self, fallback: impl FnOnce() -> String) -> String;
-}
-
-impl EmptyFallback for String {
-    fn if_empty(self, fallback: impl FnOnce() -> String) -> String {
-        if self.is_empty() { fallback() } else { self }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::{SourceEvent, SourceType};
     use crate::{fixtures, projection::Reducer};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use serde_json::json;
 
     #[test]
     fn fixture_scenarios_render_without_panic() {
@@ -313,6 +899,53 @@ mod tests {
             let backend = TestBackend::new(100, 40);
             let mut terminal = Terminal::new(backend).expect("terminal");
             terminal.draw(|frame| draw(frame, &app)).expect("draw");
+        }
+    }
+
+    #[test]
+    fn narrow_and_monochrome_render_cleanly_across_all_states_and_tabs() {
+        let mut events = fixtures::demo_events();
+        events.push(
+            SourceEvent::new(
+                "evt-int-1",
+                "intent.created",
+                "2026-12-05T10:00:00Z",
+                SourceType::Pincher,
+                "fixture/interrupted",
+            )
+            .with_payload(json!({"title": "Interrupted migration"})),
+        );
+        events.push(
+            SourceEvent::new(
+                "evt-int-2",
+                "run.interrupted",
+                "2026-12-05T10:00:05Z",
+                SourceType::Pincher,
+                "fixture/interrupted",
+            )
+            .with_run("run-int-1")
+            .with_payload(json!({"reason": "waiting on human resume"})),
+        );
+
+        let state = Reducer::new().reduce(events);
+        for (width, height) in [(40, 12), (60, 20), (100, 32)] {
+            for monochrome in [false, true] {
+                let mut app = App::new(state.projections());
+                app.set_monochrome(monochrome);
+                for tab in DetailTab::all() {
+                    app.active_tab = tab;
+                    let backend = TestBackend::new(width, height);
+                    let mut terminal = Terminal::new(backend).expect("terminal");
+                    terminal.draw(|frame| draw(frame, &app)).expect("draw");
+                }
+                // Also test modal rendering at narrow width.
+                app.input_mode = InputMode::ComposeIntent {
+                    buffer: "Add tests".to_string(),
+                };
+                let backend = TestBackend::new(width, height);
+                let mut terminal = Terminal::new(backend).expect("terminal");
+                terminal.draw(|frame| draw(frame, &app)).expect("draw");
+            }
         }
     }
 

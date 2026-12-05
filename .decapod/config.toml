@@ -1,7 +1,16 @@
 schema_version = "1.0.0"
 
+[context]
+declared_sources = []
+
+[custody]
+isolation = "container"
+
+[governance]
+approval_categories = ["destructive_operations"]
+protected_paths = []
+
 [init]
-specs = true
 ci = true
 diagram_style = "mermaid"
 entrypoints = [
@@ -10,20 +19,48 @@ entrypoints = [
     "GEMINI.md",
     "CODEX.md",
 ]
+readme_badge = true
+specs = true
+
+[proof]
+validation_buildkite_preflights = false
+
+[[proof.commands]]
+name = "cargo-clippy"
+command = "cargo"
+args = ["clippy", "--all-targets", "--all-features", "--", "-D", "warnings"]
+
+[[proof.commands]]
+name = "cargo-fmt"
+command = "cargo"
+args = ["fmt", "--check"]
+
+[[proof.commands]]
+name = "cargo-test"
+command = "cargo"
+args = ["test"]
+
+[proof.required_profile]
+id = "repo.pr-readiness.v1"
+reviewed_sources_digest = "sha256:5255ee64fa02a2c569cb16a74344822892ff6110dbde2f30afd4c94b135568d5"
 
 [repo]
-product_name = "amnion"
-product_summary = "UI/UX layer. The soft place where intent becomes visible. The terminal cockpit, workspace, conversation surface, intent browser, status view, and human interaction layer."
 architecture_direction = "cli"
-product_type = "cli"
-done_criteria = "Done means Amnion provides a soft, terminal-native Rust TUI where a human can move between governed intents, see each intent’s calm custody state at a glance, and drill into details only when needed: active agent/session, claimed todos, current worktree, touched files, Decapod validation state, approvals, blockers, proof artifacts, handoff summary, and recent meaningful activity. Amnion must not run the agent loop itself; it renders and controls Pincher-managed execution while treating Decapod as the source of governance truth. The default experience should be quiet and confidence-oriented, with minimal log noise, explicit human-attention states, and adjustable verbosity for deeper event streams, raw logs, validation failures, and proof inspection."
+backend = "local"
 base_branch = "main"
-primary_languages = ["Rust"]
+container_workspaces = true
+declared_capabilities = ["event-driven"]
 detected_surfaces = [
     "cargo",
     "rust",
 ]
+done_criteria = "Done means Amnion provides a soft, terminal-native Rust TUI where a human can move between governed intents, see each intent’s calm custody state at a glance, and drill into details only when needed: active agent/session, claimed todos, current worktree, touched files, Decapod validation state, approvals, blockers, proof artifacts, handoff summary, and recent meaningful activity. Amnion must not run the agent loop itself; it renders and controls Pincher-managed execution while treating Decapod as the source of governance truth. The default experience should be quiet and confidence-oriented, with minimal log noise, explicit human-attention states, and adjustable verbosity for deeper event streams, raw logs, validation failures, and proof inspection."
 external_tracker = false
-container_workspaces = true
 mode = "local"
-declared_capabilities = ["event-driven"]
+primary_languages = ["Rust"]
+product_name = "amnion"
+product_summary = "Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher."
+product_type = "cli"
+
+[tracker]
+provider = "decapod"
