@@ -6,6 +6,7 @@ pub enum FixtureScenario {
     ActiveHealthy,
     AwaitingApproval,
     Blocked,
+    Interrupted,
     ValidationFailure,
     ProofPending,
     AuthoritativelyReady,
@@ -17,11 +18,12 @@ pub enum FixtureScenario {
     ConflictingEvidence,
 }
 
-pub fn all_scenarios() -> [FixtureScenario; 12] {
+pub fn all_scenarios() -> [FixtureScenario; 13] {
     [
         FixtureScenario::ActiveHealthy,
         FixtureScenario::AwaitingApproval,
         FixtureScenario::Blocked,
+        FixtureScenario::Interrupted,
         FixtureScenario::ValidationFailure,
         FixtureScenario::ProofPending,
         FixtureScenario::AuthoritativelyReady,
@@ -39,6 +41,7 @@ pub fn title(scenario: FixtureScenario) -> &'static str {
         FixtureScenario::ActiveHealthy => "Refactor workspace custody",
         FixtureScenario::AwaitingApproval => "Approve release boundary",
         FixtureScenario::Blocked => "Resolve missing workspace",
+        FixtureScenario::Interrupted => "Resume paused migration",
         FixtureScenario::ValidationFailure => "Repair failing validation",
         FixtureScenario::ProofPending => "Collect promotion proof",
         FixtureScenario::AuthoritativelyReady => "Review completed migration",
@@ -56,14 +59,16 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
     let title = title(scenario);
     let mut events = vec![
         base("001", "intent.created", &intent, SourceType::Fixture)
-            .with_payload(json!({"title": title})),
+            .with_payload(json!({"title": title, "prompt": title})),
         base("002", "work.started", &intent, SourceType::Pincher)
             .with_run("run-7f3e")
             .with_session("session-01J0-AMNION")
             .with_agent("agent-pincher-executor")
             .with_todo("todo-01J0-REFAC")
             .with_work_unit("workunit-01J0-REFAC")
+            .with_transport("fixture")
             .with_payload(json!({
+                "branch": "agent/pincher/refac",
                 "workspace": ".decapod/workspaces/agent-pincher-refac",
                 "workspace_known": true,
                 "touched_files": ["src/adapter.rs", "tests/projection.rs"]
@@ -73,12 +78,23 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
     match scenario {
         FixtureScenario::ActiveHealthy => {
             events.push(base("003", "work.progress", &intent, SourceType::Pincher));
+            events.push(
+                base("004", "assistant.message", &intent, SourceType::Pincher).with_payload(
+                    json!({
+                        "turn_id": "turn-1",
+                        "content": "Updated custody adapter; preparing validation checks."
+                    }),
+                ),
+            );
         }
         FixtureScenario::AwaitingApproval => {
             events.push(
                 base("003", "approval.requested", &intent, SourceType::Pincher).with_payload(
                     json!({
+                        "decision_id": "interlock-release-7",
                         "approval_id": "interlock-release-7",
+                        "decision_kind": "release_boundary",
+                        "options": ["approve", "deny"],
                         "reason": "Promotion changes the protected branch"
                     }),
                 ),
@@ -89,6 +105,13 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
                 base("003", "blocked", &intent, SourceType::Pincher).with_payload(json!({
                     "blocker_id": "custody-missing-2",
                     "cause": "workspace path was not returned by the source"
+                })),
+            );
+        }
+        FixtureScenario::Interrupted => {
+            events.push(
+                base("003", "run.interrupted", &intent, SourceType::Pincher).with_payload(json!({
+                    "reason": "Paused by operator; press 'u' to request resume"
                 })),
             );
         }
@@ -219,6 +242,11 @@ mod tests {
             projections
                 .iter()
                 .any(|p| p.attention == Attention::SourceConflict)
+        );
+        assert!(
+            projections
+                .iter()
+                .any(|p| p.status == IntentStatus::Interrupted)
         );
     }
 }
