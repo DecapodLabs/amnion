@@ -1,77 +1,30 @@
 # .decapod - Decapod Control Plane
 
-Decapod is the daemonless, local-first governance kernel behind AI coding agents. Agents call it on demand to turn intent into context, then context into explicit specifications before inference, enforce boundaries, and deliver proof-backed completion across concurrent multi-agent work.
+This directory is the repository-local control plane for Decapod. It keeps
+project policy, durable execution state, generated projections, proof artifacts,
+and isolated workspaces separate from product source.
 
-GitHub: https://github.com/DecapodLabs/decapod
-Canonical Contract: `assets/constitution.json` section `core/DECAPOD`
+Project configuration lives in [`config.toml`](config.toml). Project-specific
+policy overlays live in [`OVERRIDE.md`](OVERRIDE.md); keep them minimal,
+explicit, and committed. Omitted override sections are valid when a project
+does not need to customize those directives.
 
-## What This Directory Is
+The authority hierarchy is embedded constitution, project override, then task
+policy. Configuration selects repository behavior; living specs explain the
+project contract; generated projections and proof artifacts report the governed
+state.
 
-This `.decapod/` directory is the local control plane for this repository.
-It keeps Decapod-owned state, generated artifacts, and isolated workspaces separate from your product source tree.
+For the human documentation and operating model, see the
+[official Decapod docs](https://decapodlabs.github.io/decapod/). The source and
+issue tracker are on [GitHub](https://github.com/DecapodLabs/decapod).
 
-`OVERRIDE.md` and `README.md` intentionally stay at this top level.
+## Directory Map
 
-## Quick Start
-
-1. `decapod init --proof`
-2. `decapod validate`
-3. `decapod constitution get core/DECAPOD`
-4. `decapod session acquire`
-5. `decapod rpc --op agent.init`
-6. `decapod workspace status`
-7. `decapod todo add \"<task>\" && decapod todo claim --id <task-id>`
-8. `decapod workspace ensure`
-
-## Migrating Custom Agent Files
-
-If you have existing files like `SOUL.md` or `MEMORY.md` that were used for agent instructions, you can migrate them into the Decapod governance layer.
-
-After running `decapod init`, simply ask your agent to **"consolidate my [FILE.md] content into the .decapod/OVERRIDE.md substrate"**. This ensures your project-specific intent is merged into the correct constitutional sections while allowing Decapod to manage the primary entrypoints.
-
-## Aptitude Memory
-
-Decapod aptitude remains for preferences and behavior recall:
-
-```bash
-# Record a preference
-decapod data aptitude add --category git --key branch_prefix --value "feature/" --confidence 90
-
-# Get contextual prompts
-decapod data aptitude prompt --query "commit"
-
-# Record an observation
-decapod data aptitude observe --category code_style --content "Team prefers async/await over tokio::spawn"
-```
-
-## Canonical Layout
-
-- `README.md`: operator onboarding and control-plane map.
-- `OVERRIDE.md`: project-local override layer for embedded constitution directives.
-- `data/`: canonical control-plane state (SQLite + ledgers).
-- `generated/specs/`: living project specs scaffolded by `decapod init`.
-- `generated/context/`: deterministic context capsule artifacts.
-- `generated/artifacts/provenance/`: promotion manifests and convergence checklist.
-- `generated/artifacts/inventory/`: deterministic release inventory artifacts.
-- `generated/artifacts/diagnostics/`: opt-in diagnostics artifacts.
-- `workspaces/`: isolated todo-scoped git worktrees for implementation.
-
-## How It Works
-
-Decapod uses a **JSON-based constitution** to govern agent behavior. Instead of the agent reading full Markdown documents, it uses the Decapod CLI to query specific directives.
-
-1. **Indexing**: Decapod indexes the constitution graph when called.
-2. **Selective Context**: Agents query exact sections (directives) needed for the current task, minimizing context overhead.
-3. **Local Overrides**: You can override any constitution directive in [.decapod/OVERRIDE.md](OVERRIDE.md) using the specific directive ID.
-
-## Why Teams Use This
-
-- Agent-first interface with explicit governance.
-- Local-first execution without daemon overhead.
-- Integrated TODO, claims, context, validation, and proof in one harness.
-- Cleaner repos: Decapod concerns stay in `.decapod/`.
-
-## Override Workflow
-
-Edit `.decapod/OVERRIDE.md` to add project-specific policy overlays without forking Decapod.
-Keep overrides minimal, explicit, and committed.
+- `config.toml`: repository configuration and declared capabilities.
+- `OVERRIDE.md`: project-local policy overlays.
+- `data/`: canonical local control-plane state, including `decapod.db`.
+- `governance.json`: compact accepted baseline, current-PR claims, checkpoints, and normalized plan/trajectory/validation sections.
+- `managed/specs/`: authored living specs plus generated attestations.
+- `managed/context/`: generated context projections.
+- `managed/artifacts/`: generated provenance, inventory, and diagnostics.
+- `workspaces/`: isolated todo-scoped git worktrees.

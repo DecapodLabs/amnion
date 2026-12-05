@@ -27,21 +27,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
       - name: Cache Decapod
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/decapod
-          key: ${{ runner.os }}-decapod-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          key: ${{ runner.os }}-decapod-${{ hashFiles('AGENTS.md') }}
       - name: Install Decapod
         run: |
           if ! command -v decapod >/dev/null 2>&1; then
-            cargo install decapod
+            cargo binstall --no-confirm decapod
           fi
       - name: Decapod validation
         env:
           DECAPOD_VALIDATE_SKIP_GIT_GATES: 1
         run: |
-          decapod init --proof
-          decapod validate
+          decapod validate --refresh-specs
