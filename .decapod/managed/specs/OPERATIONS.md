@@ -1,10 +1,18 @@
 # Operations
 
-## Runtime & Lifecycle
-- **Foreground Execution:** Amnion runs exclusively in the foreground (terminal TUI or one-shot `--json` snapshot) and leaves zero background processes on exit.
-- **Bundled & Standalone Distribution:** Ships both as a standalone Rust crate/binary (`cargo install` / GitHub releases) and as a version-pinned, SHA-256-verified component embedded inside Darkmatter (`darkmatter amnion`).
-- **Ephemeral UI State:** Persists only non-authoritative UI preferences (selected intent, tab, verbosity) in `~/.cache/amnion/ui-state.json`. Deleting this file has zero effect on Decapod governance state or Pincher run continuity.
-- **Failure Modes:** Missing or unreachable Pincher/Decapod sources render explicit `Unavailable` or `Stale` cues rather than blank or optimistic healthy screens.
+## Build, Packaging & Runtime Model
+- **Foreground Execution:** Runs exclusively in the foreground (terminal TUI or one-shot `--json` snapshot) and exits cleanly with zero orphaned processes or background daemons.
+- **Bundled & Standalone Distribution:** Ships independently via Cargo/GitHub releases and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
+
+## Service Level Objectives
+- Event reduction and terminal frame rendering complete within the 250ms interactive refresh budget across bounded event windows; `--json` exits cleanly without blocking on absent sources.
+
+## Monitoring
+- Surfaces live source freshness (`Fresh`, `Stale { age_seconds }`, `Unavailable { reason }`), unknown event counts, and authoritative Decapod reconciliation status directly in the projection model and `--json` output.
+
+## Incident Response
+- If ephemeral UI state (`~/.cache/amnion/ui-state.json`) becomes corrupted, Amnion falls back cleanly to defaults without affecting Decapod governance state or Pincher run continuity.
+- If Pincher or Decapod becomes unavailable, Amnion preserves last-known observations tagged `Unavailable`/`Stale` and recovers deterministically on reconnect/restart.
 
 <!-- decapod:declared-capabilities:start -->
 

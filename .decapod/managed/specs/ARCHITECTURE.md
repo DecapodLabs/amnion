@@ -3,6 +3,10 @@
 ## Direction
 Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.2.0, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases.
 
+## Current Facts
+- Single-crate Cargo package (`Cargo.toml`, version `0.2.0`, `rust-version = "1.90"`).
+- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI, and enriches read-only from Decapod.
+
 ## Topology
 ```mermaid
 flowchart LR
@@ -15,14 +19,28 @@ flowchart LR
   AR -->|ActionReceipt| P
 ```
 
-## Module Ownership
-- `src/events.rs`: Transport-neutral `SourceEvent` schema supporting `pincher.host.v1` (`schema_version`, `sequence`, `correlation_id`, `transport`, `source_type`, `freshness`, custody IDs, payload) with strict timestamp validation.
-- `src/projection.rs`: Deterministic `Reducer` producing `ProjectionState` and `IntentProjection` (`status`, `attention`, `authority`, `freshness`, `custody`, `conversation`, `denied_actions`, `pending_decisions`, `validation_history`, `recent_activity`, `unknown_events`). Enforces that `ReadyForReview` requires Decapod-sourced `validation == Passed` AND `proof == Passed` AND `authority == Confirmed`.
-- `src/pincher_adapter.rs`: Live `PincherSourceAdapter` reading persisted `pincher.host.v1` JSONL logs, authenticated `pincher serve` HTTP endpoints, or `pincher` CLI output with cursor tracking and explicit freshness degradation.
-- `src/decapod_enrichment.rs`: Read-only `DecapodEnrichmentAdapter` querying `decapod rpc --op observe.workspace|observe.timeline|state.resolve` (with read-only `.decapod/governance.json` fallback) to attach `SourceType::Decapod` authority facts.
-- `src/actions.rs`: `ActionRouter` trait, `PincherActionRouter`, and `ReadOnlyActionRouter` routing receipt-backed human actions (`submit_intent`, `decide`, `send_message`, `cancel_run`, `resume_run`) without optimistic state mutation.
-- `src/app.rs`, `src/ui.rs`, `src/main.rs`: Foreground Ratatui client with 5 drill-down tabs, 4 verbosity levels, intent composer, decision modals, `--monochrome` support, responsive `40x12` layout, `--json` projection output, and ephemeral UI state restoration (`~/.cache/amnion/ui-state.json`).
-- `src/sources.rs`, `src/fixtures.rs`: `EventSourceAdapter` trait and 13 deterministic regression scenarios behind `--fixture`.
+## Execution Path
+1. `src/main.rs` parses CLI flags (`--repo`, `--pincher-bin`, `--pincher-url`, `--events-dir`, `--decapod-bin`, `--fixture`, `--monochrome`, `--json`, `--version`).
+2. `src/pincher_adapter.rs` loads and incrementally tails `pincher.host.v1` events with sequence-cursor deduplication and explicit freshness states.
+3. `src/decapod_enrichment.rs` queries read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` fallback to attach authoritative `SourceType::Decapod` evidence.
+4. `src/projection.rs` reduces all events deterministically into `ProjectionState` and `IntentProjection` without ever allowing non-Decapod events to assert authoritative readiness.
+5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection) and dispatch user decisions through `src/actions.rs` (`ActionRouter`) as receipt-backed requests.
+
+## Concurrency and Runtime Model
+- Single-process synchronous foreground event loop (250ms poll tick in TUI mode; one-shot exit in `--json` mode). Zero background daemons or orphaned child processes on quit.
+
+## Deployment Topology
+- Distributed both standalone (`cargo install` / GitHub release binary) and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
+
+## Data and Contracts
+- Inbound `pincher.host.v1` envelopes (`src/events.rs`), reconciled `amnion.projection.v1` JSON snapshot (`src/projection.rs`), receipt-backed `ActionReceipt` (`src/actions.rs`), and ephemeral UI preferences (`~/.cache/amnion/ui-state.json`).
+
+## Delivery Plan
+- Maintain `pincher.host.v1` producer/consumer compatibility with Pincher and strict authority separation with Decapod across all releases.
+
+## Risks and Mitigations
+- **Stale or unreachable sources:** Mitigated by explicit `SourceFreshness::{Fresh, Stale, Unavailable}` surfacing and never fabricating healthy status.
+- **Terminal escape injection:** Mitigated by sanitizing all untrusted strings in `src/ui.rs`.
 
 <!-- decapod:declared-capabilities:start -->
 

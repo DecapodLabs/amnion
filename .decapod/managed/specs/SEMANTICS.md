@@ -1,11 +1,14 @@
 # Semantics
 
-## State Machines & Invariants
+## State Machines
 - **Intent Lifecycle (`IntentStatus`):** `Unknown`, `Working`, `WaitingApproval`, `WaitingForEvidence`, `Blocked`, `Failed`, `Interrupted`, `ProofPending`, `ReadyForReview`, `HandedOff`, `Unavailable`.
-- **Evidence Provenance (`AuthorityState`):** Separates `ObservedOnly` (Pincher runtime events) from `Confirmed` (authoritative `SourceType::Decapod` evidence), `Stale`, `Conflicting`, and `Unavailable`.
+- **Evidence Provenance (`AuthorityState`):** `ObservedOnly` (Pincher runtime events), `Confirmed` (authoritative `SourceType::Decapod` evidence), `Stale`, `Conflicting`, `Unavailable`.
+
+## Invariants
 - **Precedence Invariant (`Reducer::refresh_derived_state`):** `Stale` > `Unavailable` > `Conflicting` > `ValidationFailed` > `ProofFailed` > `Blocked` / `WaitingApproval` / `Interrupted` > authoritative `ReadyForReview`.
-- **Readiness Invariant:** `ReadyForReview` is reachable ONLY when both `validation.state == Passed` (with `source == Decapod`) AND `proof.state == Passed` (with `source == Decapod`) AND `authority == Confirmed` with zero open blocking decisions.
-- **Validation Supersession Invariant:** A newer validation run (`validation_id` or newer timestamp after a failed attempt) supersedes the prior attempt while preserving failure history in `validation_history`; opposing verdicts for the same `validation_id` or commit SHA trigger `EvidenceState::Conflicting`.
+- **Readiness Invariant:** `ReadyForReview` is reachable ONLY when both `validation.state == Passed` (`source == Decapod`) AND `proof.state == Passed` (`source == Decapod`) AND `authority == Confirmed` with zero open blocking decisions.
+- **Validation Supersession Invariant:** A newer validation attempt (`validation_id` or newer timestamp after failure) supersedes the prior attempt while retaining failure history in `validation_history`; opposing verdicts for the same `validation_id` or commit SHA flag `EvidenceState::Conflicting`.
+- **Non-Optimism Invariant:** Human actions recorded in `App::action_receipts` never mutate authoritative governance status locally before reconciled events arrive.
 
 <!-- decapod:declared-capabilities:start -->
 

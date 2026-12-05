@@ -13,6 +13,11 @@
       "id": "cp-amnion-v020",
       "summary": "Deliver Amnion v0.2.0 live Pincher adapter, Decapod enrichment, governed actions, and living specs",
       "input_digest": "sha256:30ff0db52d760853563b876d3f278d161c7f4cdd1b4c53cf0b071f82e126c287"
+    },
+    {
+      "id": "cp-amnion-v020-specs",
+      "summary": "Align Amnion v0.2.0 living specs, proof profile, and approved plan",
+      "input_digest": "sha256:45458b1a4a56e7af5f7476af81e79ba179ea0e78ca1b641ccdbf7b474268a002"
     }
   ],
   "intents": {
@@ -40,18 +45,23 @@
   },
   "sections": {
     "plan": {
-      "constraints": {},
-      "intent": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
-      "proof_hooks": [
-        "decapod validate"
-      ],
+      "constraints": {
+        "file_touch_budget": null,
+        "forbidden_paths": []
+      },
+      "deferred_questions": [],
+      "human_questions": [],
+      "intent": "Connect Amnion to real pincher.host.v1 streams/CLI/HTTP, reconcile authoritative Decapod evidence read-only, add receipt-backed human actions and drill-down UX.",
+      "phases": [],
+      "proof_hooks": [],
       "schema_version": "1.1.0",
-      "state": "DRAFT",
-      "title": "Deliver Amnion live Pincher adapter, Decapod enrichment, governed human actions, and drill-down UX",
-      "todo_ids": [
-        "fend_01m92y3c2d4q2gn6"
-      ],
-      "updated_at": "1796468762Z"
+      "state": "APPROVED",
+      "stop_conditions": [],
+      "title": "Amnion v0.2.0 live Pincher adapter, Decapod enrichment, and governed actions",
+      "todo_ids": [],
+      "unknowns": [],
+      "unresolved_contradictions": [],
+      "updated_at": "1796470380Z"
     },
     "trajectory": {
       "active_boundaries": [

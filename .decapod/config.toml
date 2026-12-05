@@ -4,7 +4,7 @@ schema_version = "1.0.0"
 declared_sources = []
 
 [custody]
-isolation = "worktree"
+isolation = "container"
 
 [governance]
 approval_categories = ["destructive_operations"]
@@ -26,14 +26,14 @@ specs = true
 validation_buildkite_preflights = false
 
 [[proof.commands]]
-name = "cargo-fmt"
-command = "cargo"
-args = ["fmt", "--check"]
-
-[[proof.commands]]
 name = "cargo-clippy"
 command = "cargo"
 args = ["clippy", "--all-targets", "--all-features", "--", "-D", "warnings"]
+
+[[proof.commands]]
+name = "cargo-fmt"
+command = "cargo"
+args = ["fmt", "--check"]
 
 [[proof.commands]]
 name = "cargo-test"
@@ -48,7 +48,7 @@ reviewed_sources_digest = "sha256:5255ee64fa02a2c569cb16a74344822892ff6110dbde2f
 architecture_direction = "cli"
 backend = "local"
 base_branch = "main"
-container_workspaces = false
+container_workspaces = true
 declared_capabilities = ["event-driven"]
 detected_surfaces = [
     "cargo",

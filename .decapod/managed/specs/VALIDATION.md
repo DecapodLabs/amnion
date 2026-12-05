@@ -1,15 +1,20 @@
 # Validation
 
-## Proof Gates
-1. `cargo fmt --check` — formatting gate.
-2. `cargo clippy --all-targets --all-features -- -D warnings` — zero warnings with `unsafe_code = "forbid"` and `clippy::all = "deny"`.
-3. `cargo test` — unit and integration suites (`42` tests across `src/` and `tests/projection_replay.rs`) covering:
-   - `pincher.host.v1` JSONL parsing, cursor replay, deduplication, and stale/unavailable markers,
-   - Authoritative Decapod enrichment, conflict detection, validation supersession, and strict `ReadyForReview` gating,
-   - Prohibited optimistic state transitions on approval/decision actions,
-   - `TestBackend` rendering at narrow widths (`40x12`, `60x20`) and monochrome mode across active, awaiting approval, blocked, failed, interrupted, stale, unavailable, conflicting, and ready states,
-   - Restart recovery determinism and ephemeral preference separation.
-4. `decapod validate` — repository governance, living specs, and proof profile (`amnion.pr-readiness.v1`).
+## Proof Surfaces
+1. `cargo fmt --check` — formatting consistency gate.
+2. `cargo clippy --all-targets --all-features -- -D warnings` — static analysis gate with `unsafe_code = "forbid"` and `clippy::all = "deny"`.
+3. `cargo test` — 42 unit & integration tests across `src/` and `tests/projection_replay.rs` verifying `pincher.host.v1` parsing, cursor replay, deduplication, Decapod enrichment, conflict/stale handling, validation supersession, non-optimistic action routing, monochrome & `40x12` `TestBackend` rendering, and restart determinism.
+4. `decapod validate` — repository governance, living specs, and `amnion.pr-readiness.v1` profile check.
+
+## Promotion Gates
+- All configured `[[proof.commands]]` (`cargo-clippy`, `cargo-fmt`, `cargo-test`) and `decapod validate` pass on the exact candidate commit before PR creation or merge.
+
+## Regression Guardrails
+- Negative tests enforce that local Pincher `ready` or `approval.granted` events cannot clear attention or assert `ReadyForReview` without authoritative `SourceType::Decapod` evidence.
+- Narrow-terminal (`40x12`) and terminal-escape injection tests prevent layout panics and escape leakage.
+
+## Evidence Artifacts
+- Governed plan, falsifiable claims, checkpoints, and proof references live in `.decapod/governance.json` and `.decapod/managed/.manifest.json`.
 
 <!-- decapod:declared-capabilities:start -->
 

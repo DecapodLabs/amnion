@@ -1,21 +1,20 @@
 # Interfaces
 
-## CLI Interface (`src/main.rs`)
-- `amnion [--repo <path>] [--pincher-bin <path>] [--pincher-url <url>] [--events-dir <path>] [--decapod-bin <path>] [--fixture] [--monochrome] [--json]`
-- `amnion --version` prints `amnion 0.2.0`.
-- `--json` outputs `amnion.projection.v1` reconciled snapshot JSON and exits `0` without entering raw terminal mode.
+## Inbound Contracts
+- **CLI Interface (`src/main.rs`):** `amnion [--repo <path>] [--pincher-bin <path>] [--pincher-url <url>] [--events-dir <path>] [--decapod-bin <path>] [--fixture] [--monochrome] [--json]` and `amnion --version` (`0.2.0`).
+- **Event Envelope (`pincher.host.v1`, `src/events.rs`):** Consumes transport-neutral `SourceEvent` JSON envelopes carrying `event_id`, `event_type`, `source_timestamp`, `source_type` (`pincher` | `decapod` | `fixture` | `unknown`), `freshness`, optional `schema_version`, `sequence`, `correlation_id`, `transport`, custody references (`intent_id`, `run_id`, `decapod_session_id`, `agent_id`, `todo_id`, `work_unit_id`), and `payload`. Unknown event types are preserved safely.
+- **Keyboard & Accessibility Contract (`src/app.rs`, `src/ui.rs`):** Navigation (`↑`/`↓`/`j`/`k`, `1`–`5` drill-down tabs, `Enter`/`d`, `v` verbosity), actions (`n` compose, `a` approve, `x` deny, `r` reply, `c` cancel, `u` resume, `q`/`Esc`), and non-color `text_badge()` cues across monochrome and `40x12` terminals.
 
-## Inbound Contract (`pincher.host.v1`, `src/events.rs`)
-Consumes transport-neutral `SourceEvent` envelopes carrying `event_id`, `event_type`, `source_timestamp`, `source_type` (`pincher` | `decapod` | `fixture` | `unknown`), `freshness` (`fresh` | `stale` | `unavailable` | `unknown`), optional `schema_version`, `sequence`, `correlation_id`, `transport`, custody references (`intent_id`, `run_id`, `decapod_session_id`, `agent_id`, `todo_id`, `work_unit_id`), and typed JSON `payload`. Unknown event types are preserved without crashing.
+## Outbound Dependencies
+- **Pincher Action Routing (`src/actions.rs`):** Routes `submit_intent`, `decide`, `send_message`, `cancel_run`, and `resume_run` to `--pincher-bin` or authenticated `--pincher-url` (`Authorization: Bearer` via `PINCHER_AUTH_TOKEN`, never argv).
+- **Decapod Read-Only Enrichment (`src/decapod_enrichment.rs`):** Invokes read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or reads `.decapod/governance.json` read-only.
 
-## Outbound Contracts
-- **Pincher Action Routing (`src/actions.rs`):** Submits `submit_intent`, `decide` (`approve` | `deny` | `respond`), `send_message`, `cancel_run`, and `resume_run` via `--pincher-bin` CLI or authenticated `--pincher-url` (`PINCHER_AUTH_TOKEN` via Bearer header, never argv). Always returns typed `ActionReceipt` (`authoritative: false`) and waits for reconciled Pincher/Decapod events before updating status.
-- **Decapod Read-Only Enrichment (`src/decapod_enrichment.rs`):** Invokes read-only Decapod RPCs (`observe.workspace`, `observe.timeline`, `state.resolve`) or reads `.decapod/governance.json` read-only. Never mutates `.decapod/`.
+## Data Ownership
+- Amnion owns zero governance databases or repository mutations. Only ephemeral UI preferences (selected intent, active tab, verbosity) are persisted in `~/.cache/amnion/ui-state.json`.
 
-## Keyboard & Accessibility Contract (`src/app.rs`, `src/ui.rs`)
-- Navigation: `↑`/`↓`/`j`/`k` (intent list), `1`–`5` (drill-down tabs), `Enter`/`d` (detail toggle), `v` (verbosity cycle: `Quiet` → `Summary` → `Detailed` → `Debug`).
-- Actions: `n` (compose intent), `a` (approve decision), `x` (deny decision), `r` (reply), `c` (cancel run), `u` (resume run), `q`/`Esc` (cancel modal / quit).
-- Non-color cues: Every status and attention state renders an explicit textual badge (`text_badge()`) so monochrome (`--monochrome` / `NO_COLOR`) and narrow (`40x12`) terminals remain legible.
+## Failure Semantics
+- Malformed timestamps or missing event IDs fail closed (`EventParseError`) and increment diagnostics without panicking.
+- Unreachable Pincher/Decapod sources produce explicit `SourceFreshness::Unavailable` and `ActionReceiptState::Unavailable` states rather than blank or optimistic success.
 
 <!-- decapod:declared-capabilities:start -->
 

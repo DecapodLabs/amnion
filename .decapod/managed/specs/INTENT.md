@@ -14,6 +14,14 @@ Amnion is the calm, projection-first human interaction layer for Decapod-governe
 - **Receipt-Backed Human Action Routing (`src/actions.rs`):** Routes `submit_intent`, `decide`, `send_message`, `cancel_run`, and `resume_run` to Pincher and tracks explicit `ActionReceipt` states (`Requested`, `Acknowledged`, `Rejected`, `TimedOut`, `Unavailable`) without optimistic governance mutations.
 - **Accessible Calm Terminal UI & Restart Recovery (`src/app.rs`, `src/ui.rs`, `src/main.rs`):** Progressive disclosure tabs (`Summary/Custody`, `Conversation`, `Workspace/Files`, `Validation/Proofs`, `Events/Raw`), intent composer, decision/cancel/resume modals, `--monochrome`/`NO_COLOR` non-color text badges, narrow-width responsive rendering down to `40x12`, `--json` snapshot output, and ephemeral UI preference persistence in `~/.cache/amnion/ui-state.json`.
 
+## Scope
+- Foreground Rust library and Ratatui terminal client (`src/main.rs`, `src/app.rs`, `src/ui.rs`), canonical `pincher.host.v1` event parser and deterministic reducer (`src/events.rs`, `src/projection.rs`), live Pincher source adapter (`src/pincher_adapter.rs`), read-only Decapod enrichment (`src/decapod_enrichment.rs`), receipt-backed human action router (`src/actions.rs`), and deterministic regression fixtures (`src/fixtures.rs`).
+
+## Constraints
+- Strictly foreground process with zero background daemons and zero parallel governance databases.
+- Zero `unsafe` code (`unsafe_code = "forbid"`), zero Clippy warnings (`clippy::all = "deny"`), and strict terminal escape sanitization.
+- Public MIT repository boundary: zero proprietary Darkmatter code or assets mirrored into `DecapodLabs/amnion`.
+
 ## Non-Goals (Falsifiable)
 | Non-goal | How to falsify |
 |---|---|
