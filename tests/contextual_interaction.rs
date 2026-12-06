@@ -1,19 +1,20 @@
 use amnion::actions::{
-    ActionAckStatus, ActionOperation, ActionReceipt, ActionReceiptAck, ActionRouter,
-    ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
+    ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
+    ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
     PendingActionRequest, PincherActionRouter, ReceiptAckOutcome, ReceiptAckRejection,
     ReceiptState,
 };
 use amnion::app::{App, DetailTab, InputMode};
 use amnion::decapod_enrichment::synthesize_from_rpc_outputs;
 use amnion::events::{
-    PINCHER_HOST_SCHEMA_V1, RequestMode, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext,
-    SelectionContextError, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
-    SelectionScope, SourceEvent, SourceFreshness, SourceType, now_iso8601,
+    PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition, RequestMode, SELECTION_CONTEXT_SCHEMA_V1,
+    SelectionContext, SelectionContextError, SelectionEntityKind, SelectionProvenance,
+    SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness, SourceType, now_iso8601,
 };
+use amnion::pincher_adapter::{PincherClient, PincherClientError, ProviderUpdateRequest};
 use amnion::projection::{
-    Attention, AttentionCategory, AttentionInbox, AuthoritativeProofState, DecisionState,
-    IntentStatus, Reducer,
+    Attention, AttentionCategory, AttentionInbox, AttentionKind, AttentionNotificationPolicy,
+    AuthoritativeProofState, DecisionState, IntentStatus, Reducer, RunProjection,
 };
 use amnion::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -1266,4 +1267,758 @@ fn canonical_deny_and_cancel_receipts_transition_decision_and_run_state() {
     );
     let after_cancel = reducer.state().projection("intent/dc").unwrap();
     assert_eq!(after_cancel.status, IntentStatus::Interrupted);
+}
+
+struct RecordedHttpRequest {
+    method: String,
+    path: String,
+    body: String,
+}
+
+struct MockPincherServer {
+    base_url: String,
+    recorded: std::sync::Arc<std::sync::Mutex<Vec<RecordedHttpRequest>>>,
+    handle: std::thread::JoinHandle<()>,
+}
+
+fn spawn_mock_http_server(expected_requests: usize) -> MockPincherServer {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().expect("local addr");
+    let recorded: Arc<Mutex<Vec<RecordedHttpRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let recorded_clone = Arc::clone(&recorded);
+
+    let handle = std::thread::spawn(move || {
+        for _ in 0..expected_requests {
+            let Ok((stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut reader = BufReader::new(stream);
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line);
+            let mut parts = req_line.split_whitespace();
+            let method = parts.next().unwrap_or("").to_string();
+            let path = parts.next().unwrap_or("").to_string();
+
+            let mut content_length: usize = 0;
+            let mut auth_ok = false;
+            loop {
+                let mut line = String::new();
+                let n = reader.read_line(&mut line).unwrap_or(0);
+                if n == 0 || line == "\r\n" || line == "\n" {
+                    break;
+                }
+                let trimmed = line.trim();
+                if trimmed.eq_ignore_ascii_case("authorization: bearer test-secret-token") {
+                    auth_ok = true;
+                }
+                if let Some((k, v)) = trimmed.split_once(':')
+                    && k.trim().eq_ignore_ascii_case("content-length")
+                {
+                    content_length = v.trim().parse::<usize>().unwrap_or(0);
+                }
+            }
+
+            let mut body_bytes = vec![0u8; content_length];
+            if content_length > 0 {
+                let _ = reader.read_exact(&mut body_bytes);
+            }
+            let body = String::from_utf8_lossy(&body_bytes).trim().to_string();
+
+            recorded_clone.lock().unwrap().push(RecordedHttpRequest {
+                method: method.clone(),
+                path: path.clone(),
+                body: body.clone(),
+            });
+
+            let (status_line, resp_body) = if !auth_ok {
+                (
+                    "HTTP/1.1 401 Unauthorized",
+                    json!({
+                        "disposition": "auth_required",
+                        "message": "bearer token missing or invalid"
+                    })
+                    .to_string(),
+                )
+            } else if method == "GET" && path == "/v1/models" {
+                (
+                    "HTTP/1.1 200 OK",
+                    json!({
+                        "provider": "openai",
+                        "active_model": "o3",
+                        "active_reasoning_effort": "high",
+                        "config_revision": "cfg-rev-7",
+                        "models": [
+                            {
+                                "id": "o3",
+                                "provider": "openai",
+                                "display_name": "OpenAI o3",
+                                "reasoning_efforts": ["low", "medium", "high"],
+                                "supports_tools": true,
+                                "context_window": 200000,
+                                "available": true
+                            },
+                            {
+                                "id": "gpt-4.1",
+                                "provider": "openai",
+                                "supports_tools": true,
+                                "available": true
+                            }
+                        ]
+                    })
+                    .to_string(),
+                )
+            } else if method == "POST" && path == "/v1/provider" {
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                if parsed["model"].as_str() == Some("nonexistent-model") {
+                    (
+                        "HTTP/1.1 400 Bad Request",
+                        json!({
+                            "disposition": "model_unavailable",
+                            "message": "model nonexistent-model is unavailable"
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        "HTTP/1.1 200 OK",
+                        json!({
+                            "configured": true,
+                            "provider_name": parsed["provider_name"].as_str().unwrap_or("openai"),
+                            "model": parsed["model"].as_str().unwrap_or("o3"),
+                            "reasoning_effort": parsed["reasoning_effort"].as_str(),
+                            "egress_scope": parsed["egress_scope"].as_str().unwrap_or("api.openai.com"),
+                            "config_revision": "cfg-rev-8",
+                            "is_fixture": false
+                        })
+                        .to_string(),
+                    )
+                }
+            } else if method == "POST" && path == "/v1/init-repo" {
+                let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                (
+                    "HTTP/1.1 200 OK",
+                    json!({
+                        "initialized": true,
+                        "path": parsed["path"].as_str().unwrap_or(""),
+                        "repo_id": "repo:init1234",
+                        "git_created": parsed["create_git_if_missing"].as_bool().unwrap_or(false),
+                        "decapod_initialized": true,
+                        "message": "repository initialized"
+                    })
+                    .to_string(),
+                )
+            } else {
+                (
+                    "HTTP/1.1 404 Not Found",
+                    json!({"message": "not found"}).to_string(),
+                )
+            };
+
+            let response = format!(
+                "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                resp_body.len()
+            );
+            let mut stream = reader.into_inner();
+            let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    MockPincherServer {
+        base_url: format!("http://{addr}"),
+        recorded,
+        handle,
+    }
+}
+
+#[test]
+fn pincher_client_and_action_executor_proxy_models_provider_effort_and_init_repo() {
+    let server = spawn_mock_http_server(5);
+    let client = PincherClient::new(&server.base_url, Some("test-secret-token".to_string()));
+    let executor = ActionExecutor::new(
+        None,
+        Some(server.base_url.clone()),
+        Some("test-secret-token".to_string()),
+    );
+
+    // 1. Pass-through GET /v1/models (preserves exact Pincher catalog without fabricating tiers).
+    let catalog = client.fetch_models().expect("fetch_models");
+    assert_eq!(catalog.provider.as_deref(), Some("openai"));
+    assert_eq!(catalog.active_model.as_deref(), Some("o3"));
+    assert_eq!(catalog.active_reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(catalog.config_revision.as_deref(), Some("cfg-rev-7"));
+    assert_eq!(catalog.models.len(), 2);
+    assert_eq!(
+        catalog.models[0].reasoning_efforts,
+        vec!["low", "medium", "high"]
+    );
+    assert!(catalog.models[1].reasoning_efforts.is_empty());
+
+    // 2. Pass-through POST /v1/provider with optional reasoning_effort via ActionExecutor.
+    let updated = executor
+        .update_provider(&ProviderUpdateRequest {
+            provider_name: Some("openai".to_string()),
+            model: Some("o3".to_string()),
+            reasoning_effort: Some("medium".to_string()),
+            egress_scope: Some("api.openai.com".to_string()),
+            persist: false,
+            ..ProviderUpdateRequest::default()
+        })
+        .expect("update_provider");
+    assert!(updated.configured);
+    assert_eq!(updated.model, "o3");
+    assert_eq!(updated.reasoning_effort.as_deref(), Some("medium"));
+    assert_eq!(updated.config_revision.as_deref(), Some("cfg-rev-8"));
+
+    // 3. Typed provider error disposition (`model_unavailable`) surfaces cleanly without fallback.
+    let err = executor
+        .update_provider(&ProviderUpdateRequest {
+            model: Some("nonexistent-model".to_string()),
+            ..ProviderUpdateRequest::default()
+        })
+        .expect_err("unavailable model must return typed error");
+    assert_eq!(
+        err.disposition(),
+        Some(ProviderErrorDisposition::ModelUnavailable)
+    );
+
+    // 4. Explicit bounded repository initialization (`POST /v1/init-repo`).
+    let init = executor
+        .init_repo(Path::new("/tmp/sample-repo"), true)
+        .expect("init_repo");
+    assert!(init.initialized);
+    assert!(init.git_created);
+    assert!(init.decapod_initialized);
+    assert_eq!(init.repo_id.as_deref(), Some("repo:init1234"));
+
+    // 5. Missing/wrong bearer token surfaces typed `auth_required` disposition.
+    let unauth_client = PincherClient::new(&server.base_url, Some("wrong-token".to_string()));
+    let auth_err = unauth_client.fetch_models().expect_err("auth required");
+    assert_eq!(
+        auth_err.disposition(),
+        Some(ProviderErrorDisposition::AuthRequired)
+    );
+
+    server.handle.join().expect("server thread");
+
+    // Verify exact wire paths and payloads sent.
+    let log = server.recorded.lock().unwrap();
+    assert_eq!(log.len(), 5);
+    assert_eq!(
+        (log[0].method.as_str(), log[0].path.as_str()),
+        ("GET", "/v1/models")
+    );
+    assert_eq!(
+        (log[1].method.as_str(), log[1].path.as_str()),
+        ("POST", "/v1/provider")
+    );
+    let provider_body: Value = serde_json::from_str(&log[1].body).expect("provider json");
+    assert_eq!(provider_body["reasoning_effort"], "medium");
+    assert_eq!(
+        (log[3].method.as_str(), log[3].path.as_str()),
+        ("POST", "/v1/init-repo")
+    );
+    let init_body: Value = serde_json::from_str(&log[3].body).expect("init-repo json");
+    assert_eq!(init_body["create_git_if_missing"], true);
+
+    // Invalid empty path rejected locally before any network call.
+    assert!(matches!(
+        client.init_repo(Path::new(""), false),
+        Err(PincherClientError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn run_projection_and_session_summary_project_model_binding_and_typed_provider_errors() {
+    let mut reducer = Reducer::new();
+    reducer.apply_batch(vec![
+        SourceEvent::new(
+            "mb-1",
+            "run.started",
+            "2026-12-06T05:00:00Z",
+            SourceType::Pincher,
+            "intent/model-run",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-model-1")
+        .with_session("sess-1")
+        .with_payload(json!({
+            "provider": "openai",
+            "model": "o3",
+            "reasoning_effort": "high",
+            "egress_scope": "api.openai.com:443",
+            "config_revision": "cfg-42"
+        })),
+    ]);
+
+    let proj: &RunProjection = reducer.state().projection("intent/model-run").unwrap();
+    let summary = proj.session_summary();
+    assert_eq!(summary.provider.as_deref(), Some("openai"));
+    assert_eq!(summary.model.as_deref(), Some("o3"));
+    assert_eq!(summary.reasoning_effort.as_deref(), Some("high"));
+    assert_eq!(summary.egress_scope.as_deref(), Some("api.openai.com:443"));
+    assert_eq!(summary.config_revision.as_deref(), Some("cfg-42"));
+    assert!(!summary.pr_ready);
+
+    // Every single required ProviderErrorDisposition variant parses and projects truthfully.
+    let all_dispositions = [
+        ("auth_required", ProviderErrorDisposition::AuthRequired),
+        (
+            "model_unavailable",
+            ProviderErrorDisposition::ModelUnavailable,
+        ),
+        (
+            "capability_mismatch",
+            ProviderErrorDisposition::CapabilityMismatch,
+        ),
+        ("rate_limited", ProviderErrorDisposition::RateLimited),
+        ("quota_exhausted", ProviderErrorDisposition::QuotaExhausted),
+        ("timeout", ProviderErrorDisposition::Timeout),
+        ("cancelled", ProviderErrorDisposition::Cancelled),
+        (
+            "stream_incomplete",
+            ProviderErrorDisposition::StreamIncomplete,
+        ),
+        (
+            "uncertain_effect",
+            ProviderErrorDisposition::UncertainEffect,
+        ),
+    ];
+
+    for (idx, (wire, expected)) in all_dispositions.iter().enumerate() {
+        let mut r = Reducer::new();
+        r.apply(
+            SourceEvent::new(
+                format!("pe-{idx}"),
+                "provider.error",
+                "2026-12-06T05:01:00Z",
+                SourceType::Pincher,
+                format!("intent/err-{idx}"),
+            )
+            .with_repo_id("repo:amnion")
+            .with_run(format!("run-err-{idx}"))
+            .with_payload(json!({
+                "disposition": wire,
+                "message": format!("provider reported {wire}"),
+                "provider": "openai",
+                "model": "o3"
+            })),
+        );
+        let p = r.state().projection(&format!("intent/err-{idx}")).unwrap();
+        let err = p
+            .last_provider_error
+            .as_ref()
+            .expect("typed provider error");
+        assert_eq!(err.disposition, *expected);
+        assert!(!p.pr_ready);
+        assert_ne!(p.status, IntentStatus::Working);
+        assert_ne!(p.status, IntentStatus::PrReady);
+    }
+
+    // Run without model metadata never invents model or reasoning_effort defaults.
+    let bare_state = Reducer::new().reduce([SourceEvent::new(
+        "bare-1",
+        "run.started",
+        "2026-12-06T05:00:00Z",
+        SourceType::Pincher,
+        "intent/bare",
+    )]);
+    let bare_summary = bare_state
+        .projection("intent/bare")
+        .unwrap()
+        .session_summary();
+    assert!(bare_summary.provider.is_none());
+    assert!(bare_summary.model.is_none());
+    assert!(bare_summary.reasoning_effort.is_none());
+    assert!(bare_summary.egress_scope.is_none());
+    assert!(bare_summary.config_revision.is_none());
+}
+
+#[test]
+fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
+    let mut reducer = Reducer::new();
+    reducer.apply_batch(vec![
+        SourceEvent::new(
+            "pr-1",
+            "run.started",
+            "2026-12-06T05:00:00Z",
+            SourceType::Pincher,
+            "intent/strict",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-strict-1")
+        .with_payload(json!({"commit_sha": "sha-head-1"})),
+        SourceEvent::new(
+            "pr-2",
+            "approval.requested",
+            "2026-12-06T05:00:01Z",
+            SourceType::Pincher,
+            "intent/strict",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-strict-1")
+        .with_payload(json!({"decision_id": "dec-strict-1", "reason": "Release gate"})),
+    ]);
+
+    // 1. Substring "confirmed" trap ("unconfirmed", "not_confirmed", "pincher_confirmed")
+    //    MUST NOT clear the pending human decision, even from SourceType::Decapod!
+    for bad_status in ["unconfirmed", "not_confirmed", "pincher_confirmed"] {
+        reducer.apply(
+            SourceEvent::new(
+                format!("bad-dec-{bad_status}"),
+                "approval.granted",
+                "2026-12-06T05:00:02Z",
+                SourceType::Decapod,
+                "intent/strict",
+            )
+            .with_payload(json!({
+                "decision_id": "dec-strict-1",
+                "receipt_id": "rcpt-bad-1",
+                "confirmation_status": bad_status
+            })),
+        );
+        let p = reducer.state().projection("intent/strict").unwrap();
+        assert!(
+            p.has_open_decision(),
+            "status '{bad_status}' must NEVER clear pending decision"
+        );
+        assert_eq!(p.attention, Attention::Approval);
+    }
+
+    // 2. Missing receipt_id or wrong decision_id MUST NOT clear pending decision!
+    reducer.apply(
+        SourceEvent::new(
+            "bad-dec-no-rcpt",
+            "approval.granted",
+            "2026-12-06T05:00:03Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "decision_id": "dec-strict-1",
+            "decapod_confirmed": true
+        })),
+    );
+    assert!(
+        reducer
+            .state()
+            .projection("intent/strict")
+            .unwrap()
+            .has_open_decision()
+    );
+
+    reducer.apply(
+        SourceEvent::new(
+            "bad-dec-wrong-id",
+            "approval.granted",
+            "2026-12-06T05:00:04Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "decision_id": "dec-other-999",
+            "receipt_id": "rcpt-wrong-id",
+            "confirmation_status": "decapod_confirmed"
+        })),
+    );
+    assert!(
+        reducer
+            .state()
+            .projection("intent/strict")
+            .unwrap()
+            .has_open_decision()
+    );
+
+    // 3. Exact canonical `decapod_confirmed` receipt with receipt_id + matching decision_id clears it!
+    reducer.apply(
+        SourceEvent::new(
+            "ok-dec-1",
+            "approval.granted",
+            "2026-12-06T05:00:05Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "decision_id": "dec-strict-1",
+            "receipt_id": "rcpt-dec-ok-1",
+            "confirmation_status": "decapod_confirmed",
+            "decapod_confirmed": true
+        })),
+    );
+    let after_dec = reducer.state().projection("intent/strict").unwrap();
+    assert!(!after_dec.has_open_decision());
+    assert_eq!(after_dec.pending_decisions[0].state, DecisionState::Granted);
+    assert_eq!(
+        after_dec.pending_decisions[0].ack_receipt_id.as_deref(),
+        Some("rcpt-dec-ok-1")
+    );
+
+    // 4. Unverified event flag `run.state.changed: pr_ready` MUST NOT set pr_ready!
+    reducer.apply(
+        SourceEvent::new(
+            "fake-pr-ready",
+            "run.state.changed",
+            "2026-12-06T05:00:06Z",
+            SourceType::Pincher,
+            "intent/strict",
+        )
+        .with_payload(json!({"state": "pr_ready", "pr_ready": true})),
+    );
+    assert!(
+        !reducer
+            .state()
+            .projection("intent/strict")
+            .unwrap()
+            .is_pr_ready()
+    );
+
+    // 5. Stale-SHA canonical ValidationReceipt (`candidate_sha != head_sha`) MUST NOT promote pr_ready!
+    reducer.apply(
+        SourceEvent::new(
+            "stale-rcpt",
+            "validation.receipt",
+            "2026-12-06T05:00:07Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "receipt_id": "vr-stale",
+            "verified": true,
+            "publication_ready": true,
+            "candidate_sha": "sha-old-0",
+            "head_sha": "sha-head-1"
+        })),
+    );
+    let after_stale = reducer.state().projection("intent/strict").unwrap();
+    assert!(!after_stale.is_pr_ready());
+    assert_eq!(after_stale.proof_state, AuthoritativeProofState::Historical);
+
+    // 6. Receipt with `publication_ready: false` MUST NOT promote pr_ready!
+    reducer.apply(
+        SourceEvent::new(
+            "unpub-rcpt",
+            "validation.receipt",
+            "2026-12-06T05:00:08Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "receipt_id": "vr-unpub",
+            "verified": true,
+            "publication_ready": false,
+            "candidate_sha": "sha-head-1"
+        })),
+    );
+    assert!(
+        !reducer
+            .state()
+            .projection("intent/strict")
+            .unwrap()
+            .is_pr_ready()
+    );
+
+    // 7. Exact canonical Decapod ValidationReceipt (`verified && publication_ready && candidate_sha == head_sha`) promotes to PrReady!
+    reducer.apply(
+        SourceEvent::new(
+            "valid-rcpt",
+            "validation.receipt",
+            "2026-12-06T05:00:09Z",
+            SourceType::Decapod,
+            "intent/strict",
+        )
+        .with_payload(json!({
+            "receipt_id": "vr-valid-1",
+            "verified": true,
+            "publication_ready": true,
+            "candidate_sha": "sha-head-1"
+        })),
+    );
+    let pr_ready = reducer.state().projection("intent/strict").unwrap();
+    assert!(pr_ready.is_pr_ready());
+    assert_eq!(pr_ready.status, IntentStatus::PrReady);
+
+    // 8. Advancing HEAD past candidate_sha immediately demotes pr_ready -> false & Historical!
+    reducer.apply(
+        SourceEvent::new(
+            "head-moved",
+            "work.progress",
+            "2026-12-06T05:00:15Z",
+            SourceType::Pincher,
+            "intent/strict",
+        )
+        .with_payload(json!({"commit_sha": "sha-head-2"})),
+    );
+    let demoted = reducer.state().projection("intent/strict").unwrap();
+    assert!(!demoted.is_pr_ready());
+    assert_ne!(demoted.status, IntentStatus::PrReady);
+    assert_eq!(demoted.proof_state, AuthoritativeProofState::Historical);
+
+    // 9. Read-only Explain/Investigate completion produces `Completed`, NEVER `pr_ready`!
+    let ro_state = Reducer::new().reduce([
+        SourceEvent::new(
+            "ro-1",
+            "intent.created",
+            "2026-12-06T05:00:00Z",
+            SourceType::Pincher,
+            "intent/explain-only",
+        ),
+        SourceEvent::new(
+            "ro-2",
+            "explain.completed",
+            "2026-12-06T05:00:05Z",
+            SourceType::Pincher,
+            "intent/explain-only",
+        )
+        .with_payload(json!({"request_mode": "read_only"})),
+    ]);
+    let ro_proj = ro_state.projection("intent/explain-only").unwrap();
+    assert_eq!(ro_proj.status, IntentStatus::Completed);
+    assert!(!ro_proj.is_pr_ready());
+    assert!(!ro_proj.has_authoritative_ready_evidence());
+}
+
+#[test]
+fn attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activity() {
+    let mut reducer = Reducer::new();
+    reducer.apply_batch(vec![
+        // Ordinary agent activity on repo:calm MUST produce ZERO inbox items.
+        SourceEvent::new(
+            "ord-1",
+            "run.started",
+            "2026-12-06T05:00:00Z",
+            SourceType::Pincher,
+            "intent/calm",
+        )
+        .with_repo_id("repo:calm")
+        .with_run("run-calm"),
+        SourceEvent::new(
+            "ord-2",
+            "work.progress",
+            "2026-12-06T05:00:01Z",
+            SourceType::Pincher,
+            "intent/calm",
+        )
+        .with_repo_id("repo:calm")
+        .with_run("run-calm"),
+        SourceEvent::new(
+            "ord-3",
+            "assistant.delta",
+            "2026-12-06T05:00:02Z",
+            SourceType::Pincher,
+            "intent/calm",
+        )
+        .with_repo_id("repo:calm")
+        .with_run("run-calm")
+        .with_payload(json!({"delta": "Reading files..."})),
+        SourceEvent::new(
+            "ord-4",
+            "tool.finished",
+            "2026-12-06T05:00:03Z",
+            SourceType::Pincher,
+            "intent/calm",
+        )
+        .with_repo_id("repo:calm")
+        .with_run("run-calm")
+        .with_payload(json!({"tool": "read_file"})),
+        // Actionable run with repeated denied_action + validation failure + human decision.
+        SourceEvent::new(
+            "act-1",
+            "run.started",
+            "2026-12-06T05:00:00Z",
+            SourceType::Pincher,
+            "intent/act",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-act-1"),
+        SourceEvent::new(
+            "act-2",
+            "action.denied",
+            "2026-12-06T05:00:05Z",
+            SourceType::Decapod,
+            "intent/act",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-act-1")
+        .with_payload(json!({"tool": "git_push", "reason": "requires validation"})),
+        // Duplicate denied_action for same (repo:amnion, run-act-1, denied_action, git_push)!
+        SourceEvent::new(
+            "act-3",
+            "action.denied",
+            "2026-12-06T05:00:06Z",
+            SourceType::Decapod,
+            "intent/act",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-act-1")
+        .with_payload(json!({"tool": "git_push", "reason": "requires validation"})),
+        SourceEvent::new(
+            "act-4",
+            "validation.failed",
+            "2026-12-06T05:00:07Z",
+            SourceType::Decapod,
+            "intent/act",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-act-1")
+        .with_payload(json!({"validation_id": "val-1", "errors": ["clippy failed"]})),
+        SourceEvent::new(
+            "act-5",
+            "approval.requested",
+            "2026-12-06T05:00:08Z",
+            SourceType::Pincher,
+            "intent/act",
+        )
+        .with_repo_id("repo:amnion")
+        .with_run("run-act-1")
+        .with_payload(json!({"decision_id": "dec-9", "reason": "Need human sign-off"})),
+    ]);
+
+    assert!(AttentionNotificationPolicy::is_ordinary_agent_activity(
+        "work.progress"
+    ));
+    assert!(!AttentionNotificationPolicy::is_ordinary_agent_activity(
+        "action.denied"
+    ));
+
+    let inbox = reducer.state().attention_inbox();
+    assert_eq!(inbox.repo_count, 2);
+    // Ordinary activity repo produced zero inbox items!
+    assert!(!inbox.items.iter().any(|item| item.repo_id == "repo:calm"));
+
+    // Exact dedupe keys (`repo_id:run_id:kind:decision_id`) and exact counts:
+    assert_eq!(inbox.denied_action_count, 1);
+    assert_eq!(inbox.validation_failure_count, 1);
+    assert_eq!(inbox.human_decision_count, 3); // 1 decision + 1 validation failure + 1 deduped denied action
+
+    let denied = inbox
+        .items
+        .iter()
+        .find(|i| i.kind == AttentionKind::DeniedAction)
+        .expect("denied action inbox item");
+    assert_eq!(
+        denied.dedupe_key,
+        "repo:amnion:run-act-1:denied_action:git_push"
+    );
+    assert_eq!(denied.observation_count, 2);
+
+    let dec = inbox
+        .items
+        .iter()
+        .find(|i| i.kind == AttentionKind::HumanDecision)
+        .expect("human decision inbox item");
+    assert_eq!(dec.dedupe_key, "repo:amnion:run-act-1:human_decision:dec-9");
+
+    let val = inbox
+        .items
+        .iter()
+        .find(|i| i.kind == AttentionKind::ValidationFailure)
+        .expect("validation failure inbox item");
+    assert_eq!(
+        val.dedupe_key,
+        "repo:amnion:run-act-1:validation_failure:val-1"
+    );
 }
