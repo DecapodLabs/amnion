@@ -2,8 +2,9 @@ use crate::actions::{
     ActionOperation, ActionReceiptAck, PendingActionRequest, ReceiptAckLedger, ReceiptAckOutcome,
 };
 use crate::events::{
-    SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness,
-    SourceType, parse_iso8601_unix_seconds, timestamp_is_plausible,
+    ProviderErrorDisposition, ProviderErrorEvent, RequestMode, RunModelBinding, SelectionContext,
+    SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness, SourceType,
+    parse_iso8601_unix_seconds, timestamp_is_plausible,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,6 +15,123 @@ const MAX_OBSERVED_EVENTS: usize = 256;
 const MAX_CONVERSATION_TURNS: usize = 128;
 const MAX_INBOX_ITEMS: usize = 128;
 const MAX_ACK_OUTCOMES: usize = 32;
+const MAX_PROVIDER_ERRORS: usize = 32;
+
+/// Canonical Decapod validation receipt required before any run may enter `pr_ready`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanonicalValidationReceipt {
+    pub receipt_id: String,
+    pub verified: bool,
+    pub publication_ready: bool,
+    pub candidate_sha: String,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub receipt_sha256: Option<String>,
+    #[serde(default)]
+    pub observed_at: Option<String>,
+    #[serde(default)]
+    pub source: Option<SourceType>,
+}
+
+impl CanonicalValidationReceipt {
+    /// Returns `true` ONLY when this receipt is canonical Decapod-verified,
+    /// explicitly marked `publication_ready`, and bound to the exact current HEAD SHA.
+    pub fn is_authoritatively_pr_ready(&self, current_head_sha: Option<&str>) -> bool {
+        if !self.verified || !self.publication_ready {
+            return false;
+        }
+        if self.source != Some(SourceType::Decapod) {
+            return false;
+        }
+        if self.receipt_id.trim().is_empty() || self.candidate_sha.trim().is_empty() {
+            return false;
+        }
+        let expected_head = current_head_sha.or(self.head_sha.as_deref());
+        match expected_head {
+            Some(head) if !head.trim().is_empty() => self.candidate_sha == head,
+            _ => false,
+        }
+    }
+}
+
+/// Fine-grained attention kind distinguishing genuine human decisions, validation
+/// failures, denied actions, and provider failures from ordinary agent activity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttentionKind {
+    HumanDecision,
+    ValidationFailure,
+    DeniedAction,
+    ProviderError,
+    AutomatedRemediation,
+    StaleEvidence,
+    UnavailableSource,
+    Advisory,
+}
+
+impl AttentionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HumanDecision => "human_decision",
+            Self::ValidationFailure => "validation_failure",
+            Self::DeniedAction => "denied_action",
+            Self::ProviderError => "provider_error",
+            Self::AutomatedRemediation => "automated_remediation",
+            Self::StaleEvidence => "stale_evidence",
+            Self::UnavailableSource => "unavailable_source",
+            Self::Advisory => "advisory",
+        }
+    }
+}
+
+/// Policy helper inspired by Clack's `AttentionNotificationPolicy` ensuring
+/// exact `repo_id:run_id:kind:decision_id` deduplication and separating human
+/// attention items from ordinary agent activity.
+pub struct AttentionNotificationPolicy;
+
+impl AttentionNotificationPolicy {
+    pub fn dedupe_key(
+        repo_id: &str,
+        run_id: Option<&str>,
+        kind: AttentionKind,
+        decision_id: Option<&str>,
+    ) -> String {
+        let run = run_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("-");
+        let dec = decision_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("-");
+        format!("{repo_id}:{run}:{}:{dec}", kind.as_str())
+    }
+
+    pub fn is_ordinary_agent_activity(event_type: &str) -> bool {
+        matches!(
+            event_type,
+            "run.started"
+                | "agent.started"
+                | "work.started"
+                | "work.progress"
+                | "context.resolved"
+                | "assistant.delta"
+                | "assistant.message"
+                | "tool.proposed"
+                | "action.admitted"
+                | "tool.started"
+                | "tool.finished"
+                | "provider.token"
+                | "command.output"
+                | "explain.completed"
+                | "turn.completed"
+                | "provider.configured"
+                | "provider.updated"
+                | "model.selected"
+        )
+    }
+}
 
 /// Authoritative proof states surfaced by Pincher #14 and Decapod receipts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -108,6 +226,8 @@ impl AttentionCategory {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttentionItem {
     pub canonical_decision_id: String,
+    pub dedupe_key: String,
+    pub kind: AttentionKind,
     pub category: AttentionCategory,
     pub repo_id: String,
     pub intent_id: String,
@@ -129,16 +249,19 @@ pub struct AttentionItem {
 
 /// Bounded cross-repository attention inbox.
 ///
-/// Deduplicates repeated observations by `canonical_decision_id` and explicitly
-/// separates human authority requirements from automated remediation, stale
-/// evidence, unavailable sources, and advisory items. Never fabricates priority
-/// scores, progress percentages, or aggregate success metrics.
+/// Deduplicates repeated observations by `canonical_decision_id` (or
+/// `repo_id:run_id:kind:decision_id`) and explicitly separates human decisions,
+/// validation failures, denied actions, automated remediation, stale evidence,
+/// unavailable sources, and advisory items from ordinary agent activity.
+/// Never fabricates priority scores, progress percentages, or aggregate success metrics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AttentionInbox {
     pub items: Vec<AttentionItem>,
     pub truncated_count: usize,
     pub repo_count: usize,
     pub human_decision_count: usize,
+    pub validation_failure_count: usize,
+    pub denied_action_count: usize,
     pub automated_remediation_count: usize,
     pub stale_evidence_count: usize,
     pub unavailable_source_count: usize,
@@ -147,7 +270,7 @@ pub struct AttentionInbox {
 
 impl AttentionInbox {
     pub fn from_projections(projections: &[IntentProjection]) -> Self {
-        let mut by_canonical: BTreeMap<String, AttentionItem> = BTreeMap::new();
+        let mut by_key: BTreeMap<String, AttentionItem> = BTreeMap::new();
         let mut repos: BTreeSet<String> = BTreeSet::new();
 
         for proj in projections {
@@ -173,19 +296,28 @@ impl AttentionInbox {
                 if !dec.state.is_open() {
                     continue;
                 }
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::HumanDecision,
+                    Some(&dec.decision_id),
+                );
                 let canonical = dec
                     .canonical_decision_id
                     .clone()
-                    .unwrap_or_else(|| format!("decision:{repo_id}:{}", dec.decision_id));
+                    .unwrap_or_else(|| dedupe_key.clone());
                 let reason = if dec.state == DecisionState::Revoked {
                     format!("Revoked decision requires fresh authority: {}", dec.reason)
                 } else {
                     dec.reason.clone()
                 };
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    canonical.clone(),
                     AttentionItem {
                         canonical_decision_id: canonical,
+                        dedupe_key,
+                        kind: AttentionKind::HumanDecision,
                         category: AttentionCategory::HumanDecisionRequired,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -209,14 +341,23 @@ impl AttentionInbox {
 
             // 2. Automated remediation (non-human self-repair in progress).
             if proj.automated_remediation_active {
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::AutomatedRemediation,
+                    Some(&proj.intent_id),
+                );
                 let canonical = proj
                     .remediation_canonical_id
                     .clone()
-                    .unwrap_or_else(|| format!("remediation:{repo_id}:{}", proj.intent_id));
+                    .unwrap_or_else(|| dedupe_key.clone());
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    canonical.clone(),
                     AttentionItem {
                         canonical_decision_id: canonical,
+                        dedupe_key,
+                        kind: AttentionKind::AutomatedRemediation,
                         category: AttentionCategory::AutomatedRemediation,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -247,7 +388,12 @@ impl AttentionInbox {
                 || matches!(proj.freshness, SourceFreshness::Stale { .. })
                 || proj.attention == Attention::StaleSource
             {
-                let canonical = format!("stale:{repo_id}:{}", proj.intent_id);
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::StaleEvidence,
+                    Some(&proj.intent_id),
+                );
                 let reason = if proj.proof_state == AuthoritativeProofState::Historical
                     || proj.proof_stale_vs_head
                 {
@@ -257,9 +403,12 @@ impl AttentionInbox {
                     format!("Source freshness is {}", proj.freshness.label())
                 };
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    dedupe_key.clone(),
                     AttentionItem {
-                        canonical_decision_id: canonical,
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::StaleEvidence,
                         category: AttentionCategory::StaleEvidence,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -294,15 +443,23 @@ impl AttentionInbox {
                     Attention::AuthorityUnavailable | Attention::UnsupportedSource
                 )
             {
-                let canonical = format!("unavailable:{repo_id}:{}", proj.intent_id);
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::UnavailableSource,
+                    Some(&proj.intent_id),
+                );
                 let reason = match &proj.freshness {
                     SourceFreshness::Unavailable { reason } => reason.clone(),
                     _ => proj.attention.label().to_string(),
                 };
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    dedupe_key.clone(),
                     AttentionItem {
-                        canonical_decision_id: canonical,
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::UnavailableSource,
                         category: AttentionCategory::UnavailableSource,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -324,7 +481,87 @@ impl AttentionInbox {
                 );
             }
 
-            // 5. Genuine human blockers/failures/conflicts/interruption/handoffs (when not automated remediation).
+            // 5. Typed provider errors surfaced without silent fallback.
+            if let Some(ref err) = proj.last_provider_error {
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::ProviderError,
+                    Some(err.disposition.as_str()),
+                );
+                let needs_human = err.disposition.requires_human_intervention();
+                let category = if needs_human {
+                    AttentionCategory::HumanDecisionRequired
+                } else {
+                    AttentionCategory::UnavailableSource
+                };
+                upsert_inbox_item(
+                    &mut by_key,
+                    dedupe_key.clone(),
+                    AttentionItem {
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::ProviderError,
+                        category,
+                        repo_id: repo_id.clone(),
+                        intent_id: proj.intent_id.clone(),
+                        run_id: proj.custody.run_id.clone(),
+                        decision_id: Some(err.disposition.as_str().to_string()),
+                        subject_rev: proj
+                            .commit_sha
+                            .clone()
+                            .or_else(|| proj.accepted_rev.clone()),
+                        title: title.clone(),
+                        reason: format!("{}: {}", err.disposition.label(), err.message),
+                        proof_state: proj.proof_state,
+                        source_types: vec![default_source.clone()],
+                        observation_count: 1,
+                        first_observed_at: err.observed_at.clone(),
+                        last_observed_at: err.observed_at.clone(),
+                        actionable_by_human: needs_human,
+                    },
+                );
+            }
+
+            // 6. Denied actions (deduplicated per repo_id:run_id:denied_action:target).
+            for denied in &proj.denied_actions {
+                let target = denied.tool.as_deref().unwrap_or(&denied.action);
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::DeniedAction,
+                    Some(target),
+                );
+                upsert_inbox_item(
+                    &mut by_key,
+                    dedupe_key.clone(),
+                    AttentionItem {
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::DeniedAction,
+                        category: AttentionCategory::HumanDecisionRequired,
+                        repo_id: repo_id.clone(),
+                        intent_id: proj.intent_id.clone(),
+                        run_id: proj.custody.run_id.clone(),
+                        decision_id: Some(target.to_string()),
+                        subject_rev: proj
+                            .commit_sha
+                            .clone()
+                            .or_else(|| proj.accepted_rev.clone()),
+                        title: title.clone(),
+                        reason: format!("Action denied ({target}): {}", denied.reason),
+                        proof_state: proj.proof_state,
+                        source_types: vec![denied.source.clone()],
+                        observation_count: 1,
+                        first_observed_at: denied.timestamp.clone(),
+                        last_observed_at: denied.timestamp.clone(),
+                        actionable_by_human: true,
+                    },
+                );
+            }
+
+            // 7. Genuine human blockers/validation failures/conflicts/interruption/handoffs
+            //    (when not under automated remediation).
             let needs_human_intervention = matches!(
                 proj.attention,
                 Attention::Blocked
@@ -336,20 +573,36 @@ impl AttentionInbox {
                     | Attention::CustodyMissing
             );
             if needs_human_intervention && !proj.automated_remediation_active {
+                let kind = if proj.attention == Attention::ValidationFailure
+                    || proj.custody.validation.state == EvidenceState::Failed
+                {
+                    AttentionKind::ValidationFailure
+                } else {
+                    AttentionKind::HumanDecision
+                };
                 if !proj.custody.blockers.is_empty() {
                     for (idx, blocker) in proj.custody.blockers.iter().enumerate() {
-                        let canonical =
-                            blocker.canonical_decision_id.clone().unwrap_or_else(|| {
-                                let suffix = blocker
-                                    .reference
-                                    .clone()
-                                    .unwrap_or_else(|| format!("idx-{idx}"));
-                                format!("blocker:{repo_id}:{}:{suffix}", proj.intent_id)
-                            });
+                        let dec_ref = blocker
+                            .reference
+                            .clone()
+                            .unwrap_or_else(|| format!("idx-{idx}"));
+                        let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                            &repo_id,
+                            proj.custody.run_id.as_deref(),
+                            kind,
+                            Some(&dec_ref),
+                        );
+                        let canonical = blocker
+                            .canonical_decision_id
+                            .clone()
+                            .unwrap_or_else(|| dedupe_key.clone());
                         upsert_inbox_item(
-                            &mut by_canonical,
+                            &mut by_key,
+                            canonical.clone(),
                             AttentionItem {
                                 canonical_decision_id: canonical,
+                                dedupe_key,
+                                kind,
                                 category: AttentionCategory::HumanDecisionRequired,
                                 repo_id: repo_id.clone(),
                                 intent_id: proj.intent_id.clone(),
@@ -371,11 +624,19 @@ impl AttentionInbox {
                         );
                     }
                 } else {
-                    let canonical = format!("attention:{repo_id}:{}", proj.intent_id);
+                    let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                        &repo_id,
+                        proj.custody.run_id.as_deref(),
+                        kind,
+                        Some(&proj.intent_id),
+                    );
                     upsert_inbox_item(
-                        &mut by_canonical,
+                        &mut by_key,
+                        dedupe_key.clone(),
                         AttentionItem {
-                            canonical_decision_id: canonical,
+                            canonical_decision_id: dedupe_key.clone(),
+                            dedupe_key,
+                            kind,
                             category: AttentionCategory::HumanDecisionRequired,
                             repo_id: repo_id.clone(),
                             intent_id: proj.intent_id.clone(),
@@ -398,15 +659,23 @@ impl AttentionInbox {
                 }
             }
 
-            // 6. Advisory items (unverified local claims, unknown future events, explicit advisories).
+            // 8. Advisory items (unverified local claims, explicit advisories).
             if proj.attention == Attention::EvidenceRequired
                 || proj.proof_state == AuthoritativeProofState::ClaimedUnverified
             {
-                let canonical = format!("advisory:unverified:{repo_id}:{}", proj.intent_id);
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::Advisory,
+                    Some(&format!("unverified:{}", proj.intent_id)),
+                );
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    dedupe_key.clone(),
                     AttentionItem {
-                        canonical_decision_id: canonical,
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::Advisory,
                         category: AttentionCategory::Advisory,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -430,13 +699,23 @@ impl AttentionInbox {
             }
 
             for advisory in &proj.advisories {
-                let canonical = advisory.canonical_decision_id.clone().unwrap_or_else(|| {
-                    format!("advisory:{repo_id}:{}:{}", proj.intent_id, advisory.id)
-                });
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::Advisory,
+                    Some(&advisory.id),
+                );
+                let canonical = advisory
+                    .canonical_decision_id
+                    .clone()
+                    .unwrap_or_else(|| dedupe_key.clone());
                 upsert_inbox_item(
-                    &mut by_canonical,
+                    &mut by_key,
+                    canonical.clone(),
                     AttentionItem {
                         canonical_decision_id: canonical,
+                        dedupe_key,
+                        kind: AttentionKind::Advisory,
                         category: AttentionCategory::Advisory,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
@@ -459,11 +738,12 @@ impl AttentionInbox {
             }
         }
 
-        let mut all_items: Vec<AttentionItem> = by_canonical.into_values().collect();
-        // Deterministic category/repo/id order (no fabricated priority scores).
+        let mut all_items: Vec<AttentionItem> = by_key.into_values().collect();
+        // Deterministic category/kind/repo/id order (no fabricated priority scores).
         all_items.sort_by(|left, right| {
             left.category
                 .cmp(&right.category)
+                .then_with(|| left.kind.cmp(&right.kind))
                 .then_with(|| left.repo_id.cmp(&right.repo_id))
                 .then_with(|| left.canonical_decision_id.cmp(&right.canonical_decision_id))
         });
@@ -484,14 +764,23 @@ impl AttentionInbox {
                 AttentionCategory::UnavailableSource => inbox.unavailable_source_count += 1,
                 AttentionCategory::Advisory => inbox.advisory_count += 1,
             }
+            match item.kind {
+                AttentionKind::ValidationFailure => inbox.validation_failure_count += 1,
+                AttentionKind::DeniedAction => inbox.denied_action_count += 1,
+                _ => {}
+            }
         }
         inbox.items = all_items;
         inbox
     }
 }
 
-fn upsert_inbox_item(map: &mut BTreeMap<String, AttentionItem>, incoming: AttentionItem) {
-    if let Some(existing) = map.get_mut(&incoming.canonical_decision_id) {
+fn upsert_inbox_item(
+    map: &mut BTreeMap<String, AttentionItem>,
+    key: String,
+    incoming: AttentionItem,
+) {
+    if let Some(existing) = map.get_mut(&key) {
         existing.observation_count = existing.observation_count.saturating_add(1);
         for src in incoming.source_types {
             if !existing.source_types.contains(&src) {
@@ -518,7 +807,7 @@ fn upsert_inbox_item(map: &mut BTreeMap<String, AttentionItem>, incoming: Attent
             existing.proof_state = incoming.proof_state;
         }
     } else {
-        map.insert(incoming.canonical_decision_id.clone(), incoming);
+        map.insert(key, incoming);
     }
 }
 
@@ -598,7 +887,9 @@ pub enum IntentStatus {
     Failed,
     ProofPending,
     WaitingForEvidence,
+    Completed,
     ReadyForReview,
+    PrReady,
     HandedOff,
     Stale,
     Unavailable,
@@ -616,7 +907,9 @@ impl IntentStatus {
             Self::Failed => "Failed",
             Self::ProofPending => "Proof pending",
             Self::WaitingForEvidence => "Ready observed; evidence missing",
+            Self::Completed => "Completed (read-only)",
             Self::ReadyForReview => "Ready for review",
+            Self::PrReady => "PR ready (canonical receipt)",
             Self::HandedOff => "Handed off",
             Self::Stale => "Stale source",
             Self::Unavailable => "Source unavailable",
@@ -635,7 +928,9 @@ impl IntentStatus {
             Self::Failed => "[!ERR]",
             Self::ProofPending => "[PRF]",
             Self::WaitingForEvidence => "[!EVD]",
+            Self::Completed => "[DONE]",
             Self::ReadyForReview => "[OK]",
+            Self::PrReady => "[PR:OK]",
             Self::HandedOff => "[HO]",
             Self::Stale => "[!STL]",
             Self::Unavailable => "[!UNV]",
@@ -865,6 +1160,37 @@ pub struct Activity {
     pub meaningful: bool,
 }
 
+/// Alias for `IntentProjection` emphasizing run-bound projection fields.
+pub type RunProjection = IntentProjection;
+
+/// Compact run/session projection surfacing run-bound effective model
+/// configuration, proof readiness, and typed provider error state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub intent_id: String,
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub decapod_session_id: Option<String>,
+    pub status: IntentStatus,
+    pub proof_state: AuthoritativeProofState,
+    pub pr_ready: bool,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub egress_scope: Option<String>,
+    #[serde(default)]
+    pub config_revision: Option<String>,
+    #[serde(default)]
+    pub last_provider_error: Option<ProviderErrorEvent>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntentProjection {
     pub intent_id: String,
@@ -880,6 +1206,16 @@ pub struct IntentProjection {
     pub proof_state: AuthoritativeProofState,
     #[serde(default)]
     pub proof_stale_vs_head: bool,
+    #[serde(default)]
+    pub pr_ready: bool,
+    #[serde(default)]
+    pub validation_receipt: Option<CanonicalValidationReceipt>,
+    #[serde(default)]
+    pub model_binding: RunModelBinding,
+    #[serde(default)]
+    pub last_provider_error: Option<ProviderErrorEvent>,
+    #[serde(default)]
+    pub provider_errors: Vec<ProviderErrorEvent>,
     #[serde(default)]
     pub automated_remediation_active: bool,
     #[serde(default)]
@@ -917,6 +1253,11 @@ impl IntentProjection {
             authority: AuthorityState::NotProvided,
             proof_state: AuthoritativeProofState::Incomplete,
             proof_stale_vs_head: false,
+            pr_ready: false,
+            validation_receipt: None,
+            model_binding: RunModelBinding::default(),
+            last_provider_error: None,
+            provider_errors: Vec::new(),
             automated_remediation_active: false,
             remediation_canonical_id: None,
             remediation_summary: None,
@@ -948,6 +1289,50 @@ impl IntentProjection {
             && self.authority == AuthorityState::Confirmed
             && !self.has_open_decision()
             && self.attention == Attention::None
+    }
+
+    /// True ONLY when an exact canonical `CanonicalValidationReceipt` confirms
+    /// `verified == true && publication_ready == true && candidate_sha == head_sha`
+    /// alongside current Decapod proof and zero open decisions.
+    pub fn is_pr_ready(&self) -> bool {
+        self.pr_ready
+            && self
+                .validation_receipt
+                .as_ref()
+                .is_some_and(|rcpt| rcpt.is_authoritatively_pr_ready(self.commit_sha.as_deref()))
+            && self.proof_state == AuthoritativeProofState::VerifiedCurrent
+            && !self.proof_stale_vs_head
+            && self.authority == AuthorityState::Confirmed
+            && !self.has_open_decision()
+            && self.attention == Attention::None
+            && !matches!(
+                self.status,
+                IntentStatus::Completed
+                    | IntentStatus::Blocked
+                    | IntentStatus::Failed
+                    | IntentStatus::Interrupted
+                    | IntentStatus::Conflicting
+                    | IntentStatus::Stale
+                    | IntentStatus::Unavailable
+            )
+    }
+
+    pub fn session_summary(&self) -> SessionSummary {
+        SessionSummary {
+            intent_id: self.intent_id.clone(),
+            repo_id: self.repo_id.clone(),
+            run_id: self.custody.run_id.clone(),
+            decapod_session_id: self.custody.decapod_session_id.clone(),
+            status: self.status.clone(),
+            proof_state: self.proof_state,
+            pr_ready: self.is_pr_ready(),
+            provider: self.model_binding.provider.clone(),
+            model: self.model_binding.model.clone(),
+            reasoning_effort: self.model_binding.reasoning_effort.clone(),
+            egress_scope: self.model_binding.egress_scope.clone(),
+            config_revision: self.model_binding.config_revision.clone(),
+            last_provider_error: self.last_provider_error.clone(),
+        }
     }
 
     /// Derives a `selection.context.v1` reference snapshot for this projection.
@@ -1391,7 +1776,7 @@ impl Reducer {
                     true,
                 );
             }
-            "approval.granted" | "approval.denied" => {
+            "approval.granted" | "approval.denied" | "decision.confirmed" => {
                 handle_approval_resolution(projection, &event, is_decapod);
             }
             "blocked" | "interlock.encountered" => {
@@ -1459,6 +1844,32 @@ impl Reducer {
             }
             "validation.passed" | "validation.failed" => {
                 handle_validation_result(projection, &event, is_decapod);
+            }
+            "validation.receipt" => {
+                handle_validation_receipt(projection, &event, is_decapod);
+            }
+            "provider.error" => {
+                handle_provider_error(projection, &event);
+            }
+            "provider.configured" | "provider.updated" | "model.selected" => {
+                let summary = format!("Model binding: {}", projection.model_binding.summary());
+                add_activity(projection, &event, &summary, false);
+            }
+            "explain.completed" | "turn.completed" | "run.completed" => {
+                let mode = event
+                    .payload_string("request_mode")
+                    .or_else(|| event.payload_string("mode"));
+                let is_read_only = event_type != "run.completed"
+                    || mode.as_deref() == Some(RequestMode::ReadOnly.as_str());
+                if is_read_only {
+                    // Read-only explain/investigate completion is strictly distinct from pr_ready.
+                    projection.status = IntentStatus::Completed;
+                    projection.pr_ready = false;
+                    add_activity(projection, &event, "Completed (read-only)", true);
+                } else {
+                    // Non-read-only completion never fabricates pr_ready without canonical receipt.
+                    handle_ready_event(projection, &event, is_decapod);
+                }
             }
             "proof.pending" => {
                 projection.custody.proof = Evidence {
@@ -1914,7 +2325,19 @@ fn handle_run_state_changed(
             projection.attention = Attention::Blocked;
             add_activity(projection, event, "Run failed", true);
         }
-        "ready" | "ready_for_review" => {
+        "completed" => {
+            // Read-only / non-PR completion is strictly distinct from pr_ready.
+            projection.status = IntentStatus::Completed;
+            projection.pr_ready = false;
+            add_activity(projection, event, "Completed (read-only)", true);
+        }
+        "ready" | "ready_for_review" | "pr_ready" => {
+            if raw_state == "pr_ready" {
+                projection.diagnostics.push(
+                    "unverified run.state.changed=pr_ready cannot promote without canonical ValidationReceipt"
+                        .to_string(),
+                );
+            }
             handle_ready_event(projection, event, is_decapod);
         }
         other => {
@@ -2018,85 +2441,362 @@ fn handle_approval_resolution(
     event: &SourceEvent,
     is_decapod: bool,
 ) {
-    let state_label = event
-        .event_type
-        .strip_prefix("approval.")
-        .unwrap_or("observed");
+    let state_label = match event.event_type.as_str() {
+        "decision.confirmed" => event
+            .payload_string("action")
+            .or_else(|| event.payload_string("outcome"))
+            .unwrap_or_else(|| "granted".to_string()),
+        other => other
+            .strip_prefix("approval.")
+            .unwrap_or("observed")
+            .to_string(),
+    };
+    let state_label = state_label.as_str();
     let target_id = event
         .payload_string("decision_id")
         .or_else(|| event.payload_string("approval_id"))
-        .or_else(|| event.payload_string("interlock_id"));
+        .or_else(|| event.payload_string("interlock_id"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let comment = event
         .payload_string("comment")
         .or_else(|| event.payload_string("reason"));
 
-    if let Some(approval) = match target_id.as_deref() {
-        Some(id) => projection
-            .custody
-            .approvals
-            .iter_mut()
-            .find(|existing| existing.id == id),
-        None => projection.custody.approvals.last_mut(),
-    } {
-        approval.state = state_label.to_string();
-        if is_decapod {
-            approval.source = SourceType::Decapod;
+    // Strict canonical decision receipt verification:
+    // NEVER clear a pending human decision based on unverified event flags or
+    // substring "confirmed" matching (e.g. "unconfirmed".contains("confirmed")).
+    let canonical_receipt =
+        verify_decapod_confirmed_decision_event(event, is_decapod, target_id.as_deref());
+
+    match canonical_receipt {
+        Ok((receipt_id, matched_id)) => {
+            if let Some(approval) = projection
+                .custody
+                .approvals
+                .iter_mut()
+                .find(|existing| existing.id == matched_id)
+            {
+                approval.state = state_label.to_string();
+                approval.source = SourceType::Decapod;
+            }
+
+            let decision_match = projection.pending_decisions.iter_mut().find(|existing| {
+                existing.decision_id == matched_id
+                    || existing.canonical_decision_id.as_deref() == Some(matched_id.as_str())
+            });
+
+            if let Some(decision) = decision_match {
+                if comment.is_some() {
+                    decision.comment = comment.clone();
+                }
+                decision.ack_receipt_id = Some(receipt_id.clone());
+                decision.state = match state_label {
+                    "granted" | "approve" | "approved" => DecisionState::Granted,
+                    "denied" | "deny" => DecisionState::Denied,
+                    _ => DecisionState::Responded,
+                };
+            } else {
+                projection.diagnostics.push(format!(
+                    "canonical decision receipt {receipt_id} referenced unknown decision_id '{matched_id}'; no open decision cleared"
+                ));
+                return;
+            }
+
+            add_activity(
+                projection,
+                event,
+                &format!("Approval {state_label} (decapod_confirmed receipt={receipt_id})"),
+                true,
+            );
+            if matches!(state_label, "granted" | "approve" | "approved") {
+                if !projection.has_open_decision() {
+                    projection.attention = Attention::None;
+                    if projection.status == IntentStatus::WaitingApproval {
+                        projection.status = IntentStatus::Working;
+                    }
+                }
+            } else if matches!(state_label, "denied" | "deny") {
+                projection.status = IntentStatus::Blocked;
+                projection.attention = Attention::Blocked;
+                if let Some(reason) = comment {
+                    projection.custody.blockers.push(Blocker {
+                        reference: Some(matched_id),
+                        canonical_decision_id: event.payload_string("canonical_decision_id"),
+                        cause: format!("Approval denied: {reason}"),
+                    });
+                }
+            }
+        }
+        Err(reason) => {
+            // Unverified / non-canonical observation: NEVER clear pending approval!
+            if let Some(id) = target_id.as_deref()
+                && let Some(decision) = projection.pending_decisions.iter_mut().find(|existing| {
+                    existing.decision_id == id
+                        || existing.canonical_decision_id.as_deref() == Some(id)
+                })
+            {
+                if comment.is_some() {
+                    decision.comment = comment.clone();
+                }
+                decision.state = match state_label {
+                    "granted" | "approve" | "approved" => DecisionState::ObservedGranted,
+                    "denied" | "deny" => DecisionState::ObservedDenied,
+                    _ => decision.state.clone(),
+                };
+            }
+            projection.diagnostics.push(format!(
+                "{} cannot clear human decision: {reason}",
+                event.event_id
+            ));
+            add_activity(
+                projection,
+                event,
+                &format!("Approval {state_label} (unconfirmed)"),
+                true,
+            );
+            if matches!(state_label, "denied" | "deny") {
+                projection.status = IntentStatus::Blocked;
+                projection.attention = Attention::Blocked;
+            }
         }
     }
+}
 
-    let decision_match = match target_id.as_deref() {
-        Some(id) => projection
-            .pending_decisions
-            .iter_mut()
-            .find(|existing| existing.decision_id == id),
-        None => projection
-            .pending_decisions
-            .iter_mut()
-            .rev()
-            .find(|existing| existing.state.is_open()),
+fn verify_decapod_confirmed_decision_event(
+    event: &SourceEvent,
+    is_decapod: bool,
+    target_id: Option<&str>,
+) -> Result<(String, String), String> {
+    if !is_decapod {
+        return Err("source is not authoritative Decapod".to_string());
+    }
+    let Some(decision_id) = target_id else {
+        return Err("missing exact decision_id".to_string());
+    };
+    let Some(receipt_id) = event
+        .payload_string("receipt_id")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return Err("missing canonical receipt_id".to_string());
     };
 
-    if let Some(decision) = decision_match {
-        if comment.is_some() {
-            decision.comment = comment.clone();
+    // Exact confirmation check — NEVER substring `.contains("confirmed")`.
+    let status_fields = [
+        event.payload_string("receipt_status"),
+        event.payload_string("confirmation_status"),
+        event.payload_string("decision_status"),
+        event.payload_string("status"),
+    ];
+    let mut exact_status_confirmed = false;
+    for field in status_fields.into_iter().flatten() {
+        let trimmed = field.trim();
+        if trimmed == "decapod_confirmed" {
+            exact_status_confirmed = true;
+        } else {
+            return Err(format!(
+                "decision receipt status '{trimmed}' is not exact 'decapod_confirmed'"
+            ));
         }
-        decision.state = match (is_decapod, state_label) {
-            (true, "granted") => DecisionState::Granted,
-            (true, "denied") => DecisionState::Denied,
-            (false, "granted") => DecisionState::ObservedGranted,
-            (false, "denied") => DecisionState::ObservedDenied,
-            _ => DecisionState::Responded,
-        };
     }
 
-    add_activity(projection, event, &format!("Approval {state_label}"), true);
+    let bool_confirmed = event.payload_bool("decapod_confirmed");
+    if bool_confirmed == Some(false) {
+        return Err("decapod_confirmed flag is false".to_string());
+    }
+    if !(exact_status_confirmed || bool_confirmed == Some(true)) {
+        return Err("missing exact decapod_confirmed confirmation".to_string());
+    }
+
+    Ok((receipt_id, decision_id.to_string()))
+}
+
+fn handle_validation_receipt(
+    projection: &mut IntentProjection,
+    event: &SourceEvent,
+    is_decapod: bool,
+) {
+    let receipt_id = event
+        .payload_string("receipt_id")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let verified = event.payload_bool("verified").unwrap_or(false);
+    let publication_ready = event.payload_bool("publication_ready").unwrap_or(false);
+    let candidate_sha = event
+        .payload_string("candidate_sha")
+        .or_else(|| event.payload_string("commit_sha"))
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let head_sha = event
+        .payload_string("head_sha")
+        .or_else(|| projection.commit_sha.clone());
+    let receipt_sha256 = event.payload_string("receipt_sha256");
+
+    let receipt = CanonicalValidationReceipt {
+        receipt_id: receipt_id.clone(),
+        verified,
+        publication_ready,
+        candidate_sha: candidate_sha.clone(),
+        head_sha: head_sha.clone(),
+        receipt_sha256,
+        observed_at: Some(event.source_timestamp.clone()),
+        source: Some(event.source_type.clone()),
+    };
+
     if !is_decapod {
+        projection.pr_ready = false;
         projection.diagnostics.push(format!(
-            "{} is a local observation and cannot grant authority",
+            "non-Decapod validation.receipt {} cannot authorize pr_ready",
             event.event_id
         ));
-        if state_label == "denied" {
+        add_activity(
+            projection,
+            event,
+            "Unverified validation receipt observed (non-Decapod)",
+            true,
+        );
+        return;
+    }
+
+    if let Some(ref cur_head) = projection.commit_sha
+        && !candidate_sha.is_empty()
+        && candidate_sha != *cur_head
+    {
+        projection.proof_stale_vs_head = true;
+        projection.proof_state = AuthoritativeProofState::Historical;
+        projection.pr_ready = false;
+        projection.validation_receipt = Some(receipt);
+        projection.diagnostics.push(format!(
+            "canonical validation receipt {receipt_id} candidate_sha ({candidate_sha}) != head_sha ({cur_head}); marked historical"
+        ));
+        add_activity(
+            projection,
+            event,
+            "Validation receipt stale against HEAD (historical)",
+            true,
+        );
+        return;
+    }
+
+    if receipt.is_authoritatively_pr_ready(projection.commit_sha.as_deref()) {
+        projection.proof_stale_vs_head = false;
+        projection.custody.validation = Evidence {
+            state: EvidenceState::Passed,
+            reference: Some(receipt_id.clone()),
+            commit_sha: Some(candidate_sha.clone()),
+            details: Vec::new(),
+            source: Some(SourceType::Decapod),
+            observed_at: Some(event.source_timestamp.clone()),
+        };
+        projection.custody.proof = Evidence {
+            state: EvidenceState::Passed,
+            reference: Some(receipt_id.clone()),
+            commit_sha: Some(candidate_sha),
+            details: Vec::new(),
+            source: Some(SourceType::Decapod),
+            observed_at: Some(event.source_timestamp.clone()),
+        };
+        if projection.authority != AuthorityState::Conflicting {
+            projection.authority = AuthorityState::Confirmed;
+        }
+        projection.proof_state = AuthoritativeProofState::VerifiedCurrent;
+        projection.validation_receipt = Some(receipt);
+        projection.pr_ready = true;
+        add_activity(
+            projection,
+            event,
+            &format!("Canonical validation receipt verified ({receipt_id})"),
+            true,
+        );
+    } else {
+        projection.pr_ready = false;
+        projection.validation_receipt = Some(receipt);
+        projection.diagnostics.push(format!(
+            "validation receipt {receipt_id} did not satisfy verified && publication_ready && candidate_sha == head_sha"
+        ));
+        add_activity(
+            projection,
+            event,
+            "Validation receipt incomplete for pr_ready",
+            true,
+        );
+    }
+}
+
+fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent) {
+    let raw_disp = event
+        .payload_string("disposition")
+        .or_else(|| event.payload_string("error_kind"))
+        .or_else(|| event.payload_string("code"))
+        .unwrap_or_default();
+    let disposition = ProviderErrorDisposition::parse(&raw_disp)
+        .unwrap_or(ProviderErrorDisposition::UncertainEffect);
+    let message = event
+        .payload_string("message")
+        .or_else(|| event.payload_string("error"))
+        .or_else(|| event.payload_string("reason"))
+        .unwrap_or_else(|| disposition.label().to_string());
+    let retry_after_seconds = event
+        .payload
+        .get("retry_after_seconds")
+        .and_then(Value::as_u64);
+
+    let err_event = ProviderErrorEvent {
+        disposition,
+        message: message.clone(),
+        provider: event
+            .payload_string("provider")
+            .or_else(|| event.payload_string("provider_name"))
+            .or_else(|| projection.model_binding.provider.clone()),
+        model: event
+            .payload_string("model")
+            .or_else(|| projection.model_binding.model.clone()),
+        retry_after_seconds,
+        observed_at: event.source_timestamp.clone(),
+    };
+
+    projection.last_provider_error = Some(err_event.clone());
+    projection.provider_errors.push(err_event);
+    if projection.provider_errors.len() > MAX_PROVIDER_ERRORS {
+        let excess = projection.provider_errors.len() - MAX_PROVIDER_ERRORS;
+        projection.provider_errors.drain(0..excess);
+    }
+
+    projection.pr_ready = false;
+    match disposition {
+        ProviderErrorDisposition::Cancelled => {
+            projection.status = IntentStatus::Interrupted;
+            projection.attention = Attention::Interrupted;
+        }
+        ProviderErrorDisposition::AuthRequired
+        | ProviderErrorDisposition::ModelUnavailable
+        | ProviderErrorDisposition::CapabilityMismatch
+        | ProviderErrorDisposition::QuotaExhausted
+        | ProviderErrorDisposition::UncertainEffect => {
             projection.status = IntentStatus::Blocked;
             projection.attention = Attention::Blocked;
         }
-    } else if state_label == "granted" {
-        if !projection.has_open_decision() {
-            projection.attention = Attention::None;
-            if projection.status == IntentStatus::WaitingApproval {
-                projection.status = IntentStatus::Working;
-            }
-        }
-    } else if state_label == "denied" {
-        projection.status = IntentStatus::Blocked;
-        projection.attention = Attention::Blocked;
-        if let Some(reason) = comment {
-            projection.custody.blockers.push(Blocker {
-                reference: target_id,
-                canonical_decision_id: event.payload_string("canonical_decision_id"),
-                cause: format!("Approval denied: {reason}"),
-            });
+        ProviderErrorDisposition::RateLimited
+        | ProviderErrorDisposition::Timeout
+        | ProviderErrorDisposition::StreamIncomplete => {
+            projection.status = IntentStatus::Failed;
+            projection.attention = Attention::AuthorityUnavailable;
         }
     }
+
+    add_activity(
+        projection,
+        event,
+        &format!(
+            "Provider error {} {}: {}",
+            disposition.text_badge(),
+            disposition.as_str(),
+            message
+        ),
+        true,
+    );
 }
 
 fn handle_validation_started(projection: &mut IntentProjection, event: &SourceEvent) {
@@ -2542,15 +3242,43 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
         .payload_string("commit_sha")
         .or_else(|| event.payload_string("head_sha"))
     {
-        // If head moved past an earlier verified proof commit, that proof is now historical.
+        // If head moved past an earlier verified proof commit or canonical receipt,
+        // that proof/receipt is now historical and can no longer certify pr_ready.
         if let Some(ref proof_sha) = projection.custody.proof.commit_sha
             && proof_sha != &commit_sha
             && projection.custody.proof.state == EvidenceState::Passed
         {
             projection.proof_stale_vs_head = true;
             projection.proof_state = AuthoritativeProofState::Historical;
+            projection.pr_ready = false;
+        }
+        if let Some(ref rcpt) = projection.validation_receipt
+            && rcpt.candidate_sha != commit_sha
+        {
+            projection.proof_stale_vs_head = true;
+            projection.proof_state = AuthoritativeProofState::Historical;
+            projection.pr_ready = false;
         }
         projection.commit_sha = Some(commit_sha);
+    }
+    // Pass-through run-bound model configuration (never inventing defaults in Amnion).
+    if let Some(provider) = event
+        .payload_string("provider")
+        .or_else(|| event.payload_string("provider_name"))
+    {
+        projection.model_binding.provider = Some(provider);
+    }
+    if let Some(model) = event.payload_string("model") {
+        projection.model_binding.model = Some(model);
+    }
+    if let Some(effort) = event.payload_string("reasoning_effort") {
+        projection.model_binding.reasoning_effort = Some(effort);
+    }
+    if let Some(egress) = event.payload_string("egress_scope") {
+        projection.model_binding.egress_scope = Some(egress);
+    }
+    if let Some(cfg_rev) = event.payload_string("config_revision") {
+        projection.model_binding.config_revision = Some(cfg_rev);
     }
     if let Some(workspace) = event.payload_string("workspace") {
         projection.custody.workspace = Some(WorkspaceReference {
@@ -2722,6 +3450,10 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
         && projection.custody.validation.source == Some(SourceType::Decapod);
     let decapod_proof = projection.custody.proof.state == EvidenceState::Passed
         && projection.custody.proof.source == Some(SourceType::Decapod);
+    let canonical_pr_ready = projection
+        .validation_receipt
+        .as_ref()
+        .is_some_and(|rcpt| rcpt.is_authoritatively_pr_ready(projection.commit_sha.as_deref()));
 
     if decapod_validation
         && decapod_proof
@@ -2731,21 +3463,42 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
         && !projection.has_open_decision()
         && !matches!(
             projection.status,
-            IntentStatus::HandedOff | IntentStatus::Interrupted | IntentStatus::Blocked
+            IntentStatus::HandedOff
+                | IntentStatus::Interrupted
+                | IntentStatus::Blocked
+                | IntentStatus::Completed
         )
     {
-        projection.status = IntentStatus::ReadyForReview;
-        projection.attention = Attention::None;
-    } else if projection.status == IntentStatus::ReadyForReview
-        && projection.proof_state != AuthoritativeProofState::VerifiedCurrent
-    {
-        // Historical or incomplete proof must demote ReadyForReview.
-        projection.status = IntentStatus::WaitingForEvidence;
-        projection.attention = if projection.proof_state == AuthoritativeProofState::Historical {
-            Attention::StaleSource
+        if canonical_pr_ready {
+            projection.pr_ready = true;
+            projection.status = IntentStatus::PrReady;
         } else {
-            Attention::EvidenceRequired
-        };
+            projection.pr_ready = false;
+            projection.status = IntentStatus::ReadyForReview;
+        }
+        projection.attention = Attention::None;
+    } else {
+        projection.pr_ready = false;
+        if matches!(
+            projection.status,
+            IntentStatus::ReadyForReview | IntentStatus::PrReady
+        ) && (projection.proof_state != AuthoritativeProofState::VerifiedCurrent
+            || projection.has_open_decision())
+        {
+            // Historical, incomplete proof, or open/revoked decision demotes readiness.
+            projection.status = if projection.has_open_decision() {
+                IntentStatus::WaitingApproval
+            } else {
+                IntentStatus::WaitingForEvidence
+            };
+            projection.attention = if projection.has_open_decision() {
+                Attention::Approval
+            } else if projection.proof_state == AuthoritativeProofState::Historical {
+                Attention::StaleSource
+            } else {
+                Attention::EvidenceRequired
+            };
+        }
     }
 }
 
