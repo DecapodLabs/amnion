@@ -29,20 +29,96 @@ validation_buildkite_preflights = false
 name = "cargo-clippy"
 command = "cargo"
 args = ["clippy", "--all-targets", "--all-features", "--", "-D", "warnings"]
+required = true
 
 [[proof.commands]]
 name = "cargo-fmt"
 command = "cargo"
 args = ["fmt", "--check"]
+required = true
 
 [[proof.commands]]
 name = "cargo-test"
 command = "cargo"
 args = ["test"]
+required = true
+
+[proof.repository_contract]
+reviewed_commands_digest = "sha256:f6276ffd2d9739207cfaca6ea1a69471492c78382bfd4670a4a3cbb9430e58f5"
+
+[[proof.repository_contract.source_coverage]]
+source = ".github/workflows/decapod-validate.yml"
+commands = ["cargo-clippy", "cargo-fmt", "cargo-test"]
+
+[proof.repository_contract.executions.cargo-clippy]
+directory = "."
+timeout_seconds = 600
+
+[proof.repository_contract.executions.cargo-clippy.environment]
+
+[proof.repository_contract.executions.cargo-clippy.platforms.macos-aarch64]
+program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+
+[proof.repository_contract.executions.cargo-clippy.platforms.macos-aarch64.toolchain_files]
+cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+cargo_clippy = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-clippy"
+clippy_driver = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/clippy-driver"
+rustc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc"
+
+[proof.repository_contract.executions.cargo-clippy.platforms.linux-x86_64]
+program = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+
+[proof.repository_contract.executions.cargo-clippy.platforms.linux-x86_64.toolchain_files]
+cargo = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+cargo_clippy = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo-clippy"
+clippy_driver = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/clippy-driver"
+rustc = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
+
+[proof.repository_contract.executions.cargo-fmt]
+directory = "."
+timeout_seconds = 120
+
+[proof.repository_contract.executions.cargo-fmt.environment]
+
+[proof.repository_contract.executions.cargo-fmt.platforms.macos-aarch64]
+program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+
+[proof.repository_contract.executions.cargo-fmt.platforms.macos-aarch64.toolchain_files]
+cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+cargo_fmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-fmt"
+rustfmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustfmt"
+
+[proof.repository_contract.executions.cargo-fmt.platforms.linux-x86_64]
+program = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+
+[proof.repository_contract.executions.cargo-fmt.platforms.linux-x86_64.toolchain_files]
+cargo = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+cargo_fmt = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo-fmt"
+rustfmt = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustfmt"
+
+[proof.repository_contract.executions.cargo-test]
+directory = "."
+timeout_seconds = 600
+
+[proof.repository_contract.executions.cargo-test.environment]
+
+[proof.repository_contract.executions.cargo-test.platforms.macos-aarch64]
+program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+
+[proof.repository_contract.executions.cargo-test.platforms.macos-aarch64.toolchain_files]
+cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+rustc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc"
+
+[proof.repository_contract.executions.cargo-test.platforms.linux-x86_64]
+program = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+
+[proof.repository_contract.executions.cargo-test.platforms.linux-x86_64.toolchain_files]
+cargo = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
+rustc = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc"
 
 [proof.required_profile]
 id = "repo.pr-readiness.v1"
-reviewed_sources_digest = "sha256:5255ee64fa02a2c569cb16a74344822892ff6110dbde2f30afd4c94b135568d5"
+reviewed_sources_digest = "sha256:23fc6dd9e7b764baaa885a17c03429c7a78abacf0d78d5b34049cb978f51fdb6"
 
 [repo]
 architecture_direction = "cli"
