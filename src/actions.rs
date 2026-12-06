@@ -2,7 +2,10 @@ use crate::events::{
     RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
     contains_sensitive_material, now_iso8601,
 };
-use crate::pincher_adapter::sha256_hex;
+use crate::pincher_adapter::{
+    InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
+    ProviderStatusSnapshot, ProviderUpdateRequest, sha256_hex,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -935,6 +938,9 @@ pub struct PincherActionRouter {
     pub http_timeout_ms: u64,
 }
 
+/// Alias for `PincherActionRouter` used by host-contract callers.
+pub type ActionExecutor = PincherActionRouter;
+
 impl PincherActionRouter {
     pub fn new(
         pincher_bin: Option<PathBuf>,
@@ -947,6 +953,37 @@ impl PincherActionRouter {
             auth_token: auth_token.or_else(|| std::env::var("PINCHER_AUTH_TOKEN").ok()),
             http_timeout_ms: 4_000,
         }
+    }
+
+    pub fn client(&self) -> Result<PincherClient, PincherClientError> {
+        let url = self
+            .pincher_url
+            .as_deref()
+            .filter(|u| !u.trim().is_empty())
+            .ok_or(PincherClientError::NotConfigured)?;
+        Ok(PincherClient::new(url, self.auth_token.clone()).with_timeout_ms(self.http_timeout_ms))
+    }
+
+    /// Pass-through query for Pincher's live model catalog (`GET /v1/models`).
+    pub fn fetch_models(&self) -> Result<ModelCatalogResponse, PincherClientError> {
+        self.client()?.fetch_models()
+    }
+
+    /// Pass-through update for provider/model/reasoning_effort (`POST /v1/provider`).
+    pub fn update_provider(
+        &self,
+        update: &ProviderUpdateRequest,
+    ) -> Result<ProviderStatusSnapshot, PincherClientError> {
+        self.client()?.update_provider(update)
+    }
+
+    /// Explicit bounded repository initialization (`POST /v1/init-repo`).
+    pub fn init_repo(
+        &self,
+        path: &Path,
+        create_git_if_missing: bool,
+    ) -> Result<InitRepoResponse, PincherClientError> {
+        self.client()?.init_repo(path, create_git_if_missing)
     }
 
     fn post_http(
