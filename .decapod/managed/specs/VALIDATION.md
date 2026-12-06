@@ -3,7 +3,7 @@
 ## Proof Surfaces
 1. `cargo fmt --check` — formatting consistency gate.
 2. `cargo clippy --all-targets --all-features -- -D warnings` — static analysis gate with `unsafe_code = "forbid"` and `clippy::all = "deny"`.
-3. `cargo test` — 53 deterministic unit & integration tests across `src/`, `tests/projection_replay.rs`, and `tests/contextual_interaction.rs` verifying `pincher.host.v1` parsing, `selection.context.v1` lifecycle/stale invalidation/secret boundaries, `ReadOnly` vs `GovernedChange` enforcement, portfolio `AttentionInbox` deduplication/category separation/bounds, canonical `ActionReceiptAck` (replay, duplicate, late, cross-repo mismatch, revocation, interruption), historical vs current authoritative proof states, monochrome & narrow-width (`80x24`, `40x12`) `TestBackend` rendering, and backwards-compatible `--json` snapshots.
+3. `cargo test` — 58 deterministic unit & integration tests across `src/` (34), `tests/contextual_interaction.rs` (15), and `tests/projection_replay.rs` (9) verifying `pincher.host.v1` parsing, `selection.context.v1` lifecycle/stale invalidation/secret boundaries, `ReadOnly` vs `GovernedChange` enforcement, `PincherClient` / `ActionExecutor` pass-through (`/v1/models`, `/v1/provider` with `reasoning_effort`, `/v1/init-repo`), run-bound `RunModelBinding` / `SessionSummary` and all 9 typed `ProviderErrorDisposition` variants, strict canonical `CanonicalValidationReceipt` (`verified && publication_ready && candidate_sha == head_sha`) `PrReady` vs read-only `Completed`, exact `decapod_confirmed` decision receipt clearing (rejecting `"unconfirmed"` substring traps), portfolio `AttentionInbox` deduplication (`repo_id:run_id:kind:decision_id` + ordinary activity filtering), canonical `ActionReceiptAck` (replay, duplicate, late, cross-repo mismatch, revocation, interruption), historical vs current authoritative proof states, monochrome & narrow-width (`80x24`, `40x12`) `TestBackend` rendering, and backwards-compatible `--json` snapshots.
 4. `decapod validate` — repository governance, living specs, and `repo.pr-readiness.v1` profile check.
 
 ## Promotion Gates
@@ -38,7 +38,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `d9a80e273fac60fe4910d7015eda100985c2faa6d9fb5de95573d2b7a6976f26`
+- Repository signal fingerprint: `2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
