@@ -16,8 +16,8 @@ pub mod sources;
 pub mod ui;
 
 pub use actions::{
-    ActionAckStatus, ActionOperation, ActionReceipt, ActionReceiptAck, ActionRouter,
-    ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
+    ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
+    ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
     PendingActionRequest, PincherActionRouter, ReceiptAckLedger, ReceiptAckOutcome,
     ReceiptAckRejection, ReceiptState,
 };
@@ -26,14 +26,18 @@ pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
 };
 pub use events::{
-    PINCHER_HOST_SCHEMA_V1, RequestMode, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext,
-    SelectionContextError, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
-    SelectionScope, SourceEvent, SourceFreshness, SourceType,
+    PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition, ProviderErrorEvent, RequestMode,
+    RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError,
+    SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
+    SourceFreshness, SourceType,
 };
 pub use pincher_adapter::{
-    PincherPollResult, PincherSourceAdapter, PincherSourceConfig, canonical_repo_id,
+    InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
+    PincherClientError, PincherPollResult, PincherSourceAdapter, PincherSourceConfig,
+    ProviderStatusSnapshot, ProviderUpdateRequest, canonical_repo_id,
 };
 pub use projection::{
-    AttentionCategory, AttentionInbox, AttentionItem, AuthoritativeProofState, IntentProjection,
-    Reducer,
+    AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
+    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, Reducer, RunProjection,
+    SessionSummary,
 };
