@@ -19,6 +19,18 @@
         "tests/contextual_interaction.rs::receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocation_and_interruption"
       ]
     },
+    "claim-model-catalog-and-strict-receipts": {
+      "statement": "PincherClient/ActionExecutor proxy GET /v1/models, POST /v1/provider (optional reasoning_effort), and POST /v1/init-repo without fabricating models/tiers; RunProjection/SessionSummary project run-bound model bindings and all 9 typed ProviderErrorDisposition variants; pr_ready requires exact canonical ValidationReceipt (verified && publication_ready && candidate_sha == head_sha), read-only Completed stays distinct, decision clearing requires exact decapod_confirmed + receipt_id + decision_id (rejecting 'unconfirmed'), and AttentionInbox dedupes by repo_id:run_id:kind:decision_id excluding ordinary agent activity.",
+      "falsifier": "Any fabricated model/tier, silent provider fallback, unverified pr_ready promotion, substring 'confirmed' decision clearing, or ordinary agent activity inflating inbox counts.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/contextual_interaction.rs::attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activity",
+        "tests/contextual_interaction.rs::pincher_client_and_action_executor_proxy_models_provider_effort_and_init_repo",
+        "tests/contextual_interaction.rs::run_projection_and_session_summary_project_model_binding_and_typed_provider_errors",
+        "tests/contextual_interaction.rs::strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing",
+        "tests/projection_replay.rs::decapod_enrichment_promotes_pr_ready_only_with_exact_verified_publication_ready_receipt"
+      ]
+    },
     "claim-portfolio-inbox-and-proofs": {
       "statement": "AttentionInbox deduplicates repeated cross-repo observations by canonical_decision_id within bounded 128-item capacity, separates HumanDecisionRequired/AutomatedRemediation/StaleEvidence/UnavailableSource/Advisory without fabricated priority/progress/success metrics, and distinguishes verified_current/historical/claimed_unverified/blocked/incomplete proof states.",
       "falsifier": "Duplicate canonical_decision_id entries are not merged, automated remediation is misclassified as HumanDecisionRequired, fabricated score/progress keys appear in JSON, or historical/claimed proof qualifies as ReadyForReview.",
@@ -43,6 +55,16 @@
       "id": "chk-amnion-v030-contextual",
       "summary": "Implement Amnion v0.3.0 (DecapodLabs/amnion#10): selection.context.v1 + RequestMode, bounded cross-repo AttentionInbox + authoritative proof states, canonical ActionReceiptAck ledger, narrow monochrome TUI + backwards-compatible --json, living specs, and 53 passing tests.",
       "input_digest": "sha256:1403d051701b6eb398d0585f8a603c7462ca062e3f88ac2b0810b495c1bd497f",
+      "proof_refs": [
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo fmt --check",
+        "cargo test"
+      ]
+    },
+    {
+      "id": "chk-02-events",
+      "summary": "feat(events): add typed ProviderErrorDisposition and RunModelBinding",
+      "input_digest": "sha256:b0e78a07486f3baae586ccedc7f75e3423bffd869caeeb16a9054e86e09ca902",
       "proof_refs": [
         "cargo clippy --all-targets --all-features -- -D warnings",
         "cargo fmt --check",
@@ -104,7 +126,7 @@
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:340a5c2867a7d10397a3c88fd2ce80c643569ea863961d8e9ccac1e7cc0312fb",
+      "artifact_hash": "sha256:70e383b8855fbc7d260336b015fdbfe8613b81fa55f4d8309218f39e3dc41ea4",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -140,10 +162,17 @@
             "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
             "kind": "trajectory_step_recorded",
             "sequence": 4
+          },
+          {
+            "detail": "trajectory:branch_01M938161AAGP44ED8NCH8HG7Q",
+            "event_id": "event:5",
+            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "kind": "trajectory_step_recorded",
+            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 4,
+        "next_sequence": 5,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01M938161AAGP44ED8NCH8HG7Q": {
@@ -199,6 +228,42 @@
                 ],
                 "sequence": 4,
                 "validation_findings": []
+              },
+              {
+                "action": "verification",
+                "custody_event_id": "event:5",
+                "observations": [
+                  ".decapod/config.toml",
+                  "src/events.rs",
+                  "src/pincher_adapter.rs",
+                  "src/actions.rs",
+                  "src/projection.rs",
+                  "src/decapod_enrichment.rs",
+                  "src/ui.rs",
+                  "src/lib.rs",
+                  "tests/contextual_interaction.rs",
+                  "tests/projection_replay.rs",
+                  "AGENTS.md",
+                  "CLAUDE.md",
+                  "CODEX.md",
+                  "GEMINI.md",
+                  ".decapod/managed/Dockerfile.decapod",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  "58 deterministic tests passed (34 unit, 15 contextual_interaction, 9 projection_replay) with zero clippy warnings, v0.178.0 release-bound entrypoints/Dockerfile/manifest refreshed, and repo.pr-readiness.v1 repository_contract configured"
+                ],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 5,
+                "validation_findings": []
               }
             ]
           }
@@ -211,7 +276,8 @@
       ],
       "destination": "pull request",
       "evidence": [
-        "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt"
+        "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt",
+        "58 deterministic tests passed (34 unit, 15 contextual_interaction, 9 projection_replay) with zero clippy warnings, v0.178.0 release-bound entrypoints/Dockerfile/manifest refreshed, and repo.pr-readiness.v1 repository_contract configured"
       ],
       "inspected_files": [
         "Cargo.toml",
@@ -228,14 +294,20 @@
       ],
       "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
       "modified_files": [
+        ".decapod/config.toml",
+        ".decapod/managed/Dockerfile.decapod",
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/SECURITY.md",
         ".decapod/managed/specs/SEMANTICS.md",
         ".decapod/managed/specs/VALIDATION.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CODEX.md",
         "Cargo.lock",
         "Cargo.toml",
+        "GEMINI.md",
         "README.md",
         "src/actions.rs",
         "src/app.rs",

@@ -6,6 +6,158 @@ use thiserror::Error;
 pub const PINCHER_HOST_SCHEMA_V1: &str = "pincher.host.v1";
 pub const SELECTION_CONTEXT_SCHEMA_V1: &str = "selection.context.v1";
 
+/// Typed provider error dispositions surfaced from Pincher without silent fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderErrorDisposition {
+    AuthRequired,
+    ModelUnavailable,
+    CapabilityMismatch,
+    RateLimited,
+    QuotaExhausted,
+    Timeout,
+    Cancelled,
+    StreamIncomplete,
+    UncertainEffect,
+}
+
+impl ProviderErrorDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AuthRequired => "auth_required",
+            Self::ModelUnavailable => "model_unavailable",
+            Self::CapabilityMismatch => "capability_mismatch",
+            Self::RateLimited => "rate_limited",
+            Self::QuotaExhausted => "quota_exhausted",
+            Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
+            Self::StreamIncomplete => "stream_incomplete",
+            Self::UncertainEffect => "uncertain_effect",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AuthRequired => "Authentication required",
+            Self::ModelUnavailable => "Model unavailable",
+            Self::CapabilityMismatch => "Model capability mismatch",
+            Self::RateLimited => "Provider rate limited",
+            Self::QuotaExhausted => "Provider quota exhausted",
+            Self::Timeout => "Provider request timed out",
+            Self::Cancelled => "Provider request cancelled",
+            Self::StreamIncomplete => "Provider stream incomplete",
+            Self::UncertainEffect => "Uncertain execution effect (reconcile before retry)",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::AuthRequired => "[ERR:AUTH]",
+            Self::ModelUnavailable => "[ERR:MODEL]",
+            Self::CapabilityMismatch => "[ERR:CAP]",
+            Self::RateLimited => "[ERR:RATE]",
+            Self::QuotaExhausted => "[ERR:QUOTA]",
+            Self::Timeout => "[ERR:TIME]",
+            Self::Cancelled => "[ERR:CANC]",
+            Self::StreamIncomplete => "[ERR:STRM]",
+            Self::UncertainEffect => "[ERR:UNCT]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "auth_required" => Some(Self::AuthRequired),
+            "model_unavailable" => Some(Self::ModelUnavailable),
+            "capability_mismatch" => Some(Self::CapabilityMismatch),
+            "rate_limited" => Some(Self::RateLimited),
+            "quota_exhausted" => Some(Self::QuotaExhausted),
+            "timeout" => Some(Self::Timeout),
+            "cancelled" | "canceled" => Some(Self::Cancelled),
+            "stream_incomplete" => Some(Self::StreamIncomplete),
+            "uncertain_effect" => Some(Self::UncertainEffect),
+            _ => None,
+        }
+    }
+
+    pub fn requires_human_intervention(self) -> bool {
+        matches!(
+            self,
+            Self::AuthRequired
+                | Self::ModelUnavailable
+                | Self::CapabilityMismatch
+                | Self::QuotaExhausted
+                | Self::UncertainEffect
+        )
+    }
+}
+
+/// Structured provider failure observation projected onto a run without silent fallback.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderErrorEvent {
+    pub disposition: ProviderErrorDisposition,
+    pub message: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub retry_after_seconds: Option<u64>,
+    #[serde(default)]
+    pub observed_at: String,
+}
+
+/// Run-bound effective model configuration projected from Pincher/Decapod events.
+///
+/// Amnion never invents model IDs or reasoning effort tiers; every field is a
+/// pure pass-through observation of the run's bound configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RunModelBinding {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub egress_scope: Option<String>,
+    #[serde(default)]
+    pub config_revision: Option<String>,
+}
+
+impl RunModelBinding {
+    pub fn is_empty(&self) -> bool {
+        self.provider.is_none()
+            && self.model.is_none()
+            && self.reasoning_effort.is_none()
+            && self.egress_scope.is_none()
+            && self.config_revision.is_none()
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(ref p) = self.provider {
+            parts.push(format!("provider={p}"));
+        }
+        if let Some(ref m) = self.model {
+            parts.push(format!("model={m}"));
+        }
+        if let Some(ref e) = self.reasoning_effort {
+            parts.push(format!("effort={e}"));
+        }
+        if let Some(ref scope) = self.egress_scope {
+            parts.push(format!("egress={scope}"));
+        }
+        if let Some(ref rev) = self.config_revision {
+            parts.push(format!("cfg={rev}"));
+        }
+        if parts.is_empty() {
+            "unbound".to_string()
+        } else {
+            parts.join(" ")
+        }
+    }
+}
+
 /// Request execution mode separating non-mutating explanation/investigation from
 /// governed changes that require fresh Decapod intent, custody, and admission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
