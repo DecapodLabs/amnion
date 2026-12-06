@@ -1,14 +1,17 @@
 use crate::events::{
-    SourceEvent, SourceFreshness, SourceType, now_unix_seconds, parse_iso8601_unix_seconds,
+    ProviderErrorDisposition, SourceEvent, SourceFreshness, SourceType,
+    contains_sensitive_material, now_unix_seconds, parse_iso8601_unix_seconds,
 };
 use crate::sources::{EventSourceAdapter, SourceError};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use thiserror::Error;
 
 const MAX_SEEN_EVENT_IDS: usize = 16_384;
 const DEFAULT_STALE_AFTER_SECONDS: u64 = 300;
@@ -736,6 +739,346 @@ pub fn sha256_hex(input: &[u8]) -> String {
         out.push_str(&format!("{word:08x}"));
     }
     out
+}
+
+/// Pass-through model entry returned verbatim by Pincher's `GET /v1/models`.
+/// Amnion never fabricates model IDs or reasoning effort tiers locally.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCatalogEntry {
+    #[serde(alias = "model")]
+    pub id: String,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub reasoning_efforts: Vec<String>,
+    #[serde(default)]
+    pub supports_tools: Option<bool>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+    #[serde(default)]
+    pub available: Option<bool>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Pass-through live model catalog returned by Pincher `GET /v1/models`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ModelCatalogResponse {
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub active_model: Option<String>,
+    #[serde(default)]
+    pub active_reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub config_revision: Option<String>,
+    #[serde(default)]
+    pub models: Vec<ModelCatalogEntry>,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Request payload forwarded to Pincher `POST /v1/provider` with optional `reasoning_effort`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ProviderUpdateRequest {
+    #[serde(default, alias = "provider", skip_serializing_if = "Option::is_none")]
+    pub provider_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_scope: Option<String>,
+    #[serde(default)]
+    pub persist: bool,
+}
+
+/// Pass-through provider status snapshot returned by Pincher `POST /v1/provider`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ProviderStatusSnapshot {
+    #[serde(default)]
+    pub configured: bool,
+    #[serde(default, alias = "provider")]
+    pub provider_name: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    pub egress_scope: Option<String>,
+    #[serde(default)]
+    pub config_revision: Option<String>,
+    #[serde(default)]
+    pub endpoint_host: Option<String>,
+    #[serde(default)]
+    pub key_source: Option<String>,
+    #[serde(default)]
+    pub is_fixture: bool,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Explicit bounded repository initialization request for Pincher `POST /v1/init-repo`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InitRepoRequest {
+    pub path: String,
+    pub create_git_if_missing: bool,
+}
+
+/// Pass-through response from Pincher `POST /v1/init-repo`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct InitRepoResponse {
+    #[serde(default)]
+    pub initialized: bool,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub git_created: bool,
+    #[serde(default)]
+    pub decapod_initialized: bool,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum PincherClientError {
+    #[error("Pincher HTTP endpoint is not configured")]
+    NotConfigured,
+    #[error("invalid request parameter: {0}")]
+    InvalidInput(String),
+    #[error("Pincher transport error ({disposition:?}): {message}")]
+    Transport {
+        disposition: Option<ProviderErrorDisposition>,
+        message: String,
+    },
+    #[error("Pincher returned HTTP {status} ({disposition:?}): {message}")]
+    HttpStatus {
+        status: u16,
+        disposition: Option<ProviderErrorDisposition>,
+        message: String,
+    },
+    #[error("invalid Pincher response JSON: {0}")]
+    Decode(String),
+}
+
+impl PincherClientError {
+    pub fn disposition(&self) -> Option<ProviderErrorDisposition> {
+        match self {
+            Self::Transport { disposition, .. } | Self::HttpStatus { disposition, .. } => {
+                *disposition
+            }
+            Self::NotConfigured | Self::InvalidInput(_) | Self::Decode(_) => None,
+        }
+    }
+}
+
+/// Thin pass-through HTTP client for Pincher's live model catalog, provider
+/// updates, and explicit bounded repository initialization.
+#[derive(Debug, Clone)]
+pub struct PincherClient {
+    base_url: String,
+    auth_token: Option<String>,
+    http_timeout_ms: u64,
+}
+
+impl PincherClient {
+    pub fn new(base_url: impl Into<String>, auth_token: Option<String>) -> Self {
+        Self {
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            auth_token: auth_token.or_else(|| std::env::var("PINCHER_AUTH_TOKEN").ok()),
+            http_timeout_ms: 4_000,
+        }
+    }
+
+    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.http_timeout_ms = timeout_ms;
+        self
+    }
+
+    fn build_agent(&self) -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_millis(self.http_timeout_ms)))
+            .http_status_as_error(false)
+            .build()
+            .new_agent()
+    }
+
+    /// Pass-through query for Pincher's live model catalog (`GET /v1/models`).
+    pub fn fetch_models(&self) -> Result<ModelCatalogResponse, PincherClientError> {
+        if self.base_url.trim().is_empty() {
+            return Err(PincherClientError::NotConfigured);
+        }
+        let url = format!("{}/v1/models", self.base_url);
+        let agent = self.build_agent();
+        let mut req = agent.get(&url);
+        if let Some(token) = self.auth_token.as_deref()
+            && !token.is_empty()
+        {
+            req = req.header("Authorization", &format!("Bearer {token}"));
+        }
+        let mut response = req.call().map_err(classify_transport_error)?;
+        let status = response.status().as_u16();
+        let text =
+            response
+                .body_mut()
+                .read_to_string()
+                .map_err(|err| PincherClientError::Transport {
+                    disposition: Some(ProviderErrorDisposition::StreamIncomplete),
+                    message: err.to_string(),
+                })?;
+        if !(200..300).contains(&status) {
+            return Err(classify_http_error(status, &text));
+        }
+
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|err| PincherClientError::Decode(err.to_string()))?;
+        if value.is_array() {
+            let models: Vec<ModelCatalogEntry> = serde_json::from_value(value)
+                .map_err(|err| PincherClientError::Decode(err.to_string()))?;
+            return Ok(ModelCatalogResponse {
+                models,
+                ..ModelCatalogResponse::default()
+            });
+        }
+        serde_json::from_value(value).map_err(|err| PincherClientError::Decode(err.to_string()))
+    }
+
+    /// Pass-through update for provider/model/reasoning_effort (`POST /v1/provider`).
+    pub fn update_provider(
+        &self,
+        update: &ProviderUpdateRequest,
+    ) -> Result<ProviderStatusSnapshot, PincherClientError> {
+        if self.base_url.trim().is_empty() {
+            return Err(PincherClientError::NotConfigured);
+        }
+        let url = format!("{}/v1/provider", self.base_url);
+        let text = self.post_json(&url, &serde_json::to_value(update).unwrap_or(Value::Null))?;
+        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
+    }
+
+    /// Explicit bounded repository initialization (`POST /v1/init-repo`).
+    pub fn init_repo(
+        &self,
+        path: &Path,
+        create_git_if_missing: bool,
+    ) -> Result<InitRepoResponse, PincherClientError> {
+        if self.base_url.trim().is_empty() {
+            return Err(PincherClientError::NotConfigured);
+        }
+        let raw_path = path.to_string_lossy().trim().to_string();
+        if raw_path.is_empty() || raw_path.contains('\0') {
+            return Err(PincherClientError::InvalidInput(
+                "repository path must be non-empty and valid".to_string(),
+            ));
+        }
+        if contains_sensitive_material(&raw_path) {
+            return Err(PincherClientError::InvalidInput(
+                "repository path contains sensitive material".to_string(),
+            ));
+        }
+        let url = format!("{}/v1/init-repo", self.base_url);
+        let body = json!({
+            "path": raw_path,
+            "create_git_if_missing": create_git_if_missing,
+        });
+        let text = self.post_json(&url, &body)?;
+        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
+    }
+
+    fn post_json(&self, url: &str, body: &Value) -> Result<String, PincherClientError> {
+        let agent = self.build_agent();
+        let mut req = agent.post(url);
+        if let Some(token) = self.auth_token.as_deref()
+            && !token.is_empty()
+        {
+            req = req.header("Authorization", &format!("Bearer {token}"));
+        }
+        let mut response = req.send_json(body).map_err(classify_transport_error)?;
+        let status = response.status().as_u16();
+        let text =
+            response
+                .body_mut()
+                .read_to_string()
+                .map_err(|err| PincherClientError::Transport {
+                    disposition: Some(ProviderErrorDisposition::StreamIncomplete),
+                    message: err.to_string(),
+                })?;
+        if !(200..300).contains(&status) {
+            return Err(classify_http_error(status, &text));
+        }
+        Ok(text)
+    }
+}
+
+fn classify_transport_error(err: ureq::Error) -> PincherClientError {
+    let msg = err.to_string();
+    let lower = msg.to_lowercase();
+    let disposition = if lower.contains("timeout") || lower.contains("timed out") {
+        Some(ProviderErrorDisposition::Timeout)
+    } else if lower.contains("cancel") {
+        Some(ProviderErrorDisposition::Cancelled)
+    } else if lower.contains("eof") || lower.contains("incomplete") {
+        Some(ProviderErrorDisposition::StreamIncomplete)
+    } else {
+        None
+    };
+    PincherClientError::Transport {
+        disposition,
+        message: msg,
+    }
+}
+
+fn classify_http_error(status: u16, body: &str) -> PincherClientError {
+    let parsed = serde_json::from_str::<Value>(body).ok();
+    let explicit_disposition = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.get("disposition")
+                .or_else(|| v.get("error_kind"))
+                .or_else(|| v.get("code"))
+                .or_else(|| v.pointer("/error/disposition"))
+                .or_else(|| v.pointer("/error/code"))
+                .and_then(Value::as_str)
+        })
+        .and_then(ProviderErrorDisposition::parse);
+    let disposition = explicit_disposition.or(match status {
+        401 | 403 => Some(ProviderErrorDisposition::AuthRequired),
+        408 | 504 => Some(ProviderErrorDisposition::Timeout),
+        429 => Some(ProviderErrorDisposition::RateLimited),
+        _ => None,
+    });
+    let message = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.get("message")
+                .or_else(|| v.get("error").and_then(|e| e.get("message").or(Some(e))))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            if body.trim().is_empty() {
+                format!("HTTP {status}")
+            } else {
+                body.trim().to_string()
+            }
+        });
+    PincherClientError::HttpStatus {
+        status,
+        disposition,
+        message,
+    }
 }
 
 /// Helper to create a `source.unavailable` event when an adapter cannot reach Pincher.
