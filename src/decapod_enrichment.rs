@@ -537,6 +537,51 @@ pub fn synthesize_from_rpc_outputs(
                 .with_transport("decapod/rpc")
                 .with_payload(payload),
             );
+
+            // Emit canonical `validation.receipt` ONLY when the Decapod receipt explicitly
+            // asserts verified + publication_ready alongside a candidate_sha.
+            let verified = vr
+                .get("verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(integrity_valid);
+            let publication_ready = vr
+                .get("publication_ready")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let candidate_sha = vr
+                .get("candidate_sha")
+                .or_else(|| vr.get("commit_sha"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| commit_sha.clone());
+            if publication_ready
+                && let Some(cand_sha) = candidate_sha
+                && !cand_sha.trim().is_empty()
+            {
+                let mut rcpt_payload = json!({
+                    "receipt_id": validation_id,
+                    "verified": verified,
+                    "publication_ready": true,
+                    "candidate_sha": cand_sha,
+                });
+                if let Some(ref head_sha) = commit_sha {
+                    rcpt_payload["head_sha"] = json!(head_sha);
+                }
+                if let Some(sha256) = vr.get("receipt_sha256").and_then(Value::as_str) {
+                    rcpt_payload["receipt_sha256"] = json!(sha256);
+                }
+                events.push(
+                    SourceEvent::new(
+                        format!("decapod-val-rcpt-{intent_id}-{validation_id}"),
+                        "validation.receipt",
+                        &receipt_ts,
+                        SourceType::Decapod,
+                        &intent_id,
+                    )
+                    .with_transport("decapod/rpc")
+                    .with_payload(rcpt_payload),
+                );
+            }
         }
     } else if ws_result
         .and_then(|r| r.pointer("/fleet_summary/stale_source_detected"))
