@@ -536,6 +536,24 @@ fn build_summary_tab(
         )));
     }
 
+    if !projection.model_binding.is_empty() {
+        lines.push(Line::from(format!(
+            "Model: {}",
+            sanitize(&projection.model_binding.summary()),
+        )));
+    }
+    if let Some(ref err) = projection.last_provider_error {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Provider Error: {} {} — {}",
+                err.disposition.text_badge(),
+                err.disposition.as_str(),
+                sanitize(&err.message),
+            ),
+            palette.attention(),
+        )));
+    }
+
     if projection.branch.is_some()
         || projection.commit_sha.is_some()
         || projection.transport.is_some()
@@ -814,6 +832,14 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
 
     lines.push(Line::from(""));
     lines.push(Line::from(format!(
+        "PR Ready (canonical receipt): {}",
+        if projection.is_pr_ready() {
+            "YES (verified + publication_ready + exact HEAD SHA)"
+        } else {
+            "NO (requires verified Decapod ValidationReceipt matching HEAD)"
+        }
+    )));
+    lines.push(Line::from(format!(
         "Authoritative Ready: {}",
         if projection.has_authoritative_ready_evidence() {
             "YES (Decapod validation + proof confirmed)"
@@ -893,8 +919,10 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     let inbox = &app.inbox;
     let mut lines = vec![
         Line::from(format!(
-            "Portfolio Attention Inbox | Human: {} | Auto: {} | Stale: {} | Unavail: {} | Info: {}",
+            "Portfolio Attention Inbox | Human: {} (ValFail: {}, Denied: {}) | Auto: {} | Stale: {} | Unavail: {} | Info: {}",
             inbox.human_decision_count,
+            inbox.validation_failure_count,
+            inbox.denied_action_count,
             inbox.automated_remediation_count,
             inbox.stale_evidence_count,
             inbox.unavailable_source_count,
