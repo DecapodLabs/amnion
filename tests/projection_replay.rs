@@ -642,3 +642,79 @@ esac
     assert_eq!(cancel_receipt.state, ReceiptState::Rejected);
     assert!(cancel_receipt.message.contains("not allowed"));
 }
+
+#[test]
+fn decapod_enrichment_promotes_pr_ready_only_with_exact_verified_publication_ready_receipt() {
+    // 1. Receipt without publication_ready stays ReadyForReview (pr_ready == false).
+    let ws_not_pub = json!({
+        "success": true,
+        "receipt": {"timestamp": "2026-12-06T05:00:00Z"},
+        "result": {
+            "evolution": {
+                "intent_lineage": {"intent_id": "intent/enrich-pr"},
+                "validation_receipt": {
+                    "present": true,
+                    "integrity_valid": true,
+                    "verified": true,
+                    "forged_or_tampered": false,
+                    "stale_vs_head": false,
+                    "publication_ready": false,
+                    "pass_count": 5,
+                    "fail_count": 0,
+                    "receipt_id": "vr-no-pub",
+                    "candidate_sha": "abc999"
+                }
+            },
+            "snapshot": {"worktree": {"head_commit": "abc999"}}
+        }
+    });
+    let st_pass = json!({
+        "success": true,
+        "receipt": {"timestamp": "2026-12-06T05:00:00Z"},
+        "result": {
+            "resolution": {
+                "custody": {"intent_id": "intent/enrich-pr"},
+                "proof": {"proof_states": [{"name": "pr-readiness", "status": "verified_current"}]}
+            }
+        }
+    });
+    let r1 = synthesize_from_rpc_outputs(
+        Some(&ws_not_pub),
+        None,
+        Some(&st_pass),
+        &[],
+        "2026-12-06T05:00:00Z",
+    );
+    let s1 = Reducer::new().reduce(r1.events);
+    let p1 = s1.projection("intent/enrich-pr").unwrap();
+    assert!(!p1.is_pr_ready());
+
+    // 2. Receipt with verified == true && publication_ready == true && matching candidate_sha promotes pr_ready!
+    let ws_pub = json!({
+        "success": true,
+        "receipt": {"timestamp": "2026-12-06T05:01:00Z"},
+        "result": {
+            "evolution": {
+                "intent_lineage": {"intent_id": "intent/enrich-pr-ok"},
+                "validation_receipt": {
+                    "present": true,
+                    "integrity_valid": true,
+                    "verified": true,
+                    "forged_or_tampered": false,
+                    "stale_vs_head": false,
+                    "publication_ready": true,
+                    "pass_count": 5,
+                    "fail_count": 0,
+                    "receipt_id": "vr-pub-ok",
+                    "candidate_sha": "abc999"
+                }
+            },
+            "snapshot": {"worktree": {"head_commit": "abc999"}}
+        }
+    });
+    let r2 = synthesize_from_rpc_outputs(Some(&ws_pub), None, None, &[], "2026-12-06T05:01:00Z");
+    let s2 = Reducer::new().reduce(r2.events);
+    let p2 = s2.projection("intent/enrich-pr-ok").unwrap();
+    assert!(p2.is_pr_ready());
+    assert_eq!(p2.status, IntentStatus::PrReady);
+}
