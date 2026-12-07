@@ -70,6 +70,11 @@
         "cargo fmt --check",
         "cargo test"
       ]
+    },
+    {
+      "id": "chk-31-v01804-manifest-reviews",
+      "summary": "chore(specs): refresh manifest for v0.180.4 and record content-bound spec reviews",
+      "input_digest": "sha256:1a1e5e8e51ceb3e6a9b01c7438742fcb8925fd91e1cf4b49fa504b8ad5dbb7a2"
     }
   ],
   "intents": {
@@ -112,6 +117,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Updated ARCHITECTURE.md for Amnion v0.3.0 event/projection/adapter boundaries, portfolio attention inbox, and refreshed v0.180.4 attestation",
+          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
+          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "spec_material_hash": "734bbecef040784198b3a80f16b3c9469d0cdcc078463b57c9e4db715c3bdb42"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Updated INTERFACES.md for Amnion v0.3.0 selection.context.v1, PincherClient catalog/provider/init-repo pass-through, ActionReceiptAck, and JSON output contracts",
+          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
+          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "spec_material_hash": "e66c305f1626a7cc2240d6a03a0ddc42d45ca95ba68e00f243a0e2047102aa65"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Updated OPERATIONS.md attestation and thin-client operating guidance for Amnion v0.3.0 under Decapod v0.180.4",
+          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
+          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "spec_material_hash": "f9ce2b618a991231302572f7380ea426ae44316347dd5f383f2d2e28cab2f733"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Updated SECURITY.md for ReadOnly non-mutation guardrails, canonical ValidationReceipt and decapod_confirmed receipt checks, and Darkmatter proprietary boundary",
+          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
+          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "spec_material_hash": "f1cc441248abb1eaebc6622dc030cc788c228366f917193cd5cca1cd33f98bdc"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Amnion v0.3.0: Context-bound conversation, portfolio-wide human attention inbox, and receipt-backed acks (DecapodLabs/amnion#10)",
@@ -120,7 +159,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796479325Z"
+      "updated_at": "1796684163Z"
     },
     "trajectory": {
       "active_boundaries": [
