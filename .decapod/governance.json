@@ -80,6 +80,11 @@
       "id": "chk-32-operations-review",
       "summary": "chore(specs): record unchanged-with-reason review for OPERATIONS.md",
       "input_digest": "sha256:679d7c41e6e97c3fc84728e326b9bdb6e2a053d5c1e12c9fa33f51f368507551"
+    },
+    {
+      "id": "chk-35-rereview-specs-diff",
+      "summary": "chore(specs): re-bind canonical spec reviews to final config diff fingerprint",
+      "input_digest": "sha256:275473ac9b85ce906642c9a775e9d3444b28f671680e4f8b17517764484f7e5f"
     }
   ],
   "intents": {
@@ -128,7 +133,7 @@
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Updated ARCHITECTURE.md for Amnion v0.3.0 event/projection/adapter boundaries, portfolio attention inbox, and refreshed v0.180.4 attestation",
           "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "reviewed_diff_fingerprint": "7ae589db7a92c92f619116cb4331a1e027437702c1d0e990a612c5d0abeca7d1",
           "spec_material_hash": "734bbecef040784198b3a80f16b3c9469d0cdcc078463b57c9e4db715c3bdb42"
         },
         {
@@ -136,7 +141,7 @@
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Updated INTERFACES.md for Amnion v0.3.0 selection.context.v1, PincherClient catalog/provider/init-repo pass-through, ActionReceiptAck, and JSON output contracts",
           "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "reviewed_diff_fingerprint": "7ae589db7a92c92f619116cb4331a1e027437702c1d0e990a612c5d0abeca7d1",
           "spec_material_hash": "e66c305f1626a7cc2240d6a03a0ddc42d45ca95ba68e00f243a0e2047102aa65"
         },
         {
@@ -144,7 +149,7 @@
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Amnion v0.3.0 preserves single-binary foreground execution, 250ms interactive refresh SLO, loopback Pincher connection, and read-only Decapod enrichment; no operational runbook or deployment topology changes were required beyond the refreshed attestation.",
           "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "reviewed_diff_fingerprint": "7ae589db7a92c92f619116cb4331a1e027437702c1d0e990a612c5d0abeca7d1",
           "spec_material_hash": "f9ce2b618a991231302572f7380ea426ae44316347dd5f383f2d2e28cab2f733"
         },
         {
@@ -152,7 +157,7 @@
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Updated SECURITY.md for ReadOnly non-mutation guardrails, canonical ValidationReceipt and decapod_confirmed receipt checks, and Darkmatter proprietary boundary",
           "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "35fa91a5866ee15a5f738657abe9eb3c9d797249405bfa63f1afaef50db99e09",
+          "reviewed_diff_fingerprint": "7ae589db7a92c92f619116cb4331a1e027437702c1d0e990a612c5d0abeca7d1",
           "spec_material_hash": "f1cc441248abb1eaebc6622dc030cc788c228366f917193cd5cca1cd33f98bdc"
         }
       ],
@@ -164,7 +169,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796688632Z"
+      "updated_at": "1796689173Z"
     },
     "trajectory": {
       "active_boundaries": [
