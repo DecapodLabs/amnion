@@ -1,12 +1,16 @@
 use crate::actions::{
-    ActionReceipt, ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter,
-    ReadOnlyActionRouter, ReceiptState, enforce_request_mode, next_request_id,
+    ActionCorrelation, ActionOperation, ActionReceipt, ActionRouter, ContextualRequest,
+    DEFAULT_ACTION_TIMEOUT_MS, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
+    PendingActionRequest, ReadOnlyActionRouter, ReceiptAckLedger, ReceiptState,
+    enforce_request_mode, next_request_id,
 };
 use crate::events::{
     RequestMode, SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
     SelectionScope, SourceFreshness, SourceType, now_iso8601,
 };
-use crate::projection::{Activity, AttentionInbox, AttentionItem, IntentProjection};
+use crate::projection::{
+    Activity, Attention, AttentionInbox, AttentionItem, IntentProjection, Reducer,
+};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -140,6 +144,15 @@ pub enum InputMode {
     ConfirmCancel {
         run_id: String,
     },
+    ConfirmPause {
+        run_id: String,
+    },
+    ConfirmHandoff {
+        run_id: String,
+        handoff_id: String,
+        accept: bool,
+        comment: String,
+    },
     ResumeRun {
         run_id: String,
         buffer: String,
@@ -192,11 +205,30 @@ pub struct App {
     pub monochrome: bool,
     pub input_mode: InputMode,
     pub action_receipts: Vec<ActionReceipt>,
+    pub ack_ledger: ReceiptAckLedger,
+    pub actor: String,
+    dispatched_pending: Vec<PendingActionRequest>,
     pub source_label: String,
     pub pincher_freshness: SourceFreshness,
     pub decapod_freshness: SourceFreshness,
     pub status_notice: Option<String>,
     pub should_quit: bool,
+}
+
+fn default_operator_actor() -> String {
+    std::env::var("AMNION_ACTOR")
+        .or_else(|_| std::env::var("USER"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.contains(':') {
+                s
+            } else {
+                format!("human:{s}")
+            }
+        })
+        .unwrap_or_else(|| "human:operator".to_string())
 }
 
 impl App {
@@ -226,12 +258,61 @@ impl App {
             monochrome: std::env::var_os("NO_COLOR").is_some(),
             input_mode: InputMode::Normal,
             action_receipts: Vec::new(),
+            ack_ledger: ReceiptAckLedger::default(),
+            actor: default_operator_actor(),
+            dispatched_pending: Vec::new(),
             source_label: "fixture/replay".to_string(),
             pincher_freshness: SourceFreshness::Unknown,
             decapod_freshness: SourceFreshness::Unknown,
             status_notice: None,
             should_quit: false,
         }
+    }
+
+    pub fn set_actor(&mut self, actor: impl Into<String>) {
+        self.actor = actor.into();
+    }
+
+    pub fn ack_ledger(&self) -> &ReceiptAckLedger {
+        &self.ack_ledger
+    }
+
+    /// Drains newly dispatched pending action requests so a live `Reducer` /
+    /// `ProjectionEngine` registers them in its authoritative `ack_ledger`.
+    pub fn drain_dispatched_pending_actions(&mut self) -> Vec<PendingActionRequest> {
+        std::mem::take(&mut self.dispatched_pending)
+    }
+
+    /// Synchronizes the UI's view of the receipt acknowledgement ledger from
+    /// the projection engine without mutating any local projection state.
+    pub fn sync_ack_ledger(&mut self, ledger: &ReceiptAckLedger) {
+        self.ack_ledger = ledger.clone();
+    }
+
+    /// Expires timed-out pending requests at `now` while leaving projected
+    /// approval, proof, and promotion state strictly unchanged.
+    pub fn expire_timed_out_actions(&mut self, now: &str) -> Vec<String> {
+        let expired = self.ack_ledger.expire_timed_out(now);
+        if !expired.is_empty() {
+            for receipt in &mut self.action_receipts {
+                if expired.contains(&receipt.request_id)
+                    && matches!(
+                        receipt.state,
+                        ReceiptState::Requested | ReceiptState::Acknowledged
+                    )
+                {
+                    receipt.state = ReceiptState::TimedOut;
+                    receipt.message =
+                        "Timed out waiting for authoritative confirmation (safe to retry)"
+                            .to_string();
+                }
+            }
+            self.status_notice = Some(format!(
+                "{} pending action(s) timed out — state unchanged; safe to retry",
+                expired.len()
+            ));
+        }
+        expired
     }
 
     pub fn set_monochrome(&mut self, monochrome: bool) {
@@ -494,6 +575,23 @@ impl App {
         self.handle_key_with_router(key, &router, Path::new("."));
     }
 
+    /// Handles a keypress with `router` and immediately mirrors any newly
+    /// dispatched `PendingActionRequest` into `reducer`'s `ack_ledger`, leaving
+    /// projected governance state strictly unchanged until an authoritative
+    /// `ActionReceiptAck` is verified.
+    pub fn handle_key_with_router_and_reducer(
+        &mut self,
+        key: KeyEvent,
+        router: &dyn ActionRouter,
+        repo: &Path,
+        reducer: &mut Reducer,
+    ) {
+        self.handle_key_with_router(key, router, repo);
+        for pending in self.drain_dispatched_pending_actions() {
+            reducer.register_pending_action(pending);
+        }
+    }
+
     pub fn handle_key_with_router(
         &mut self,
         key: KeyEvent,
@@ -651,6 +749,18 @@ impl App {
                     }
                 }
             }
+            KeyCode::Char('p') => {
+                if self.guard_mutating_key("pause_run")
+                    && let Some(proj) = self.selected_projection()
+                {
+                    if let Some(run_id) = proj.custody.run_id.clone() {
+                        self.input_mode = InputMode::ConfirmPause { run_id };
+                    } else {
+                        self.status_notice =
+                            Some("Selected intent has no active run_id to pause".to_string());
+                    }
+                }
+            }
             KeyCode::Char('u') => {
                 if self.guard_mutating_key("resume_run")
                     && let Some(proj) = self.selected_projection()
@@ -666,21 +776,137 @@ impl App {
                     }
                 }
             }
+            KeyCode::Char('h') => {
+                if self.guard_mutating_key("handoff_accept") {
+                    self.open_handoff_modal(true);
+                }
+            }
+            KeyCode::Char('H') if self.guard_mutating_key("handoff_reject") => {
+                self.open_handoff_modal(false);
+            }
             _ => {}
         }
     }
 
+    fn current_correlation(
+        &self,
+        request_id: Option<String>,
+        scope: Option<String>,
+    ) -> ActionCorrelation {
+        let proj = self.selected_projection();
+        let repo_id = proj
+            .and_then(|p| p.repo_id.clone())
+            .unwrap_or_else(|| self.default_repo_id.clone());
+        let subject_rev = proj
+            .and_then(|p| p.accepted_rev.clone().or_else(|| p.commit_sha.clone()))
+            .or_else(|| {
+                self.selection_context
+                    .as_ref()
+                    .and_then(|c| c.accepted_rev.clone())
+            })
+            .unwrap_or_else(|| "HEAD".to_string());
+        let custody_id = proj
+            .and_then(|p| {
+                p.custody
+                    .decapod_session_id
+                    .clone()
+                    .or_else(|| p.custody.work_unit_id.clone())
+                    .or_else(|| p.custody.todo.as_ref().map(|t| t.id.clone()))
+                    .or_else(|| p.custody.run_id.clone())
+            })
+            .unwrap_or_else(|| format!("custody:{repo_id}"));
+        ActionCorrelation {
+            intent_id: proj.map(|p| p.intent_id.clone()),
+            run_id: proj.and_then(|p| p.custody.run_id.clone()),
+            session_id: proj.and_then(|p| p.custody.decapod_session_id.clone()),
+            work_unit_id: proj.and_then(|p| p.custody.work_unit_id.clone()),
+            request_id,
+            subject_rev: Some(subject_rev),
+            actor: Some(self.actor.clone()),
+            repo_id: Some(repo_id),
+            custody_id: Some(custody_id),
+            scope,
+        }
+    }
+
+    fn register_dispatched_action(
+        &mut self,
+        receipt: &ActionReceipt,
+        operation: ActionOperation,
+        correlation: &ActionCorrelation,
+        decision_id: Option<String>,
+    ) {
+        let lifecycle = match receipt.state {
+            ReceiptState::Requested | ReceiptState::Acknowledged => PendingAckLifecycle::Pending,
+            ReceiptState::TimedOut => PendingAckLifecycle::TimedOut { elapsed_ms: 0 },
+            ReceiptState::Rejected | ReceiptState::Unavailable => return,
+        };
+        let intent_id = receipt
+            .intent_id
+            .clone()
+            .or_else(|| correlation.intent_id.clone())
+            .unwrap_or_else(|| "intent:unknown".to_string());
+        let retry_of_request_id = self
+            .ack_ledger
+            .latest_timed_out_for(&intent_id, operation, decision_id.as_deref())
+            .map(|prev| prev.request_id.clone());
+        let pending = PendingActionRequest {
+            request_id: receipt.request_id.clone(),
+            actor: correlation
+                .actor
+                .clone()
+                .unwrap_or_else(|| self.actor.clone()),
+            repo_id: correlation
+                .repo_id
+                .clone()
+                .unwrap_or_else(|| self.default_repo_id.clone()),
+            subject_rev: correlation
+                .subject_rev
+                .clone()
+                .unwrap_or_else(|| "HEAD".to_string()),
+            operation,
+            scope: correlation
+                .scope
+                .clone()
+                .unwrap_or_else(|| format!("intent:{intent_id}")),
+            custody_id: correlation
+                .custody_id
+                .clone()
+                .unwrap_or_else(|| format!("custody:{}", self.default_repo_id)),
+            intent_id,
+            run_id: receipt
+                .run_id
+                .clone()
+                .or_else(|| correlation.run_id.clone()),
+            session_id: receipt
+                .session_id
+                .clone()
+                .or_else(|| correlation.session_id.clone()),
+            work_unit_id: receipt
+                .work_unit_id
+                .clone()
+                .or_else(|| correlation.work_unit_id.clone()),
+            decision_id,
+            requested_at: receipt.timestamp.clone(),
+            timeout_ms: Some(DEFAULT_ACTION_TIMEOUT_MS),
+            retry_of_request_id,
+            state: lifecycle,
+        };
+        self.ack_ledger.register(pending.clone());
+        self.dispatched_pending.push(pending);
+    }
+
     fn guard_mutating_key(&mut self, action_kind: &str) -> bool {
         if let Err(reason) = enforce_request_mode(self.request_mode, action_kind) {
+            let proj = self.selected_projection();
             self.record_receipt(ActionReceipt {
                 request_id: next_request_id(),
                 action_kind: action_kind.to_string(),
-                intent_id: self.selected_projection().map(|p| p.intent_id.clone()),
-                run_id: self
-                    .selected_projection()
-                    .and_then(|p| p.custody.run_id.clone()),
-                decision_id: self
-                    .selected_projection()
+                intent_id: proj.map(|p| p.intent_id.clone()),
+                run_id: proj.and_then(|p| p.custody.run_id.clone()),
+                session_id: proj.and_then(|p| p.custody.decapod_session_id.clone()),
+                work_unit_id: proj.and_then(|p| p.custody.work_unit_id.clone()),
+                decision_id: proj
                     .and_then(|p| p.first_open_decision().map(|d| d.decision_id.clone())),
                 state: ReceiptState::Rejected,
                 message: reason,
@@ -710,6 +936,34 @@ impl App {
             decision_id: decision.decision_id.clone(),
             run_id,
             action,
+            comment: String::new(),
+        };
+    }
+
+    fn open_handoff_modal(&mut self, accept: bool) {
+        let Some(proj) = self.selected_projection() else {
+            self.status_notice = Some("No intent selected".to_string());
+            return;
+        };
+        if proj.custody.handoff.is_none() && proj.attention != Attention::HandoffDecision {
+            self.status_notice = Some("No pending handoff on selected intent".to_string());
+            return;
+        }
+        let handoff_id = proj
+            .custody
+            .handoff
+            .as_ref()
+            .and_then(|h| h.reference.clone())
+            .unwrap_or_else(|| format!("handoff:{}", proj.intent_id));
+        let run_id = proj
+            .custody
+            .run_id
+            .clone()
+            .unwrap_or_else(|| proj.intent_id.clone());
+        self.input_mode = InputMode::ConfirmHandoff {
+            run_id,
+            handoff_id,
+            accept,
             comment: String::new(),
         };
     }
@@ -776,33 +1030,157 @@ impl App {
                         } else {
                             Some(comment.as_str())
                         };
-                        guarded.decide(repo, &run_id, &decision_id, action, opt)
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("decision:{decision_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
+                        let receipt = guarded
+                            .decide_correlated(repo, &run_id, &decision_id, action, opt, &corr)
+                            .with_correlation(&corr);
+                        let op = match action {
+                            DecisionAction::Approve => Some(ActionOperation::Approve),
+                            DecisionAction::Deny => Some(ActionOperation::Deny),
+                            DecisionAction::Respond => None,
+                        };
+                        if let Some(operation) = op {
+                            self.register_dispatched_action(
+                                &receipt,
+                                operation,
+                                &corr,
+                                Some(decision_id),
+                            );
+                        }
+                        receipt
                     }
                     InputMode::ReplyMessage {
                         run_id,
                         decision_id,
                         buffer,
                     } => {
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("run:{run_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
                         if let Some(dec_id) = decision_id {
-                            guarded.decide(
-                                repo,
-                                &run_id,
-                                &dec_id,
-                                DecisionAction::Respond,
-                                Some(&buffer),
-                            )
+                            guarded
+                                .decide_correlated(
+                                    repo,
+                                    &run_id,
+                                    &dec_id,
+                                    DecisionAction::Respond,
+                                    Some(&buffer),
+                                    &corr,
+                                )
+                                .with_correlation(&corr)
                         } else {
-                            guarded.send_message(repo, &run_id, &buffer)
+                            guarded
+                                .send_message_correlated(repo, &run_id, &buffer, &corr)
+                                .with_correlation(&corr)
                         }
                     }
-                    InputMode::ConfirmCancel { run_id } => guarded.cancel_run(repo, &run_id),
+                    InputMode::ConfirmCancel { run_id } => {
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("run:{run_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
+                        let receipt = guarded
+                            .cancel_run_correlated(repo, &run_id, &corr)
+                            .with_correlation(&corr);
+                        self.register_dispatched_action(
+                            &receipt,
+                            ActionOperation::Cancel,
+                            &corr,
+                            None,
+                        );
+                        receipt
+                    }
+                    InputMode::ConfirmPause { run_id } => {
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("run:{run_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
+                        let receipt = guarded
+                            .pause_run_correlated(repo, &run_id, &corr)
+                            .with_correlation(&corr);
+                        self.register_dispatched_action(
+                            &receipt,
+                            ActionOperation::Pause,
+                            &corr,
+                            None,
+                        );
+                        receipt
+                    }
+                    InputMode::ConfirmHandoff {
+                        run_id,
+                        handoff_id,
+                        accept,
+                        comment,
+                    } => {
+                        let opt = if comment.trim().is_empty() {
+                            None
+                        } else {
+                            Some(comment.as_str())
+                        };
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("handoff:{handoff_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
+                        let (receipt, op) = if accept {
+                            (
+                                guarded
+                                    .handoff_accept_correlated(
+                                        repo,
+                                        &run_id,
+                                        &handoff_id,
+                                        opt,
+                                        &corr,
+                                    )
+                                    .with_correlation(&corr),
+                                ActionOperation::HandoffAccept,
+                            )
+                        } else {
+                            (
+                                guarded
+                                    .handoff_reject_correlated(
+                                        repo,
+                                        &run_id,
+                                        &handoff_id,
+                                        opt,
+                                        &corr,
+                                    )
+                                    .with_correlation(&corr),
+                                ActionOperation::HandoffReject,
+                            )
+                        };
+                        self.register_dispatched_action(&receipt, op, &corr, Some(handoff_id));
+                        receipt
+                    }
                     InputMode::ResumeRun { run_id, buffer } => {
                         let opt = if buffer.trim().is_empty() {
                             None
                         } else {
                             Some(buffer.as_str())
                         };
-                        guarded.resume_run(repo, &run_id, opt)
+                        let mut corr = self.current_correlation(
+                            Some(next_request_id()),
+                            Some(format!("run:{run_id}")),
+                        );
+                        corr.run_id = Some(run_id.clone());
+                        let receipt = guarded
+                            .resume_run_correlated(repo, &run_id, opt, &corr)
+                            .with_correlation(&corr);
+                        self.register_dispatched_action(
+                            &receipt,
+                            ActionOperation::Resume,
+                            &corr,
+                            None,
+                        );
+                        receipt
                     }
                     InputMode::Normal => return,
                 };
@@ -826,10 +1204,13 @@ impl App {
                         buffer.pop();
                     }
                 }
-                InputMode::ConfirmDecision { comment, .. } => {
+                InputMode::ConfirmDecision { comment, .. }
+                | InputMode::ConfirmHandoff { comment, .. } => {
                     comment.pop();
                 }
-                InputMode::ConfirmCancel { .. } | InputMode::Normal => {}
+                InputMode::ConfirmCancel { .. }
+                | InputMode::ConfirmPause { .. }
+                | InputMode::Normal => {}
             },
             KeyCode::Char(ch) => match &mut self.input_mode {
                 InputMode::ComposeIntent { buffer }
@@ -849,10 +1230,13 @@ impl App {
                         buffer.push(ch);
                     }
                 }
-                InputMode::ConfirmDecision { comment, .. } => {
+                InputMode::ConfirmDecision { comment, .. }
+                | InputMode::ConfirmHandoff { comment, .. } => {
                     comment.push(ch);
                 }
-                InputMode::ConfirmCancel { .. } | InputMode::Normal => {}
+                InputMode::ConfirmCancel { .. }
+                | InputMode::ConfirmPause { .. }
+                | InputMode::Normal => {}
             },
             _ => {}
         }
@@ -876,6 +1260,8 @@ mod tests {
                 action_kind: "submit_intent".to_string(),
                 intent_id: None,
                 run_id: None,
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Acknowledged,
                 message: format!("queued: {prompt}"),
@@ -896,6 +1282,8 @@ mod tests {
                 action_kind: format!("decide.{}", action.as_str()),
                 intent_id: None,
                 run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
                 decision_id: Some(decision_id.to_string()),
                 state: ReceiptState::Acknowledged,
                 message: "decision forwarded to Pincher".to_string(),
@@ -909,6 +1297,8 @@ mod tests {
                 action_kind: "send_message".to_string(),
                 intent_id: None,
                 run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Acknowledged,
                 message: "sent".to_string(),
@@ -922,9 +1312,26 @@ mod tests {
                 action_kind: "cancel_run".to_string(),
                 intent_id: None,
                 run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Acknowledged,
                 message: "cancel requested".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            }
+        }
+        fn pause_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
+            ActionReceipt {
+                request_id: "req-ack-6".to_string(),
+                action_kind: "pause_run".to_string(),
+                intent_id: None,
+                run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
+                decision_id: None,
+                state: ReceiptState::Acknowledged,
+                message: "pause requested".to_string(),
                 timestamp: now_iso8601(),
                 authoritative: false,
             }
@@ -935,9 +1342,53 @@ mod tests {
                 action_kind: "resume_run".to_string(),
                 intent_id: None,
                 run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Acknowledged,
                 message: "resume requested".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            }
+        }
+        fn handoff_accept(
+            &self,
+            _repo: &Path,
+            run_id: &str,
+            handoff_id: &str,
+            _comment: Option<&str>,
+        ) -> ActionReceipt {
+            ActionReceipt {
+                request_id: "req-ack-7".to_string(),
+                action_kind: "handoff_accept".to_string(),
+                intent_id: None,
+                run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
+                decision_id: Some(handoff_id.to_string()),
+                state: ReceiptState::Acknowledged,
+                message: "handoff accept requested".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            }
+        }
+        fn handoff_reject(
+            &self,
+            _repo: &Path,
+            run_id: &str,
+            handoff_id: &str,
+            _comment: Option<&str>,
+        ) -> ActionReceipt {
+            ActionReceipt {
+                request_id: "req-ack-8".to_string(),
+                action_kind: "handoff_reject".to_string(),
+                intent_id: None,
+                run_id: Some(run_id.to_string()),
+                session_id: None,
+                work_unit_id: None,
+                decision_id: Some(handoff_id.to_string()),
+                state: ReceiptState::Acknowledged,
+                message: "handoff reject requested".to_string(),
                 timestamp: now_iso8601(),
                 authoritative: false,
             }
