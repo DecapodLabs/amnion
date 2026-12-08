@@ -28,6 +28,11 @@
       "id": "chk-13-governance",
       "summary": "chore(governance): record canonical spec reviews, claim proof, and trajectory for v0.3.1",
       "input_digest": "sha256:cd065451c7d3e376934810b884f9b2b732501705094f003c82ce1bb6525fc1af"
+    },
+    {
+      "id": "chk-16-spec-reviews-final",
+      "summary": "chore(specs): bind canonical spec reviews to final v0.3.1 diff fingerprint",
+      "input_digest": "sha256:9de3e08925c383acb6ed4b2b5d5a50e81f2e55a734d611b6d72729c119f9cb57"
     }
   ],
   "intents": {
@@ -76,7 +81,7 @@
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Updated amnion package version from 0.3.0 to 0.3.1 for the v0.3.1 component release.",
           "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
-          "reviewed_diff_fingerprint": "9ec377c629a6b17a8b6b7e6d29a44f305f45e437aab6f7229720e49e7da27e97",
+          "reviewed_diff_fingerprint": "0766a3b939877089ec9b96dcb44a31120384acc9795fb0ebb9cf3592c0a56806",
           "spec_material_hash": "0c9b21c25c39cf8f35fbc1c853b527acc029b77cd4b40d930247fa83d2ebfa2e"
         },
         {
@@ -84,7 +89,7 @@
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Updated CLI --version reference from 0.3.0 to 0.3.1 for the v0.3.1 component release.",
           "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
-          "reviewed_diff_fingerprint": "9ec377c629a6b17a8b6b7e6d29a44f305f45e437aab6f7229720e49e7da27e97",
+          "reviewed_diff_fingerprint": "0766a3b939877089ec9b96dcb44a31120384acc9795fb0ebb9cf3592c0a56806",
           "spec_material_hash": "3ba7e5de6e2ac2eeb36ec39b349f43eafeacb83aeff5b0e4f137086f72bfcb5e"
         },
         {
@@ -92,7 +97,7 @@
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Release-only crate version bump (0.3.0 -> 0.3.1) with zero operational runtime changes; attestation refreshed.",
           "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
-          "reviewed_diff_fingerprint": "9ec377c629a6b17a8b6b7e6d29a44f305f45e437aab6f7229720e49e7da27e97",
+          "reviewed_diff_fingerprint": "0766a3b939877089ec9b96dcb44a31120384acc9795fb0ebb9cf3592c0a56806",
           "spec_material_hash": "51c285b25127ef00d9bd0d4a06e39291c5236e2a49923e68593dbe4008b87d1b"
         },
         {
@@ -100,7 +105,7 @@
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Release-only crate version bump (0.3.0 -> 0.3.1) with zero dependency or security-surface changes; attestation refreshed.",
           "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
-          "reviewed_diff_fingerprint": "9ec377c629a6b17a8b6b7e6d29a44f305f45e437aab6f7229720e49e7da27e97",
+          "reviewed_diff_fingerprint": "0766a3b939877089ec9b96dcb44a31120384acc9795fb0ebb9cf3592c0a56806",
           "spec_material_hash": "f935f24cfdf66d9ff1dc3e94020a4ab4a31a28a8d423a36ce7737de298b99f3d"
         }
       ],
@@ -112,7 +117,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796732469Z"
+      "updated_at": "1796732609Z"
     },
     "trajectory": {
       "active_boundaries": [
