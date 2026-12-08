@@ -16,10 +16,10 @@ pub mod sources;
 pub mod ui;
 
 pub use actions::{
-    ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
-    ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
-    PendingActionRequest, PincherActionRouter, ReceiptAckLedger, ReceiptAckOutcome,
-    ReceiptAckRejection, ReceiptState,
+    ActionAckStatus, ActionCorrelation, ActionExecutor, ActionOperation, ActionReceipt,
+    ActionReceiptAck, ActionRouter, ContextualRequest, DEFAULT_ACTION_TIMEOUT_MS, DecisionAction,
+    GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, PincherActionRouter,
+    ReceiptAckLedger, ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
 };
 pub use app::{App, DetailTab, InputMode, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
@@ -38,6 +38,6 @@ pub use pincher_adapter::{
 };
 pub use projection::{
     AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
-    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, Reducer, RunProjection,
-    SessionSummary,
+    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, ProjectionEngine,
+    Reducer, RunProjection, SessionSummary,
 };
