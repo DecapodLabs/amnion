@@ -1,4 +1,4 @@
-use crate::actions::ReceiptState;
+use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::events::RequestMode;
 use crate::projection::{Attention, AttentionCategory, AuthoritativeProofState, IntentProjection};
@@ -266,12 +266,14 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::raw(" nav "),
             Span::styled("1-6/i", palette.key()),
             Span::raw(" tab "),
-            Span::styled("e", palette.key()),
-            Span::raw(" ask "),
             Span::styled("m", palette.key()),
             Span::raw(" mode "),
             Span::styled("a/x", palette.key()),
             Span::raw(" dec "),
+            Span::styled("c/p/u", palette.key()),
+            Span::raw(" run "),
+            Span::styled("h/H", palette.key()),
+            Span::raw(" handoff "),
             Span::styled("q", palette.key()),
             Span::raw(" quit"),
         ])
@@ -280,15 +282,17 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::styled("j/k", palette.key()),
             Span::raw(" nav  "),
             Span::styled("1-6/i", palette.key()),
-            Span::raw(" tabs/inbox  "),
+            Span::raw(" tabs  "),
             Span::styled("e/n", palette.key()),
             Span::raw(" ask/new  "),
             Span::styled("m", palette.key()),
             Span::raw(" mode  "),
             Span::styled("a/x/r", palette.key()),
             Span::raw(" dec/reply  "),
-            Span::styled("c/u", palette.key()),
-            Span::raw(" cancel/resume  "),
+            Span::styled("c/p/u", palette.key()),
+            Span::raw(" cancel/pause/resume  "),
+            Span::styled("h/H", palette.key()),
+            Span::raw(" handoff  "),
             Span::styled("v", palette.key()),
             Span::raw(" verb  "),
             Span::styled("q", palette.key()),
@@ -588,13 +592,45 @@ fn build_summary_tab(
             palette.attention(),
         )));
         for dec in &projection.pending_decisions {
+            if app.detail_open || app.verbosity != Verbosity::Quiet {
+                lines.push(Line::from(format!(
+                    "  [{}] {} ({}) — {} [options: {}]",
+                    dec.state.label(),
+                    sanitize(&dec.decision_id),
+                    sanitize(&dec.decision_kind),
+                    sanitize(&dec.reason),
+                    sanitize(&dec.options.join("/")),
+                )));
+            } else {
+                lines.push(Line::from(format!(
+                    "  [{}] {} — {}",
+                    dec.state.label(),
+                    sanitize(&dec.decision_kind),
+                    sanitize(&dec.reason),
+                )));
+            }
+        }
+    }
+
+    if let Some(handoff) = &projection.custody.handoff
+        && (projection.attention == Attention::HandoffDecision || !handoff.authoritative)
+    {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Handoff decision (press 'h' accept, 'H' reject):",
+            palette.attention(),
+        )));
+        if app.detail_open || app.verbosity != Verbosity::Quiet {
             lines.push(Line::from(format!(
-                "  [{}] {} ({}) — {} [options: {}]",
-                dec.state.label(),
-                sanitize(&dec.decision_id),
-                sanitize(&dec.decision_kind),
-                sanitize(&dec.reason),
-                sanitize(&dec.options.join("/")),
+                "  state={} ref={} authoritative={}",
+                sanitize(&handoff.state),
+                sanitize(handoff.reference.as_deref().unwrap_or("-")),
+                handoff.authoritative,
+            )));
+        } else {
+            lines.push(Line::from(format!(
+                "  Handoff {} — awaiting confirmation",
+                sanitize(&handoff.state),
             )));
         }
     }
@@ -628,26 +664,130 @@ fn build_summary_tab(
         }
     }
 
-    if !app.action_receipts.is_empty() {
+    let progressive_detail = app.detail_open || app.verbosity != Verbosity::Quiet;
+    let pending_for_intent: Vec<_> = app
+        .ack_ledger
+        .pending_requests()
+        .into_iter()
+        .filter(|req| req.intent_id == projection.intent_id)
+        .collect();
+
+    if !pending_for_intent.is_empty() || !app.action_receipts.is_empty() {
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "Action receipts (client routing only; awaits authoritative event):",
-            Style::default().add_modifier(Modifier::BOLD),
-        )));
-        for receipt in app.action_receipts.iter().rev().take(5) {
-            lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(
-                    format!("[{}]", receipt.state.label()),
-                    palette.receipt(receipt.state),
-                ),
-                Span::raw(format!(
-                    " {} ({}): {}",
-                    sanitize(&receipt.action_kind),
-                    sanitize(&receipt.request_id),
-                    sanitize(&receipt.message)
-                )),
-            ]));
+        if !progressive_detail {
+            // Calm default view: show concise meaningful action state only;
+            // raw receipts and correlation IDs remain progressive detail.
+            lines.push(Line::from(Span::styled(
+                "Action state (press Enter or 'v' for receipt details):",
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for req in pending_for_intent.iter().rev().take(3) {
+                let state = req.state.receipt_state();
+                let hint = match &req.state {
+                    PendingAckLifecycle::Pending => "awaiting authoritative confirmation",
+                    PendingAckLifecycle::Acknowledged { .. } => "confirmed by authority",
+                    PendingAckLifecycle::Rejected { .. } => "declined by authority",
+                    PendingAckLifecycle::Revoked { .. } => "authority revoked",
+                    PendingAckLifecycle::Interrupted { .. } => "interrupted before confirmation",
+                    PendingAckLifecycle::TimedOut { .. } => "safe to retry",
+                };
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(format!("[{}]", req.state.label()), palette.receipt(state)),
+                    Span::raw(format!(" {} — {hint}", req.operation.label())),
+                ]));
+            }
+            for receipt in app
+                .action_receipts
+                .iter()
+                .rev()
+                .filter(|r| {
+                    r.intent_id
+                        .as_deref()
+                        .is_none_or(|id| id == projection.intent_id)
+                        && app.ack_ledger.get(&r.request_id).is_none()
+                })
+                .take(3)
+            {
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        format!("[{}]", receipt.state.label()),
+                        palette.receipt(receipt.state),
+                    ),
+                    Span::raw(format!(" {}", human_action_label(&receipt.action_kind))),
+                ]));
+            }
+        } else {
+            lines.push(Line::from(Span::styled(
+                "Action receipts & correlation (progressive detail):",
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for req in pending_for_intent.iter().rev().take(5) {
+                let state = req.state.receipt_state();
+                let detail = match &req.state {
+                    PendingAckLifecycle::Pending => "pending".to_string(),
+                    PendingAckLifecycle::Acknowledged { receipt_id } => {
+                        format!("ack={}", sanitize(receipt_id))
+                    }
+                    PendingAckLifecycle::Rejected { reason } => {
+                        format!("rejected={}", sanitize(reason))
+                    }
+                    PendingAckLifecycle::Revoked { receipt_id, reason } => {
+                        format!("revoked={} ({})", sanitize(receipt_id), sanitize(reason))
+                    }
+                    PendingAckLifecycle::Interrupted { reason } => {
+                        format!("interrupted={}", sanitize(reason))
+                    }
+                    PendingAckLifecycle::TimedOut { elapsed_ms } => {
+                        format!("timed_out ({elapsed_ms}ms)")
+                    }
+                };
+                let retry_note = req
+                    .retry_of_request_id
+                    .as_deref()
+                    .map(|id| format!(" retry_of={}", sanitize(id)))
+                    .unwrap_or_default();
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(format!("[{}]", req.state.label()), palette.receipt(state)),
+                    Span::raw(format!(
+                        " {} req={} {detail}{retry_note}",
+                        req.operation.as_str(),
+                        sanitize(&req.request_id),
+                    )),
+                ]));
+                lines.push(Line::from(format!(
+                    "    corr: intent={} run={} session={} work_unit={}",
+                    sanitize(&req.intent_id),
+                    sanitize(req.run_id.as_deref().unwrap_or("-")),
+                    sanitize(req.session_id.as_deref().unwrap_or("-")),
+                    sanitize(req.work_unit_id.as_deref().unwrap_or("-")),
+                )));
+            }
+            for receipt in app.action_receipts.iter().rev().take(5) {
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(
+                        format!("[{}]", receipt.state.label()),
+                        palette.receipt(receipt.state),
+                    ),
+                    Span::raw(format!(
+                        " {} (req={}): {}",
+                        sanitize(&receipt.action_kind),
+                        sanitize(&receipt.request_id),
+                        sanitize(&receipt.message)
+                    )),
+                ]));
+                lines.push(Line::from(format!(
+                    "    corr: intent={} run={} session={} work_unit={} authoritative={}",
+                    sanitize(receipt.intent_id.as_deref().unwrap_or("-")),
+                    sanitize(receipt.run_id.as_deref().unwrap_or("-")),
+                    sanitize(receipt.session_id.as_deref().unwrap_or("-")),
+                    sanitize(receipt.work_unit_id.as_deref().unwrap_or("-")),
+                    receipt.authoritative,
+                )));
+            }
         }
     }
 
@@ -912,6 +1052,40 @@ fn build_events_tab(app: &App, projection: &IntentProjection) -> Vec<Line<'stati
         }
     }
 
+    if !app.action_receipts.is_empty() || !app.ack_ledger.history().is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!(
+            "Raw action receipts ({}) / Canonical acks ({}):",
+            app.action_receipts.len(),
+            app.ack_ledger.history().len()
+        )));
+        for receipt in app.action_receipts.iter().rev().take(12) {
+            lines.push(Line::from(format!(
+                "  receipt [{}] {} req={} intent={} run={} session={} work_unit={}: {}",
+                receipt.state.label(),
+                sanitize(&receipt.action_kind),
+                sanitize(&receipt.request_id),
+                sanitize(receipt.intent_id.as_deref().unwrap_or("-")),
+                sanitize(receipt.run_id.as_deref().unwrap_or("-")),
+                sanitize(receipt.session_id.as_deref().unwrap_or("-")),
+                sanitize(receipt.work_unit_id.as_deref().unwrap_or("-")),
+                sanitize(&receipt.message),
+            )));
+        }
+        for ack in app.ack_ledger.history().iter().rev().take(12) {
+            lines.push(Line::from(format!(
+                "  ack {:?} {} id={} req={} rev={} basis={} sha={}",
+                ack.status,
+                ack.operation.as_str(),
+                sanitize(&ack.receipt_id),
+                sanitize(&ack.request_id),
+                sanitize(&ack.subject_rev),
+                sanitize(ack.authority_basis.as_deref().unwrap_or("-")),
+                sanitize(&ack.receipt_sha256.chars().take(12).collect::<String>()),
+            )));
+        }
+    }
+
     lines
 }
 
@@ -1120,8 +1294,39 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                     "Request cancellation for run {}?",
                     sanitize(run_id)
                 )),
-                Line::from(""),
+                Line::from("Note: awaits authoritative confirmation; local state stays unchanged."),
                 Line::from("Enter: confirm cancel   Esc: back"),
+            ],
+        ),
+        InputMode::ConfirmPause { run_id } => (
+            " Confirm Pause Run ",
+            vec![
+                Line::from(format!("Request pause for run {}?", sanitize(run_id))),
+                Line::from("Note: awaits authoritative confirmation; local state stays unchanged."),
+                Line::from("Enter: confirm pause   Esc: back"),
+            ],
+        ),
+        InputMode::ConfirmHandoff {
+            run_id,
+            handoff_id,
+            accept,
+            comment,
+        } => (
+            if *accept {
+                " Confirm Accept Handoff "
+            } else {
+                " Confirm Reject Handoff "
+            },
+            vec![
+                Line::from(format!(
+                    "Action: {}   Handoff: {}   Run: {}",
+                    if *accept { "ACCEPT" } else { "REJECT" },
+                    sanitize(handoff_id),
+                    sanitize(run_id),
+                )),
+                Line::from(format!("Optional comment: {}_", sanitize(comment))),
+                Line::from("Note: awaits authoritative confirmation; local state stays unchanged."),
+                Line::from("Enter: confirm   Esc: cancel"),
             ],
         ),
         InputMode::ResumeRun { run_id, buffer } => (
@@ -1129,7 +1334,7 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
             vec![
                 Line::from(format!("Resume run {} (optional note):", sanitize(run_id))),
                 Line::from(format!("> {}_", sanitize(buffer))),
-                Line::from("Enter: resume   Esc: cancel"),
+                Line::from("Enter: confirm resume   Esc: cancel"),
             ],
         ),
         InputMode::Normal => return,
@@ -1146,6 +1351,20 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
             .wrap(Wrap { trim: true }),
         popup,
     );
+}
+
+fn human_action_label(action_kind: &str) -> String {
+    if let Some(op) = ActionOperation::parse(action_kind) {
+        return op.label().to_string();
+    }
+    match action_kind {
+        "submit_intent" | "governed_change" | "contextual.governed_change" => {
+            "Governed change".to_string()
+        }
+        "contextual.read_only" => "Ask / explain".to_string(),
+        "send_message" | "decide.respond" => "Reply".to_string(),
+        other => sanitize(other),
+    }
 }
 
 fn sanitize(value: &str) -> String {

@@ -1,5 +1,6 @@
 use crate::actions::{
-    ActionOperation, ActionReceiptAck, PendingActionRequest, ReceiptAckLedger, ReceiptAckOutcome,
+    ActionAckStatus, ActionOperation, ActionReceiptAck, PendingActionRequest, ReceiptAckLedger,
+    ReceiptAckOutcome,
 };
 use crate::events::{
     ProviderErrorDisposition, ProviderErrorEvent, RequestMode, RunModelBinding, SelectionContext,
@@ -1445,6 +1446,9 @@ impl ProjectionState {
     }
 }
 
+/// Alias for `Reducer` exposing the projection state and receipt acknowledgement ledger.
+pub type ProjectionEngine = Reducer;
+
 #[derive(Debug, Default)]
 pub struct Reducer {
     state: ProjectionState,
@@ -1777,6 +1781,16 @@ impl Reducer {
                 );
             }
             "approval.granted" | "approval.denied" | "decision.confirmed" => {
+                let fallback_op = match event_type {
+                    "approval.granted" => Some(ActionOperation::Approve),
+                    "approval.denied" => Some(ActionOperation::Deny),
+                    _ => None,
+                };
+                if let Some(ack) = parse_action_receipt_ack_from_event(&event, fallback_op) {
+                    refresh_derived_state(projection);
+                    self.apply_action_receipt_ack(ack);
+                    return;
+                }
                 handle_approval_resolution(projection, &event, is_decapod);
             }
             "blocked" | "interlock.encountered" => {
@@ -1968,21 +1982,14 @@ impl Reducer {
                 add_activity(projection, &event, &format!("Advisory: {msg}"), false);
             }
             "action.receipt.ack" | "decision.receipt" => {
-                if let Ok(mut ack) =
-                    serde_json::from_value::<ActionReceiptAck>(event.payload.clone())
-                {
-                    // Enforce envelope source authority so non-Decapod events cannot spoof Decapod.
-                    ack.authoritative_source = event.source_type.clone();
-                    if ack.intent_id.is_none() {
-                        ack.intent_id = event.intent_id.clone();
-                    }
+                if let Some(ack) = parse_action_receipt_ack_from_event(&event, None) {
                     refresh_derived_state(projection);
                     self.apply_action_receipt_ack(ack);
                     return;
                 } else {
                     projection.diagnostics.push(format!(
-                        "malformed action.receipt.ack payload on event {}",
-                        event.event_id
+                        "malformed {} payload on event {}",
+                        event.event_type, event.event_id
                     ));
                 }
             }
@@ -1990,6 +1997,18 @@ impl Reducer {
                 handle_ready_event(projection, &event, is_decapod);
             }
             "handoff.requested" | "handoff.accepted" | "handoff.rejected" => {
+                if matches!(event_type, "handoff.accepted" | "handoff.rejected") {
+                    let fallback_op = if event_type == "handoff.accepted" {
+                        Some(ActionOperation::HandoffAccept)
+                    } else {
+                        Some(ActionOperation::HandoffReject)
+                    };
+                    if let Some(ack) = parse_action_receipt_ack_from_event(&event, fallback_op) {
+                        refresh_derived_state(projection);
+                        self.apply_action_receipt_ack(ack);
+                        return;
+                    }
+                }
                 let state = event_type.strip_prefix("handoff.").unwrap_or("observed");
                 let authoritative = is_decapod && state != "requested";
                 projection.custody.handoff = Some(Handoff {
@@ -2074,8 +2093,22 @@ impl Reducer {
         &self.state
     }
 
+    pub fn ack_ledger(&self) -> &ReceiptAckLedger {
+        &self.state.ack_ledger
+    }
+
+    pub fn ack_ledger_mut(&mut self) -> &mut ReceiptAckLedger {
+        &mut self.state.ack_ledger
+    }
+
     pub fn register_pending_action(&mut self, request: PendingActionRequest) {
         self.state.ack_ledger.register(request);
+    }
+
+    /// Expires timed-out pending actions at `now` without mutating any
+    /// authoritative governance projection state.
+    pub fn expire_timed_out_actions(&mut self, now: &str) -> Vec<String> {
+        self.state.ack_ledger.expire_timed_out(now)
     }
 
     /// Verifies an incoming canonical `ActionReceiptAck` against pending requests
@@ -2167,6 +2200,17 @@ impl Reducer {
                                 ),
                             );
                         }
+                        ActionOperation::Pause => {
+                            projection.status = IntentStatus::Interrupted;
+                            projection.attention = Attention::Interrupted;
+                            projection.automated_remediation_active = false;
+                            push_synthetic_activity(
+                                projection,
+                                receipt_id,
+                                &ack.issued_at,
+                                &format!("Pause acknowledged by canonical receipt {receipt_id}"),
+                            );
+                        }
                         ActionOperation::Resume => {
                             if matches!(
                                 projection.status,
@@ -2184,6 +2228,56 @@ impl Reducer {
                                 &format!("Resume acknowledged by canonical receipt {receipt_id}"),
                             );
                         }
+                        ActionOperation::HandoffAccept => {
+                            let existing_ref = projection
+                                .custody
+                                .handoff
+                                .as_ref()
+                                .and_then(|h| h.reference.clone());
+                            projection.custody.handoff = Some(Handoff {
+                                state: "accepted".to_string(),
+                                reference: decision_id
+                                    .clone()
+                                    .or_else(|| ack.external_decision_id.clone())
+                                    .or(existing_ref),
+                                authoritative: true,
+                            });
+                            projection.status = IntentStatus::HandedOff;
+                            projection.attention = Attention::None;
+                            push_synthetic_activity(
+                                projection,
+                                receipt_id,
+                                &ack.issued_at,
+                                &format!(
+                                    "Handoff acceptance acknowledged by canonical receipt {receipt_id}"
+                                ),
+                            );
+                        }
+                        ActionOperation::HandoffReject => {
+                            let existing_ref = projection
+                                .custody
+                                .handoff
+                                .as_ref()
+                                .and_then(|h| h.reference.clone());
+                            projection.custody.handoff = Some(Handoff {
+                                state: "rejected".to_string(),
+                                reference: decision_id
+                                    .clone()
+                                    .or_else(|| ack.external_decision_id.clone())
+                                    .or(existing_ref),
+                                authoritative: true,
+                            });
+                            projection.status = IntentStatus::HandedOff;
+                            projection.attention = Attention::HandoffDecision;
+                            push_synthetic_activity(
+                                projection,
+                                receipt_id,
+                                &ack.issued_at,
+                                &format!(
+                                    "Handoff rejection acknowledged by canonical receipt {receipt_id}"
+                                ),
+                            );
+                        }
                     }
                     refresh_derived_state(projection);
                 }
@@ -2199,6 +2293,25 @@ impl Reducer {
                         }
                         projection.status = IntentStatus::WaitingApproval;
                         projection.attention = Attention::Approval;
+                    } else if matches!(
+                        operation,
+                        ActionOperation::HandoffAccept | ActionOperation::HandoffReject
+                    ) {
+                        let existing_ref = projection
+                            .custody
+                            .handoff
+                            .as_ref()
+                            .and_then(|h| h.reference.clone());
+                        projection.custody.handoff = Some(Handoff {
+                            state: "revoked".to_string(),
+                            reference: decision_id
+                                .clone()
+                                .or_else(|| ack.external_decision_id.clone())
+                                .or(existing_ref),
+                            authoritative: false,
+                        });
+                        projection.status = IntentStatus::HandedOff;
+                        projection.attention = Attention::HandoffDecision;
                     } else {
                         projection.status = IntentStatus::Blocked;
                         projection.attention = Attention::Blocked;
@@ -2246,6 +2359,115 @@ impl Reducer {
 
         outcome
     }
+}
+
+fn parse_action_receipt_ack_from_event(
+    event: &SourceEvent,
+    fallback_operation: Option<ActionOperation>,
+) -> Option<ActionReceiptAck> {
+    let candidate = event
+        .payload
+        .get("receipt")
+        .filter(|v| v.is_object())
+        .unwrap_or(&event.payload);
+
+    let mut ack = if let Ok(parsed) = serde_json::from_value::<ActionReceiptAck>(candidate.clone())
+    {
+        parsed
+    } else {
+        let str_field = |key: &str| -> Option<String> {
+            candidate
+                .get(key)
+                .or_else(|| event.payload.get(key))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let receipt_id = str_field("receipt_id")?;
+        let request_id = str_field("request_id")?;
+        let operation = str_field("operation")
+            .or_else(|| str_field("action"))
+            .and_then(|raw| ActionOperation::parse(&raw))
+            .or(fallback_operation)?;
+        let status = str_field("status")
+            .or_else(|| str_field("receipt_status"))
+            .map(|raw| match raw.to_lowercase().as_str() {
+                "accepted" | "granted" | "approved" | "decapod_confirmed" => {
+                    ActionAckStatus::Accepted
+                }
+                "rejected" | "denied" => ActionAckStatus::Rejected,
+                "revoked" => ActionAckStatus::Revoked,
+                "interrupted" => ActionAckStatus::Interrupted,
+                "expired" => ActionAckStatus::Expired,
+                _ => ActionAckStatus::Rejected,
+            })
+            .unwrap_or(ActionAckStatus::Accepted);
+        let freshness = candidate
+            .get("freshness")
+            .or_else(|| event.payload.get("freshness"))
+            .and_then(|v| serde_json::from_value::<SourceFreshness>(v.clone()).ok())
+            .unwrap_or_else(|| event.freshness.clone());
+        let canonical_ack_sha256 = str_field("canonical_ack_sha256");
+        let receipt_sha256 = str_field("receipt_sha256")
+            .or_else(|| canonical_ack_sha256.clone())
+            .unwrap_or_default();
+
+        ActionReceiptAck {
+            receipt_id,
+            receipt_sha256,
+            actor: str_field("actor").unwrap_or_default(),
+            repo_id: str_field("repo_id")
+                .or_else(|| event.repo_id.clone())
+                .unwrap_or_default(),
+            subject_rev: str_field("subject_rev")
+                .or_else(|| str_field("commit_sha"))
+                .unwrap_or_default(),
+            operation,
+            scope: str_field("scope").unwrap_or_default(),
+            custody_id: str_field("custody_id").unwrap_or_default(),
+            request_id,
+            freshness,
+            status,
+            decision_id: str_field("decision_id")
+                .or_else(|| str_field("handoff_id"))
+                .or_else(|| str_field("approval_id")),
+            run_id: str_field("run_id").or_else(|| event.run_id.clone()),
+            intent_id: str_field("intent_id").or_else(|| event.intent_id.clone()),
+            session_id: str_field("session_id")
+                .or_else(|| str_field("decapod_session_id"))
+                .or_else(|| event.decapod_session_id.clone()),
+            work_unit_id: str_field("work_unit_id").or_else(|| event.work_unit_id.clone()),
+            canonical_ack_sha256,
+            authority_basis: str_field("authority_basis"),
+            external_decision_id: str_field("external_decision_id")
+                .or_else(|| str_field("canonical_decision_id")),
+            expires_at: str_field("expires_at"),
+            issued_at: str_field("issued_at")
+                .or_else(|| str_field("decided_at"))
+                .unwrap_or_else(|| event.source_timestamp.clone()),
+            authoritative_source: event.source_type.clone(),
+        }
+    };
+
+    // Enforce envelope source authority so non-Decapod events can never spoof Decapod.
+    ack.authoritative_source = event.source_type.clone();
+    if ack.intent_id.is_none() {
+        ack.intent_id = event.intent_id.clone();
+    }
+    if ack.run_id.is_none() {
+        ack.run_id = event.run_id.clone();
+    }
+    if ack.session_id.is_none() {
+        ack.session_id = event.decapod_session_id.clone();
+    }
+    if ack.work_unit_id.is_none() {
+        ack.work_unit_id = event.work_unit_id.clone();
+    }
+    if ack.issued_at.trim().is_empty() {
+        ack.issued_at = event.source_timestamp.clone();
+    }
+    Some(ack)
 }
 
 fn find_decision_mut<'a>(
@@ -3139,6 +3361,18 @@ fn handle_ready_event(projection: &mut IntentProjection, event: &SourceEvent, is
         projection.status = IntentStatus::ReadyForReview;
         projection.attention = Attention::None;
         add_activity(projection, event, "Ready for review", true);
+    } else if projection.has_open_decision() {
+        projection.status = IntentStatus::WaitingApproval;
+        projection.attention = Attention::Approval;
+        projection
+            .diagnostics
+            .push("local ready observation cannot bypass open human approval decision".to_string());
+        add_activity(
+            projection,
+            event,
+            "Ready observed; approval still required",
+            true,
+        );
     } else {
         projection.status = IntentStatus::WaitingForEvidence;
         projection.attention = Attention::EvidenceRequired;
