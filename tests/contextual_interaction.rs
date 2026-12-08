@@ -1134,7 +1134,7 @@ fn cli_json_output_is_backwards_compatible_and_includes_inbox_and_selection_cont
 
     // Existing v0.2.0 fields remain intact.
     assert_eq!(doc["schema_version"], "amnion.projection.v1");
-    assert_eq!(doc["amnion_version"], "0.3.0");
+    assert_eq!(doc["amnion_version"], env!("CARGO_PKG_VERSION"));
     assert!(doc["projections"].is_array());
     assert!(!doc["projections"].as_array().unwrap().is_empty());
     assert!(doc["diagnostics"].is_array());
