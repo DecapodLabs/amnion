@@ -3,7 +3,7 @@
 ## Threat Model
 - **Terminal Escape Injection (`src/ui.rs`):** Untrusted model text, selection chips, inbox reasons, event payloads, and error strings are stripped of ESC and raw control characters before rendering.
 - **Silent Mutation Escalation & Secret Leakage (`src/events.rs`, `src/actions.rs`, `src/app.rs`):** `RequestMode::ReadOnly` is enforced locally by `GuardedActionRouter` and `App::guard_mutating_key`, rejecting mutating actions before transport invocation. `SelectionContext::validate_for_dispatch` rejects `grants_authority = true`, `include_raw_source = true`, stale contexts for `GovernedChange`, and sensitive/secret material (`.env`, private keys, bearer/API tokens, cookies) in prompts, scope, and source refs.
-- **Receipt Forgery, Replay, Cross-Repo Confusion, & Revocation Bypass (`src/actions.rs`, `src/projection.rs`):** `ReceiptAckLedger` requires canonical `SourceType::Decapod` authority, recomputed SHA-256 digest verification, fresh status, and exact binding across `request_id`, `repo_id`, `subject_rev`, `actor`, `operation`, `scope`, and `custody_id`. Replayed, duplicate, late, tampered, or cross-repo receipts are rejected without mutating state; revocation re-opens decision attention and demotes readiness; interruption invalidates pending requests.
+- **Receipt Forgery, Replay, Cross-Repo Confusion, Correlation Spoofing, & Revocation Bypass (`src/actions.rs`, `src/projection.rs`):** `ReceiptAckLedger` requires canonical `SourceType::Decapod` envelope authority (Pincher `approval.granted`/`handoff.accepted` envelopes cannot spoof `SourceType::Decapod`), recomputed SHA-256 digest verification, valid `canonical_ack_sha256`/`expires_at`, fresh status, and exact binding across `request_id`, `repo_id`, `subject_rev`, `actor`, `operation`, `scope`, `custody_id`, and `(intent_id, run_id, session_id, work_unit_id)` correlation. Replayed, duplicate, late, expired, tampered, cross-repo, or post-timeout receipts are rejected without mutating state; HTTP authority failures (`403` -> `Rejected`, `404`/`501`/`503` -> `Unavailable`, `408`/`504` -> `TimedOut`) never mutate local governance projections; revocation re-opens decision/handoff attention and demotes readiness; interruption invalidates pending requests.
 - **Optimistic Authority Escalation (`src/projection.rs`, `src/actions.rs`):** Prevented by strictly separating Pincher observations (`ObservedOnly` / `ClaimedUnverified`) from Decapod authority (`Confirmed` / `VerifiedCurrent`) and demoting `Historical` proofs whenever head advances or `stale_vs_head` is set.
 - **Memory & Lint Safety (`Cargo.toml`):** `unsafe_code = "forbid"` and `clippy::all = "deny"`; bounded activity, event, conversation, receipt history, and `AttentionInbox` (128 items) buffers prevent unbounded memory growth.
 
@@ -37,7 +37,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
+- Repository signal fingerprint: `3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
