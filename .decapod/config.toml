@@ -44,7 +44,7 @@ args = ["test"]
 required = true
 
 [proof.repository_contract]
-reviewed_commands_digest = "sha256:21683663fbb12e634b8e4bc9cbe18176605e8cdfd594c8fdea09f75548ce0b29"
+reviewed_commands_digest = "sha256:a0b152a89d637131e36f6212300606ae31642a24e85d6a7a3472cc7d0c49ad6a"
 
 [[proof.repository_contract.source_coverage]]
 source = ".github/workflows/decapod-validate.yml"
@@ -55,19 +55,32 @@ directory = "."
 timeout_seconds = 600
 
 [proof.repository_contract.executions.cargo-clippy.environment]
+AR = "/usr/bin/ar"
 CARGO_HOME = "/Users/arx/.cargo"
-PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = "/usr/bin/cc"
+CC = "/usr/bin/cc"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin"
 RUSTC_WRAPPER = ""
 RUSTUP_HOME = "/Users/arx/.rustup"
+SDKROOT = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
 
 [proof.repository_contract.executions.cargo-clippy.platforms.macos-aarch64]
 program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 
 [proof.repository_contract.executions.cargo-clippy.platforms.macos-aarch64.toolchain_files]
+ar = "/usr/bin/ar"
 cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 cargo_clippy = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-clippy"
+cargo_fmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-fmt"
+cc = "/usr/bin/cc"
 clippy_driver = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/clippy-driver"
+rust_analyzer = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-analyzer"
+rust_gdb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdb"
+rust_gdbgui = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdbgui"
+rust_lldb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-lldb"
 rustc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc"
+rustdoc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustdoc"
+rustfmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustfmt"
 
 [proof.repository_contract.executions.cargo-clippy.platforms.linux-x86_64]
 program = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
@@ -84,7 +97,7 @@ timeout_seconds = 120
 
 [proof.repository_contract.executions.cargo-fmt.environment]
 CARGO_HOME = "/Users/arx/.cargo"
-PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin"
 RUSTC_WRAPPER = ""
 RUSTUP_HOME = "/Users/arx/.rustup"
 
@@ -93,7 +106,15 @@ program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 
 [proof.repository_contract.executions.cargo-fmt.platforms.macos-aarch64.toolchain_files]
 cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+cargo_clippy = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-clippy"
 cargo_fmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-fmt"
+clippy_driver = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/clippy-driver"
+rust_analyzer = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-analyzer"
+rust_gdb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdb"
+rust_gdbgui = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdbgui"
+rust_lldb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-lldb"
+rustc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc"
+rustdoc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustdoc"
 rustfmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustfmt"
 
 [proof.repository_contract.executions.cargo-fmt.platforms.linux-x86_64]
@@ -109,17 +130,32 @@ directory = "."
 timeout_seconds = 600
 
 [proof.repository_contract.executions.cargo-test.environment]
+AR = "/usr/bin/ar"
 CARGO_HOME = "/Users/arx/.cargo"
-PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = "/usr/bin/cc"
+CC = "/usr/bin/cc"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin"
 RUSTC_WRAPPER = ""
 RUSTUP_HOME = "/Users/arx/.rustup"
+SDKROOT = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
 
 [proof.repository_contract.executions.cargo-test.platforms.macos-aarch64]
 program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
 
 [proof.repository_contract.executions.cargo-test.platforms.macos-aarch64.toolchain_files]
+ar = "/usr/bin/ar"
 cargo = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
+cargo_clippy = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-clippy"
+cargo_fmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo-fmt"
+cc = "/usr/bin/cc"
+clippy_driver = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/clippy-driver"
+rust_analyzer = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-analyzer"
+rust_gdb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdb"
+rust_gdbgui = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-gdbgui"
+rust_lldb = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rust-lldb"
 rustc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustc"
+rustdoc = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustdoc"
+rustfmt = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/rustfmt"
 
 [proof.repository_contract.executions.cargo-test.platforms.linux-x86_64]
 program = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo"
