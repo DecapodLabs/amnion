@@ -1,7 +1,7 @@
 # Interfaces
 
 ## Inbound Contracts
-- **CLI Interface (`src/main.rs`):** `amnion [--repo <path>] [--pincher-bin <path>] [--pincher-url <url>] [--events-dir <path>] [--decapod-bin <path>] [--fixture] [--monochrome] [--json]` and `amnion --version` (`0.3.0`). `--json` emits `amnion.projection.v1` with backwards-compatible `projections` plus `inbox` (`AttentionInbox`) and `selection_context` (`selection.context.v1`).
+- **CLI Interface (`src/main.rs`):** `amnion [--repo <path>] [--pincher-bin <path>] [--pincher-url <url>] [--events-dir <path>] [--decapod-bin <path>] [--fixture] [--monochrome] [--json]` and `amnion --version` (`0.3.1`). `--json` emits `amnion.projection.v1` with backwards-compatible `projections` plus `inbox` (`AttentionInbox`) and `selection_context` (`selection.context.v1`).
 - **Event Envelope (`pincher.host.v1`, `src/events.rs`):** Consumes transport-neutral `SourceEvent` JSON envelopes carrying `event_id`, `event_type`, `source_timestamp`, `source_type` (`pincher` | `decapod` | `fixture` | `unknown`), `freshness`, optional `schema_version`, `sequence`, `correlation_id`, `transport`, `repo_id`, `accepted_rev`, `workspace_branch`, `selection_context`, custody references (`intent_id`, `run_id`, `decapod_session_id`, `agent_id`, `todo_id`, `work_unit_id`), and `payload`. Unknown event types are preserved safely.
 - **Versioned Selection Context (`selection.context.v1`, `src/events.rs`):** `SelectionContext` carries `schema_version`, `repo_id`, `accepted_rev`, `workspace_branch`, `entity_kind`, `entity_id`, `label`, `provenance`, `freshness`, user-editable `scope`, and `source_refs`; `RequestMode` separates `ReadOnly` from `GovernedChange`.
 - **Canonical Action Receipt Ack (`src/actions.rs`, `src/projection.rs`):** `ActionReceipt`, `PendingActionRequest`, and `ActionReceiptAck` carry full `(intent_id, run_id, session_id, work_unit_id, request_id)` correlation (`ActionCorrelation`). `ActionReceiptAck` binds `receipt_id`, `receipt_sha256`, `actor`, `repo_id`, `subject_rev`, `operation` (`approve` | `deny` | `cancel` | `pause` | `resume` | `handoff_accept` | `handoff_reject`), `scope`, `custody_id`, `request_id`, `freshness`, `status`, and optional Pincher/Decapod receipt metadata (`canonical_ack_sha256`, `authority_basis`, `external_decision_id`, `expires_at`), verified by `ReceiptAckLedger` before transitioning local state across `action.receipt.ack`, `decision.receipt`, `approval.granted`/`denied`, and `handoff.accepted`/`rejected` payloads.
@@ -40,7 +40,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632`
+- Repository signal fingerprint: `bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
