@@ -1,99 +1,40 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "e1f920c65e51a58c6af6f68ec6d7fe869d1c2f7b",
-    "release": "v0.2.0"
+    "accepted_commit": "2889fd3c5de96b47dd9438a2d2b745645119e478",
+    "release": "v0.3.0"
   },
   "change": {
-    "id": "change_01M93815X9QTD6KC4SRJZFPVCJ",
-    "base_commit": "e1f920c65e51a58c6af6f68ec6d7fe869d1c2f7b",
+    "id": "change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+    "base_commit": "2889fd3c5de96b47dd9438a2d2b745645119e478",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-canonical-receipt-ack": {
-      "statement": "ReceiptAckLedger transitions local decision/run state to acknowledged only after verifying an exact authorized Decapod ActionReceiptAck (sha256, freshness, actor, repo, subject_rev, operation, scope, custody, request_id) and explicitly handles replay, duplicate, late, cross-repo mismatch, revocation, and interruption.",
-      "falsifier": "Any unauthorized, tampered, stale, replayed, duplicate, late, cross-repo, or post-interruption receipt transitions local decision/run state to acknowledged, or revocation fails to re-open human attention.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/contextual_interaction.rs::canonical_deny_and_cancel_receipts_transition_decision_and_run_state",
-        "tests/contextual_interaction.rs::receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocation_and_interruption"
-      ]
+    "claim-full-correlation-timeout": {
+      "statement": "ActionReceipt, PendingActionRequest, and ActionReceiptAck carry full (intent_id, run_id, session_id, work_unit_id, request_id) correlation, and ReceiptAckLedger::expire_timed_out transitions pending requests to TimedOut without mutating governance state while preserving safe retry.",
+      "falsifier": "Unit and integration tests verify correlation propagation, expire_timed_out transition to TimedOut, late receipt rejection, and safe retry linking.",
+      "status": "open"
     },
-    "claim-model-catalog-and-strict-receipts": {
-      "statement": "PincherClient/ActionExecutor proxy GET /v1/models, POST /v1/provider (optional reasoning_effort), and POST /v1/init-repo without fabricating models/tiers; RunProjection/SessionSummary project run-bound model bindings and all 9 typed ProviderErrorDisposition variants; pr_ready requires exact canonical ValidationReceipt (verified && publication_ready && candidate_sha == head_sha), read-only Completed stays distinct, decision clearing requires exact decapod_confirmed + receipt_id + decision_id (rejecting 'unconfirmed'), and AttentionInbox dedupes by repo_id:run_id:kind:decision_id excluding ordinary agent activity.",
-      "falsifier": "Any fabricated model/tier, silent provider fallback, unverified pr_ready promotion, substring 'confirmed' decision clearing, or ordinary agent activity inflating inbox counts.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/contextual_interaction.rs::attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activity",
-        "tests/contextual_interaction.rs::pincher_client_and_action_executor_proxy_models_provider_effort_and_init_repo",
-        "tests/contextual_interaction.rs::run_projection_and_session_summary_project_model_binding_and_typed_provider_errors",
-        "tests/contextual_interaction.rs::strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing",
-        "tests/projection_replay.rs::decapod_enrichment_promotes_pr_ready_only_with_exact_verified_publication_ready_receipt"
-      ]
+    "claim-no-optimistic-mutation": {
+      "statement": "No keypress, confirmation dispatch, timeout, or authority failure (403/404/501/503) can mutate projected approval, proof, or pr_ready state before an authoritative Decapod ActionReceiptAck is verified.",
+      "falsifier": "Tests prove pending->approved and ready->promoted remain impossible across keypress dispatch, timeout, duplicate/late/replayed/spoofed receipts, and 403/404/501/503 transport errors.",
+      "status": "open"
     },
-    "claim-portfolio-inbox-and-proofs": {
-      "statement": "AttentionInbox deduplicates repeated cross-repo observations by canonical_decision_id within bounded 128-item capacity, separates HumanDecisionRequired/AutomatedRemediation/StaleEvidence/UnavailableSource/Advisory without fabricated priority/progress/success metrics, and distinguishes verified_current/historical/claimed_unverified/blocked/incomplete proof states.",
-      "falsifier": "Duplicate canonical_decision_id entries are not merged, automated remediation is misclassified as HumanDecisionRequired, fabricated score/progress keys appear in JSON, or historical/claimed proof qualifies as ReadyForReview.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/contextual_interaction.rs::historical_vs_current_authoritative_proof_states_are_distinct",
-        "tests/contextual_interaction.rs::portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories"
-      ]
-    },
-    "claim-selection-context-v1": {
-      "statement": "SelectionContext (selection.context.v1) and RequestMode enforce ReadOnly non-mutation locally, preserve compatible selection across views, detect stale rev/branch drift, clear on repo change, and reject authority escalation or secret/raw-source leakage.",
-      "falsifier": "Any test passes a mutating action in ReadOnly mode, allows grants_authority/include_raw_source/secrets through validation, or retains selection across a repo change.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/contextual_interaction.rs::read_only_mode_blocks_all_mutating_actions_and_routes_explain_safely",
-        "tests/contextual_interaction.rs::selection_context_v1_lifecycle_revalidation_and_secret_boundaries"
-      ]
+    "claim-pincher-routes": {
+      "statement": "PincherActionRouter routes decide to POST /v1/runs/{run_id}/decisions with decision_id, request_id, and subject_rev in JSON body, and send_message to POST /v1/runs/{run_id}/message.",
+      "falsifier": "Mock HTTP server integration test captures path/body and fails if /decisions/{id} or /messages is used or required body fields are missing.",
+      "status": "open"
     }
   },
   "checkpoints": [
     {
-      "id": "chk-amnion-v030-contextual",
-      "summary": "Implement Amnion v0.3.0 (DecapodLabs/amnion#10): selection.context.v1 + RequestMode, bounded cross-repo AttentionInbox + authoritative proof states, canonical ActionReceiptAck ledger, narrow monochrome TUI + backwards-compatible --json, living specs, and 53 passing tests.",
-      "input_digest": "sha256:1403d051701b6eb398d0585f8a603c7462ca062e3f88ac2b0810b495c1bd497f",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
-    },
-    {
-      "id": "chk-02-events",
-      "summary": "feat(events): add typed ProviderErrorDisposition and RunModelBinding",
-      "input_digest": "sha256:b0e78a07486f3baae586ccedc7f75e3423bffd869caeeb16a9054e86e09ca902",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
-    },
-    {
-      "id": "chk-31-v01804-manifest-reviews",
-      "summary": "chore(specs): refresh manifest for v0.180.4 and record content-bound spec reviews",
-      "input_digest": "sha256:1a1e5e8e51ceb3e6a9b01c7438742fcb8925fd91e1cf4b49fa504b8ad5dbb7a2"
-    },
-    {
-      "id": "chk-32-operations-review",
-      "summary": "chore(specs): record unchanged-with-reason review for OPERATIONS.md",
-      "input_digest": "sha256:679d7c41e6e97c3fc84728e326b9bdb6e2a053d5c1e12c9fa33f51f368507551"
-    },
-    {
-      "id": "chk-35-rereview-specs-diff",
-      "summary": "chore(specs): re-bind canonical spec reviews to final config diff fingerprint",
-      "input_digest": "sha256:275473ac9b85ce906642c9a775e9d3444b28f671680e4f8b17517764484f7e5f"
-    },
-    {
-      "id": "chk-38-rereview-specs-final",
-      "summary": "chore(specs): bind canonical spec reviews to final toolchain_files diff fingerprint",
-      "input_digest": "sha256:0585b2b564abf8d3d57f3a58bca62738012f13bec5c7cccd23656e2e68e9cc6b"
+      "id": "chk-01-actions",
+      "summary": "feat(actions): fix Pincher HTTP routes, add Pause/Handoff ops, correlation, and TimedOut lifecycle",
+      "input_digest": "sha256:7830953d55e9dec9be43270f7c8b358c3647e05ea0c1fc34d1e5063238afeb16"
     }
   ],
   "intents": {
-    "intent:change_01M93815X9QTD6KC4SRJZFPVCJ": {
+    "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -103,14 +44,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+      "id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Context-bound conversation and portfolio-wide human attention (DecapodLabs/amnion#10)",
-      "refined_intent": "Context-bound conversation and portfolio-wide human attention (DecapodLabs/amnion#10)",
+      "raw_intent": "Add governed human-action routing (DecapodLabs/amnion#6)",
+      "refined_intent": "Add governed human-action routing (DecapodLabs/amnion#6)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -123,7 +64,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Implement selection.context.v1 with ReadOnly/GovernedChange routing and stale invalidation, bounded cross-repo AttentionInbox with category separation and authoritative proof states, canonical ActionReceiptAck with replay/mismatch/revocation/interruption handling, thin TUI/CLI v0.3.0 with backwards-compatible --json, and comprehensive regressions.",
+      "intent": "Fix PincherActionRouter HTTP routes (/v1/runs/{id}/decisions and /v1/runs/{id}/message), complete receipt-backed human-action routing for approval/cancel/pause/resume/handoff with full correlation and timeout lifecycle, wire App confirmation modals into ReceiptAckLedger without optimistic transitions, and update calm/detail UI and living specs.",
       "phases": [],
       "proof_hooks": [
         "cargo fmt --check",
@@ -132,259 +73,105 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated ARCHITECTURE.md for Amnion v0.3.0 event/projection/adapter boundaries, portfolio attention inbox, and refreshed v0.180.4 attestation",
-          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "627dd298bcf748090fb99d2fc8aa8e621ebbe7ff318a28e361ea6d5f6cfaf863",
-          "spec_material_hash": "734bbecef040784198b3a80f16b3c9469d0cdcc078463b57c9e4db715c3bdb42"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated INTERFACES.md for Amnion v0.3.0 selection.context.v1, PincherClient catalog/provider/init-repo pass-through, ActionReceiptAck, and JSON output contracts",
-          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "627dd298bcf748090fb99d2fc8aa8e621ebbe7ff318a28e361ea6d5f6cfaf863",
-          "spec_material_hash": "e66c305f1626a7cc2240d6a03a0ddc42d45ca95ba68e00f243a0e2047102aa65"
-        },
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Amnion v0.3.0 preserves single-binary foreground execution, 250ms interactive refresh SLO, loopback Pincher connection, and read-only Decapod enrichment; no operational runbook or deployment topology changes were required beyond the refreshed attestation.",
-          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "627dd298bcf748090fb99d2fc8aa8e621ebbe7ff318a28e361ea6d5f6cfaf863",
-          "spec_material_hash": "f9ce2b618a991231302572f7380ea426ae44316347dd5f383f2d2e28cab2f733"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated SECURITY.md for ReadOnly non-mutation guardrails, canonical ValidationReceipt and decapod_confirmed receipt checks, and Darkmatter proprietary boundary",
-          "reviewed_code_fingerprint": "2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae",
-          "reviewed_diff_fingerprint": "627dd298bcf748090fb99d2fc8aa8e621ebbe7ff318a28e361ea6d5f6cfaf863",
-          "spec_material_hash": "f1cc441248abb1eaebc6622dc030cc788c228366f917193cd5cca1cd33f98bdc"
-        }
-      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Amnion v0.3.0: Context-bound conversation, portfolio-wide human attention inbox, and receipt-backed acks (DecapodLabs/amnion#10)",
+      "title": "Add governed human-action routing (DecapodLabs/amnion#6)",
       "todo_ids": [
-        "code_01m937xzqcn9s80k"
+        "feat_01m9akby7za5whkq"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796689526Z"
+      "updated_at": "1796726291Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:70e383b8855fbc7d260336b015fdbfe8613b81fa55f4d8309218f39e3dc41ea4",
-      "checks": [
-        {
-          "name": "cargo-clippy",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-fmt",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-test",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "verification",
+      "artifact_hash": "sha256:06af990b70575dca3c76fa890b478c0fe2988287adebedb2d4c692911106aa48",
+      "checks": [],
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01M938161AAGP44ED8NCH8HG7Q",
+            "detail": "trajectory:branch_01M9AKEGDW2172NPNCR1P8PYH7",
             "event_id": "event:4",
-            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01M938161AAGP44ED8NCH8HG7Q",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01M938161AAGP44ED8NCH8HG7Q": {
+          "branch_01M9AKEGDW2172NPNCR1P8PYH7": {
             "evidence_only": true,
-            "id": "branch_01M938161AAGP44ED8NCH8HG7Q",
-            "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
+            "id": "branch_01M9AKEGDW2172NPNCR1P8PYH7",
+            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
             "steps": [
               {
-                "action": "verification",
-                "command": "cargo fmt --check",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "Cargo.toml",
-                  "src/events.rs",
                   "src/actions.rs",
-                  "src/pincher_adapter.rs",
-                  "src/decapod_enrichment.rs",
                   "src/projection.rs",
                   "src/app.rs",
                   "src/ui.rs",
                   "src/main.rs",
                   "src/lib.rs",
-                  "tests/projection_replay.rs",
-                  "Cargo.toml",
-                  "Cargo.lock",
-                  "README.md",
                   "src/events.rs",
-                  "src/actions.rs",
-                  "src/pincher_adapter.rs",
-                  "src/decapod_enrichment.rs",
-                  "src/projection.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/main.rs",
-                  "src/lib.rs",
-                  "tests/projection_replay.rs",
                   "tests/contextual_interaction.rs",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  ".decapod/managed/specs/SEMANTICS.md",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt"
+                  "tests/projection_replay.rs"
                 ],
-                "proof_refs": [
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "cargo-test"
-                ],
+                "proof_refs": [],
                 "scope": [
                   "root"
                 ],
                 "sequence": 4,
-                "validation_findings": []
-              },
-              {
-                "action": "verification",
-                "custody_event_id": "event:5",
-                "observations": [
-                  ".decapod/config.toml",
-                  "src/events.rs",
-                  "src/pincher_adapter.rs",
-                  "src/actions.rs",
-                  "src/projection.rs",
-                  "src/decapod_enrichment.rs",
-                  "src/ui.rs",
-                  "src/lib.rs",
-                  "tests/contextual_interaction.rs",
-                  "tests/projection_replay.rs",
-                  "AGENTS.md",
-                  "CLAUDE.md",
-                  "CODEX.md",
-                  "GEMINI.md",
-                  ".decapod/managed/Dockerfile.decapod",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/SEMANTICS.md",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "58 deterministic tests passed (34 unit, 15 contextual_interaction, 9 projection_replay) with zero clippy warnings, v0.178.0 release-bound entrypoints/Dockerfile/manifest refreshed, and repo.pr-readiness.v1 repository_contract configured"
-                ],
-                "proof_refs": [
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "cargo-test"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 5,
                 "validation_findings": []
               }
             ]
           }
         }
       },
-      "declared_commands": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "53 deterministic unit and integration tests passed (34 unit, 11 contextual_interaction, 8 projection_replay) with zero clippy warnings and clean rustfmt",
-        "58 deterministic tests passed (34 unit, 15 contextual_interaction, 9 projection_replay) with zero clippy warnings, v0.178.0 release-bound entrypoints/Dockerfile/manifest refreshed, and repo.pr-readiness.v1 repository_contract configured"
-      ],
+      "evidence": [],
       "inspected_files": [
-        "Cargo.toml",
         "src/actions.rs",
         "src/app.rs",
-        "src/decapod_enrichment.rs",
         "src/events.rs",
         "src/lib.rs",
         "src/main.rs",
-        "src/pincher_adapter.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "tests/projection_replay.rs"
-      ],
-      "intent_id": "intent:change_01M93815X9QTD6KC4SRJZFPVCJ",
-      "modified_files": [
-        ".decapod/config.toml",
-        ".decapod/managed/Dockerfile.decapod",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
-        ".decapod/managed/specs/SECURITY.md",
-        ".decapod/managed/specs/SEMANTICS.md",
-        ".decapod/managed/specs/VALIDATION.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "CODEX.md",
-        "Cargo.lock",
-        "Cargo.toml",
-        "GEMINI.md",
-        "README.md",
-        "src/actions.rs",
-        "src/app.rs",
-        "src/decapod_enrichment.rs",
-        "src/events.rs",
-        "src/lib.rs",
-        "src/main.rs",
-        "src/pincher_adapter.rs",
         "src/projection.rs",
         "src/ui.rs",
         "tests/contextual_interaction.rs",
         "tests/projection_replay.rs"
       ],
+      "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+      "modified_files": [],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M938161AAGP44ED8NCH8HG7Q",
+      "run_id": "branch_01M9AKEGDW2172NPNCR1P8PYH7",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "code_01m937xzqcn9s80k",
+      "task_id": "feat_01m9akby7za5whkq",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

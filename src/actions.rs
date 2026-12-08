@@ -1,6 +1,6 @@
 use crate::events::{
     RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
-    contains_sensitive_material, now_iso8601,
+    contains_sensitive_material, normalize_timestamp, now_iso8601, parse_iso8601_unix_seconds,
 };
 use crate::pincher_adapter::{
     InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
@@ -16,6 +16,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 const MAX_ACK_HISTORY: usize = 128;
+pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 30_000;
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -59,12 +60,42 @@ impl DecisionAction {
     }
 }
 
+/// End-to-end correlation envelope carried across human-action dispatch,
+/// transport receipts, pending ledger entries, and canonical acknowledgements.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionCorrelation {
+    #[serde(default)]
+    pub intent_id: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub work_unit_id: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub subject_rev: Option<String>,
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub custody_id: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionReceipt {
     pub request_id: String,
     pub action_kind: String,
     pub intent_id: Option<String>,
     pub run_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub work_unit_id: Option<String>,
     pub decision_id: Option<String>,
     pub state: ReceiptState,
     pub message: String,
@@ -86,12 +117,32 @@ impl ActionReceipt {
             action_kind: action_kind.into(),
             intent_id: None,
             run_id,
+            session_id: None,
+            work_unit_id: None,
             decision_id,
             state: ReceiptState::Requested,
             message: message.into(),
             timestamp: now_iso8601(),
             authoritative: false,
         }
+    }
+
+    /// Fills any unset correlation identifiers from `correlation` while keeping
+    /// non-empty remote values intact.
+    pub fn with_correlation(mut self, correlation: &ActionCorrelation) -> Self {
+        if self.intent_id.is_none() {
+            self.intent_id = correlation.intent_id.clone();
+        }
+        if self.run_id.is_none() {
+            self.run_id = correlation.run_id.clone();
+        }
+        if self.session_id.is_none() {
+            self.session_id = correlation.session_id.clone();
+        }
+        if self.work_unit_id.is_none() {
+            self.work_unit_id = correlation.work_unit_id.clone();
+        }
+        self
     }
 }
 
@@ -235,8 +286,14 @@ pub fn is_mutating_action(action_kind: &str) -> bool {
             | "deny"
             | "cancel_run"
             | "cancel"
+            | "pause_run"
+            | "pause"
             | "resume_run"
             | "resume"
+            | "handoff_accept"
+            | "handoff.accept"
+            | "handoff_reject"
+            | "handoff.reject"
             | "send_message"
     )
 }
@@ -247,7 +304,10 @@ pub enum ActionOperation {
     Approve,
     Deny,
     Cancel,
+    Pause,
     Resume,
+    HandoffAccept,
+    HandoffReject,
 }
 
 impl ActionOperation {
@@ -256,16 +316,34 @@ impl ActionOperation {
             Self::Approve => "approve",
             Self::Deny => "deny",
             Self::Cancel => "cancel",
+            Self::Pause => "pause",
             Self::Resume => "resume",
+            Self::HandoffAccept => "handoff_accept",
+            Self::HandoffReject => "handoff_reject",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Approve => "Approve",
+            Self::Deny => "Deny",
+            Self::Cancel => "Cancel run",
+            Self::Pause => "Pause run",
+            Self::Resume => "Resume run",
+            Self::HandoffAccept => "Accept handoff",
+            Self::HandoffReject => "Reject handoff",
         }
     }
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_lowercase().as_str() {
-            "approve" | "decide.approve" => Some(Self::Approve),
-            "deny" | "decide.deny" => Some(Self::Deny),
+            "approve" | "approved" | "grant" | "decide.approve" => Some(Self::Approve),
+            "deny" | "denied" | "reject" | "decide.deny" => Some(Self::Deny),
             "cancel" | "cancel_run" => Some(Self::Cancel),
+            "pause" | "pause_run" => Some(Self::Pause),
             "resume" | "resume_run" => Some(Self::Resume),
+            "handoff_accept" | "handoff.accept" | "handoff.accepted" => Some(Self::HandoffAccept),
+            "handoff_reject" | "handoff.reject" | "handoff.rejected" => Some(Self::HandoffReject),
             _ => None,
         }
     }
@@ -285,11 +363,11 @@ fn default_ack_source() -> SourceType {
     SourceType::Decapod
 }
 
-/// Canonical receipt-backed acknowledgement for approve/deny/cancel/resume actions.
+/// Canonical receipt-backed acknowledgement for governed human actions.
 ///
-/// Local decision/run state may only transition to acknowledged after verifying
-/// an exact authorized canonical receipt bound to actor, repo, revision, operation,
-/// scope, custody, request ID, and freshness.
+/// Local decision/run/handoff state may only transition to acknowledged after
+/// verifying an exact authorized canonical receipt bound to actor, repo,
+/// revision, operation, scope, custody, correlation, request ID, and freshness.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionReceiptAck {
     pub receipt_id: String,
@@ -309,6 +387,18 @@ pub struct ActionReceiptAck {
     pub run_id: Option<String>,
     #[serde(default)]
     pub intent_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub work_unit_id: Option<String>,
+    #[serde(default)]
+    pub canonical_ack_sha256: Option<String>,
+    #[serde(default)]
+    pub authority_basis: Option<String>,
+    #[serde(default)]
+    pub external_decision_id: Option<String>,
+    #[serde(default)]
+    pub expires_at: Option<String>,
     #[serde(default)]
     pub issued_at: String,
     #[serde(default = "default_ack_source")]
@@ -358,6 +448,31 @@ pub enum PendingAckLifecycle {
     Rejected { reason: String },
     Revoked { receipt_id: String, reason: String },
     Interrupted { reason: String },
+    TimedOut { elapsed_ms: u64 },
+}
+
+impl PendingAckLifecycle {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Pending => "Requested",
+            Self::Acknowledged { .. } => "Acknowledged",
+            Self::Rejected { .. } => "Rejected",
+            Self::Revoked { .. } => "Revoked",
+            Self::Interrupted { .. } => "Interrupted",
+            Self::TimedOut { .. } => "Timed out",
+        }
+    }
+
+    pub fn receipt_state(&self) -> ReceiptState {
+        match self {
+            Self::Pending => ReceiptState::Requested,
+            Self::Acknowledged { .. } => ReceiptState::Acknowledged,
+            Self::Rejected { .. } | Self::Revoked { .. } | Self::Interrupted { .. } => {
+                ReceiptState::Rejected
+            }
+            Self::TimedOut { .. } => ReceiptState::TimedOut,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -373,9 +488,29 @@ pub struct PendingActionRequest {
     #[serde(default)]
     pub run_id: Option<String>,
     #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub work_unit_id: Option<String>,
+    #[serde(default)]
     pub decision_id: Option<String>,
     pub requested_at: String,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub retry_of_request_id: Option<String>,
     pub state: PendingAckLifecycle,
+}
+
+impl PendingActionRequest {
+    pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.timeout_ms = Some(timeout_ms);
+        self
+    }
+
+    pub fn with_retry_of(mut self, previous_request_id: impl Into<String>) -> Self {
+        self.retry_of_request_id = Some(previous_request_id.into());
+        self
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -410,6 +545,12 @@ pub enum ReceiptAckRejection {
     ScopeMismatch { expected: String, actual: String },
     #[error("custody mismatch: expected {expected}, got {actual}")]
     CustodyMismatch { expected: String, actual: String },
+    #[error("correlation mismatch on {field}: expected {expected}, got {actual}")]
+    CorrelationMismatch {
+        field: String,
+        expected: String,
+        actual: String,
+    },
     #[error("request already in terminal state: {state}")]
     RequestAlreadyTerminal { state: String },
 }
@@ -484,6 +625,84 @@ impl ReceiptAckLedger {
         interrupted
     }
 
+    /// Expires pending requests whose elapsed wait at `now` (RFC3339 or epoch
+    /// timestamp) reaches their configured timeout (`timeout_ms`, defaulting to
+    /// `DEFAULT_ACTION_TIMEOUT_MS`). Timed-out requests transition cleanly to
+    /// `PendingAckLifecycle::TimedOut` without mutating authoritative governance
+    /// state and remain inspectable and safely retryable.
+    pub fn expire_timed_out(&mut self, now: &str) -> Vec<String> {
+        self.expire_timed_out_with_default(now, DEFAULT_ACTION_TIMEOUT_MS)
+    }
+
+    pub fn expire_timed_out_with_default(
+        &mut self,
+        now: &str,
+        default_timeout_ms: u64,
+    ) -> Vec<String> {
+        let Some(now_ms) = parse_timestamp_unix_ms(now) else {
+            return Vec::new();
+        };
+        let mut expired = Vec::new();
+        for req in self.pending.values_mut() {
+            if !matches!(req.state, PendingAckLifecycle::Pending) {
+                continue;
+            }
+            let Some(requested_ms) = parse_timestamp_unix_ms(&req.requested_at) else {
+                continue;
+            };
+            if now_ms < requested_ms {
+                continue;
+            }
+            let elapsed_ms = (now_ms - requested_ms) as u64;
+            let limit_ms = req.timeout_ms.unwrap_or(default_timeout_ms);
+            if elapsed_ms >= limit_ms {
+                req.state = PendingAckLifecycle::TimedOut { elapsed_ms };
+                expired.push(req.request_id.clone());
+            }
+        }
+        expired
+    }
+
+    /// Creates and registers a fresh retry request linked to a timed-out
+    /// request while preserving full correlation and subject bindings.
+    pub fn retry_timed_out(
+        &mut self,
+        timed_out_request_id: &str,
+        new_request_id: String,
+        now_iso: String,
+    ) -> Option<PendingActionRequest> {
+        let prev = self.pending.get(timed_out_request_id)?.clone();
+        if !matches!(prev.state, PendingAckLifecycle::TimedOut { .. }) {
+            return None;
+        }
+        let retried = PendingActionRequest {
+            request_id: new_request_id,
+            requested_at: now_iso,
+            retry_of_request_id: Some(timed_out_request_id.to_string()),
+            state: PendingAckLifecycle::Pending,
+            ..prev
+        };
+        self.pending
+            .insert(retried.request_id.clone(), retried.clone());
+        Some(retried)
+    }
+
+    /// Finds the most recent timed-out request for the same intent/operation/decision
+    /// so a fresh dispatch can link `retry_of_request_id` automatically.
+    pub fn latest_timed_out_for(
+        &self,
+        intent_id: &str,
+        operation: ActionOperation,
+        decision_id: Option<&str>,
+    ) -> Option<&PendingActionRequest> {
+        self.pending.values().rev().find(|req| {
+            req.intent_id == intent_id
+                && req.operation == operation
+                && req.decision_id.as_deref() == decision_id
+                && matches!(req.state, PendingAckLifecycle::TimedOut { .. })
+        })
+    }
+
     pub fn verify_and_apply(&mut self, ack: ActionReceiptAck) -> ReceiptAckOutcome {
         if ack.authoritative_source != SourceType::Decapod {
             return ReceiptAckOutcome::Rejected(ReceiptAckRejection::UnauthorizedSource(
@@ -498,6 +717,13 @@ impl ReceiptAckLedger {
         if !ActionReceiptAck::is_valid_sha256_hex(&ack.receipt_sha256) {
             return ReceiptAckOutcome::Rejected(ReceiptAckRejection::InvalidReceiptFormat(
                 "receipt_sha256".to_string(),
+            ));
+        }
+        if let Some(ref canonical_ack) = ack.canonical_ack_sha256
+            && !ActionReceiptAck::is_valid_sha256_hex(canonical_ack)
+        {
+            return ReceiptAckOutcome::Rejected(ReceiptAckRejection::InvalidReceiptFormat(
+                "canonical_ack_sha256".to_string(),
             ));
         }
         if ack.actor.trim().is_empty() {
@@ -529,6 +755,22 @@ impl ReceiptAckLedger {
             return ReceiptAckOutcome::Rejected(ReceiptAckRejection::InvalidReceiptFormat(
                 "request_id".to_string(),
             ));
+        }
+        if ack.status != ActionAckStatus::Revoked
+            && let Some(ref exp) = ack.expires_at
+        {
+            let Some(exp_ms) = parse_timestamp_unix_ms(exp) else {
+                return ReceiptAckOutcome::Rejected(ReceiptAckRejection::InvalidReceiptFormat(
+                    "expires_at".to_string(),
+                ));
+            };
+            if let Some(issued_ms) = parse_timestamp_unix_ms(&ack.issued_at)
+                && exp_ms <= issued_ms
+            {
+                return ReceiptAckOutcome::Rejected(
+                    ReceiptAckRejection::StaleOrUnavailableReceipt(format!("expired at {exp}")),
+                );
+            }
         }
 
         // Verify canonical digest integrity.
@@ -573,7 +815,7 @@ impl ReceiptAckLedger {
             ));
         };
 
-        // Strict cross-repo and binding validation.
+        // Strict cross-repo, subject, actor, and correlation binding validation.
         if pending.repo_id != ack.repo_id {
             return ReceiptAckOutcome::Rejected(ReceiptAckRejection::CrossRepoMismatch {
                 expected: pending.repo_id.clone(),
@@ -610,6 +852,43 @@ impl ReceiptAckLedger {
                 actual: ack.custody_id,
             });
         }
+        if let Some(ref ack_intent) = ack.intent_id
+            && !pending.intent_id.is_empty()
+            && ack_intent != &pending.intent_id
+        {
+            return ReceiptAckOutcome::Rejected(ReceiptAckRejection::CorrelationMismatch {
+                field: "intent_id".to_string(),
+                expected: pending.intent_id.clone(),
+                actual: ack_intent.clone(),
+            });
+        }
+        if let (Some(expected), Some(actual)) = (&pending.run_id, &ack.run_id)
+            && expected != actual
+        {
+            return ReceiptAckOutcome::Rejected(ReceiptAckRejection::CorrelationMismatch {
+                field: "run_id".to_string(),
+                expected: expected.clone(),
+                actual: actual.clone(),
+            });
+        }
+        if let (Some(expected), Some(actual)) = (&pending.session_id, &ack.session_id)
+            && expected != actual
+        {
+            return ReceiptAckOutcome::Rejected(ReceiptAckRejection::CorrelationMismatch {
+                field: "session_id".to_string(),
+                expected: expected.clone(),
+                actual: actual.clone(),
+            });
+        }
+        if let (Some(expected), Some(actual)) = (&pending.work_unit_id, &ack.work_unit_id)
+            && expected != actual
+        {
+            return ReceiptAckOutcome::Rejected(ReceiptAckRejection::CorrelationMismatch {
+                field: "work_unit_id".to_string(),
+                expected: expected.clone(),
+                actual: actual.clone(),
+            });
+        }
 
         // Handle revocation even on previously acknowledged requests.
         if ack.status == ActionAckStatus::Revoked {
@@ -626,7 +905,7 @@ impl ReceiptAckLedger {
             };
         }
 
-        // Reject late receipts for requests that already reached a terminal state.
+        // Reject late receipts for requests that already reached a terminal or timed-out state.
         if !matches!(pending.state, PendingAckLifecycle::Pending) {
             let state_desc = match &pending.state {
                 PendingAckLifecycle::Acknowledged { receipt_id } => {
@@ -637,6 +916,9 @@ impl ReceiptAckLedger {
                     format!("revoked ({receipt_id})")
                 }
                 PendingAckLifecycle::Interrupted { reason } => format!("interrupted ({reason})"),
+                PendingAckLifecycle::TimedOut { elapsed_ms } => {
+                    format!("timed_out ({elapsed_ms}ms)")
+                }
                 PendingAckLifecycle::Pending => unreachable!(),
             };
             return ReceiptAckOutcome::Rejected(ReceiptAckRejection::RequestAlreadyTerminal {
@@ -700,6 +982,31 @@ impl ReceiptAckLedger {
     }
 }
 
+fn parse_timestamp_unix_ms(raw: &str) -> Option<i64> {
+    let normalized = normalize_timestamp(raw)?;
+    let secs = parse_iso8601_unix_seconds(&normalized)?;
+    let mut millis: i64 = 0;
+    if let Some(tail) = normalized.get(19..)
+        && let Some(after_dot) = tail.strip_prefix('.')
+    {
+        let digits: String = after_dot
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .take(3)
+            .collect();
+        if !digits.is_empty()
+            && let Ok(parsed) = digits.parse::<i64>()
+        {
+            millis = match digits.len() {
+                1 => parsed * 100,
+                2 => parsed * 10,
+                _ => parsed,
+            };
+        }
+    }
+    Some(secs.saturating_mul(1_000).saturating_add(millis))
+}
+
 /// Receipt-backed human action router.
 ///
 /// Implementations forward human intent/decisions to Pincher (via CLI or HTTP API)
@@ -717,7 +1024,134 @@ pub trait ActionRouter {
     ) -> ActionReceipt;
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt;
     fn cancel_run(&self, repo: &Path, run_id: &str) -> ActionReceipt;
+    fn pause_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
+        ActionReceipt {
+            request_id: next_request_id(),
+            action_kind: "pause_run".to_string(),
+            intent_id: None,
+            run_id: Some(run_id.to_string()),
+            session_id: None,
+            work_unit_id: None,
+            decision_id: None,
+            state: ReceiptState::Unavailable,
+            message: "pause_run not supported by this router".to_string(),
+            timestamp: now_iso8601(),
+            authoritative: false,
+        }
+    }
     fn resume_run(&self, repo: &Path, run_id: &str, message: Option<&str>) -> ActionReceipt;
+    fn handoff_accept(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+    ) -> ActionReceipt {
+        ActionReceipt {
+            request_id: next_request_id(),
+            action_kind: "handoff_accept".to_string(),
+            intent_id: None,
+            run_id: Some(run_id.to_string()),
+            session_id: None,
+            work_unit_id: None,
+            decision_id: Some(handoff_id.to_string()),
+            state: ReceiptState::Unavailable,
+            message: "handoff_accept not supported by this router".to_string(),
+            timestamp: now_iso8601(),
+            authoritative: false,
+        }
+    }
+    fn handoff_reject(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+    ) -> ActionReceipt {
+        ActionReceipt {
+            request_id: next_request_id(),
+            action_kind: "handoff_reject".to_string(),
+            intent_id: None,
+            run_id: Some(run_id.to_string()),
+            session_id: None,
+            work_unit_id: None,
+            decision_id: Some(handoff_id.to_string()),
+            state: ReceiptState::Unavailable,
+            message: "handoff_reject not supported by this router".to_string(),
+            timestamp: now_iso8601(),
+            authoritative: false,
+        }
+    }
+    fn decide_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.decide(repo, run_id, decision_id, action, comment)
+            .with_correlation(correlation)
+    }
+    fn send_message_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.send_message(repo, run_id, message)
+            .with_correlation(correlation)
+    }
+    fn cancel_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.cancel_run(repo, run_id).with_correlation(correlation)
+    }
+    fn pause_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.pause_run(repo, run_id).with_correlation(correlation)
+    }
+    fn resume_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.resume_run(repo, run_id, message)
+            .with_correlation(correlation)
+    }
+    fn handoff_accept_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.handoff_accept(repo, run_id, handoff_id, comment)
+            .with_correlation(correlation)
+    }
+    fn handoff_reject_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.handoff_reject(repo, run_id, handoff_id, comment)
+            .with_correlation(correlation)
+    }
     fn submit_contextual_request(&self, repo: &Path, request: &ContextualRequest) -> ActionReceipt {
         if let Err(err) = request.validate() {
             return ActionReceipt {
@@ -725,6 +1159,8 @@ pub trait ActionRouter {
                 action_kind: format!("contextual.{}", request.mode.as_str()),
                 intent_id: None,
                 run_id: None,
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: err,
@@ -738,6 +1174,8 @@ pub trait ActionRouter {
                 action_kind: "contextual.read_only".to_string(),
                 intent_id: None,
                 run_id: None,
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Unavailable,
                 message: "read-only contextual explain transport not supported by this router"
@@ -767,13 +1205,20 @@ impl<'a> GuardedActionRouter<'a> {
         action_kind: &str,
         run_id: Option<&str>,
         decision_id: Option<&str>,
+        correlation: Option<&ActionCorrelation>,
         reason: String,
     ) -> ActionReceipt {
         ActionReceipt {
-            request_id: next_request_id(),
+            request_id: correlation
+                .and_then(|c| c.request_id.clone())
+                .unwrap_or_else(next_request_id),
             action_kind: action_kind.to_string(),
-            intent_id: None,
-            run_id: run_id.map(str::to_owned),
+            intent_id: correlation.and_then(|c| c.intent_id.clone()),
+            run_id: run_id
+                .map(str::to_owned)
+                .or_else(|| correlation.and_then(|c| c.run_id.clone())),
+            session_id: correlation.and_then(|c| c.session_id.clone()),
+            work_unit_id: correlation.and_then(|c| c.work_unit_id.clone()),
             decision_id: decision_id.map(str::to_owned),
             state: ReceiptState::Rejected,
             message: reason,
@@ -786,7 +1231,7 @@ impl<'a> GuardedActionRouter<'a> {
 impl ActionRouter for GuardedActionRouter<'_> {
     fn submit_intent(&self, repo: &Path, prompt: &str) -> ActionReceipt {
         if let Err(reason) = enforce_request_mode(self.mode, "submit_intent") {
-            return self.rejected_read_only("submit_intent", None, None, reason);
+            return self.rejected_read_only("submit_intent", None, None, None, reason);
         }
         self.inner.submit_intent(repo, prompt)
     }
@@ -801,37 +1246,224 @@ impl ActionRouter for GuardedActionRouter<'_> {
     ) -> ActionReceipt {
         let kind = format!("decide.{}", action.as_str());
         if let Err(reason) = enforce_request_mode(self.mode, &kind) {
-            return self.rejected_read_only(&kind, Some(run_id), Some(decision_id), reason);
+            return self.rejected_read_only(&kind, Some(run_id), Some(decision_id), None, reason);
         }
         self.inner
             .decide(repo, run_id, decision_id, action, comment)
     }
 
+    fn decide_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let kind = format!("decide.{}", action.as_str());
+        if let Err(reason) = enforce_request_mode(self.mode, &kind) {
+            return self.rejected_read_only(
+                &kind,
+                Some(run_id),
+                Some(decision_id),
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner
+            .decide_correlated(repo, run_id, decision_id, action, comment, correlation)
+    }
+
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
         if let Err(reason) = enforce_request_mode(self.mode, "send_message") {
-            return self.rejected_read_only("send_message", Some(run_id), None, reason);
+            return self.rejected_read_only("send_message", Some(run_id), None, None, reason);
         }
         self.inner.send_message(repo, run_id, message)
     }
 
+    fn send_message_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "send_message") {
+            return self.rejected_read_only(
+                "send_message",
+                Some(run_id),
+                None,
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner
+            .send_message_correlated(repo, run_id, message, correlation)
+    }
+
     fn cancel_run(&self, repo: &Path, run_id: &str) -> ActionReceipt {
         if let Err(reason) = enforce_request_mode(self.mode, "cancel_run") {
-            return self.rejected_read_only("cancel_run", Some(run_id), None, reason);
+            return self.rejected_read_only("cancel_run", Some(run_id), None, None, reason);
         }
         self.inner.cancel_run(repo, run_id)
     }
 
+    fn cancel_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "cancel_run") {
+            return self.rejected_read_only(
+                "cancel_run",
+                Some(run_id),
+                None,
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner.cancel_run_correlated(repo, run_id, correlation)
+    }
+
+    fn pause_run(&self, repo: &Path, run_id: &str) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "pause_run") {
+            return self.rejected_read_only("pause_run", Some(run_id), None, None, reason);
+        }
+        self.inner.pause_run(repo, run_id)
+    }
+
+    fn pause_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "pause_run") {
+            return self.rejected_read_only(
+                "pause_run",
+                Some(run_id),
+                None,
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner.pause_run_correlated(repo, run_id, correlation)
+    }
+
     fn resume_run(&self, repo: &Path, run_id: &str, message: Option<&str>) -> ActionReceipt {
         if let Err(reason) = enforce_request_mode(self.mode, "resume_run") {
-            return self.rejected_read_only("resume_run", Some(run_id), None, reason);
+            return self.rejected_read_only("resume_run", Some(run_id), None, None, reason);
         }
         self.inner.resume_run(repo, run_id, message)
+    }
+
+    fn resume_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "resume_run") {
+            return self.rejected_read_only(
+                "resume_run",
+                Some(run_id),
+                None,
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner
+            .resume_run_correlated(repo, run_id, message, correlation)
+    }
+
+    fn handoff_accept(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "handoff_accept") {
+            return self.rejected_read_only(
+                "handoff_accept",
+                Some(run_id),
+                Some(handoff_id),
+                None,
+                reason,
+            );
+        }
+        self.inner.handoff_accept(repo, run_id, handoff_id, comment)
+    }
+
+    fn handoff_accept_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "handoff_accept") {
+            return self.rejected_read_only(
+                "handoff_accept",
+                Some(run_id),
+                Some(handoff_id),
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner
+            .handoff_accept_correlated(repo, run_id, handoff_id, comment, correlation)
+    }
+
+    fn handoff_reject(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "handoff_reject") {
+            return self.rejected_read_only(
+                "handoff_reject",
+                Some(run_id),
+                Some(handoff_id),
+                None,
+                reason,
+            );
+        }
+        self.inner.handoff_reject(repo, run_id, handoff_id, comment)
+    }
+
+    fn handoff_reject_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "handoff_reject") {
+            return self.rejected_read_only(
+                "handoff_reject",
+                Some(run_id),
+                Some(handoff_id),
+                Some(correlation),
+                reason,
+            );
+        }
+        self.inner
+            .handoff_reject_correlated(repo, run_id, handoff_id, comment, correlation)
     }
 
     fn submit_contextual_request(&self, repo: &Path, request: &ContextualRequest) -> ActionReceipt {
         if self.mode == RequestMode::ReadOnly && request.mode == RequestMode::GovernedChange {
             return self.rejected_read_only(
                 "governed_change",
+                None,
                 None,
                 None,
                 "Read-only mode blocks GovernedChange dispatch; explicitly switch mode first"
@@ -861,12 +1493,19 @@ impl ReadOnlyActionRouter {
         action_kind: &str,
         run_id: Option<&str>,
         decision_id: Option<&str>,
+        correlation: Option<&ActionCorrelation>,
     ) -> ActionReceipt {
         ActionReceipt {
-            request_id: next_request_id(),
+            request_id: correlation
+                .and_then(|c| c.request_id.clone())
+                .unwrap_or_else(next_request_id),
             action_kind: action_kind.to_string(),
-            intent_id: None,
-            run_id: run_id.map(str::to_owned),
+            intent_id: correlation.and_then(|c| c.intent_id.clone()),
+            run_id: run_id
+                .map(str::to_owned)
+                .or_else(|| correlation.and_then(|c| c.run_id.clone())),
+            session_id: correlation.and_then(|c| c.session_id.clone()),
+            work_unit_id: correlation.and_then(|c| c.work_unit_id.clone()),
             decision_id: decision_id.map(str::to_owned),
             state: ReceiptState::Unavailable,
             message: self.reason.clone(),
@@ -878,7 +1517,7 @@ impl ReadOnlyActionRouter {
 
 impl ActionRouter for ReadOnlyActionRouter {
     fn submit_intent(&self, _repo: &Path, _prompt: &str) -> ActionReceipt {
-        self.unavailable("submit_intent", None, None)
+        self.unavailable("submit_intent", None, None, None)
     }
 
     fn decide(
@@ -893,19 +1532,131 @@ impl ActionRouter for ReadOnlyActionRouter {
             &format!("decide.{}", action.as_str()),
             Some(run_id),
             Some(decision_id),
+            None,
+        )
+    }
+
+    fn decide_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        _comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable(
+            &format!("decide.{}", action.as_str()),
+            Some(run_id),
+            Some(decision_id),
+            Some(correlation),
         )
     }
 
     fn send_message(&self, _repo: &Path, run_id: &str, _message: &str) -> ActionReceipt {
-        self.unavailable("send_message", Some(run_id), None)
+        self.unavailable("send_message", Some(run_id), None, None)
+    }
+
+    fn send_message_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        _message: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable("send_message", Some(run_id), None, Some(correlation))
     }
 
     fn cancel_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
-        self.unavailable("cancel_run", Some(run_id), None)
+        self.unavailable("cancel_run", Some(run_id), None, None)
+    }
+
+    fn cancel_run_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable("cancel_run", Some(run_id), None, Some(correlation))
+    }
+
+    fn pause_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
+        self.unavailable("pause_run", Some(run_id), None, None)
+    }
+
+    fn pause_run_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable("pause_run", Some(run_id), None, Some(correlation))
     }
 
     fn resume_run(&self, _repo: &Path, run_id: &str, _message: Option<&str>) -> ActionReceipt {
-        self.unavailable("resume_run", Some(run_id), None)
+        self.unavailable("resume_run", Some(run_id), None, None)
+    }
+
+    fn resume_run_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        _message: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable("resume_run", Some(run_id), None, Some(correlation))
+    }
+
+    fn handoff_accept(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+    ) -> ActionReceipt {
+        self.unavailable("handoff_accept", Some(run_id), Some(handoff_id), None)
+    }
+
+    fn handoff_accept_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable(
+            "handoff_accept",
+            Some(run_id),
+            Some(handoff_id),
+            Some(correlation),
+        )
+    }
+
+    fn handoff_reject(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+    ) -> ActionReceipt {
+        self.unavailable("handoff_reject", Some(run_id), Some(handoff_id), None)
+    }
+
+    fn handoff_reject_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        _comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable(
+            "handoff_reject",
+            Some(run_id),
+            Some(handoff_id),
+            Some(correlation),
+        )
     }
 
     fn submit_contextual_request(
@@ -919,6 +1670,8 @@ impl ActionRouter for ReadOnlyActionRouter {
                 action_kind: format!("contextual.{}", request.mode.as_str()),
                 intent_id: None,
                 run_id: None,
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: err,
@@ -926,7 +1679,12 @@ impl ActionRouter for ReadOnlyActionRouter {
                 authoritative: false,
             };
         }
-        self.unavailable(&format!("contextual.{}", request.mode.as_str()), None, None)
+        self.unavailable(
+            &format!("contextual.{}", request.mode.as_str()),
+            None,
+            None,
+            None,
+        )
     }
 }
 
@@ -994,13 +1752,63 @@ impl PincherActionRouter {
         run_id: Option<&str>,
         decision_id: Option<&str>,
     ) -> ActionReceipt {
-        let request_id = next_request_id();
+        let corr = ActionCorrelation {
+            run_id: run_id.map(str::to_owned),
+            ..ActionCorrelation::default()
+        };
+        self.post_http_correlated(endpoint, body, action_kind, decision_id, &corr)
+    }
+
+    fn post_http_correlated(
+        &self,
+        endpoint: &str,
+        mut body: Value,
+        action_kind: &str,
+        decision_id: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let request_id = correlation
+            .request_id
+            .clone()
+            .or_else(|| {
+                body.get("request_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(next_request_id);
+        if let Some(obj) = body.as_object_mut() {
+            obj.entry("request_id".to_string())
+                .or_insert_with(|| json!(request_id));
+            if let Some(ref intent_id) = correlation.intent_id {
+                obj.entry("intent_id".to_string())
+                    .or_insert_with(|| json!(intent_id));
+            }
+            if let Some(ref session_id) = correlation.session_id {
+                obj.entry("session_id".to_string())
+                    .or_insert_with(|| json!(session_id));
+            }
+            if let Some(ref work_unit_id) = correlation.work_unit_id {
+                obj.entry("work_unit_id".to_string())
+                    .or_insert_with(|| json!(work_unit_id));
+            }
+            if let Some(ref actor) = correlation.actor {
+                obj.entry("actor".to_string())
+                    .or_insert_with(|| json!(actor));
+            }
+            if let Some(ref custody_id) = correlation.custody_id {
+                obj.entry("custody_id".to_string())
+                    .or_insert_with(|| json!(custody_id));
+            }
+        }
+
         let Some(base_url) = self.pincher_url.as_deref() else {
             return ActionReceipt {
                 request_id,
                 action_kind: action_kind.to_string(),
-                intent_id: None,
-                run_id: run_id.map(str::to_owned),
+                intent_id: correlation.intent_id.clone(),
+                run_id: correlation.run_id.clone(),
+                session_id: correlation.session_id.clone(),
+                work_unit_id: correlation.work_unit_id.clone(),
                 decision_id: decision_id.map(str::to_owned),
                 state: ReceiptState::Unavailable,
                 message: "pincher_url not configured".to_string(),
@@ -1036,12 +1844,27 @@ impl PincherActionRouter {
                 let intent_id = parsed
                     .as_ref()
                     .and_then(|v| v.get("intent_id").and_then(Value::as_str))
-                    .map(str::to_owned);
+                    .map(str::to_owned)
+                    .or_else(|| correlation.intent_id.clone());
                 let remote_run_id = parsed
                     .as_ref()
                     .and_then(|v| v.get("run_id").and_then(Value::as_str))
                     .map(str::to_owned)
-                    .or_else(|| run_id.map(str::to_owned));
+                    .or_else(|| correlation.run_id.clone());
+                let session_id = parsed
+                    .as_ref()
+                    .and_then(|v| {
+                        v.get("session_id")
+                            .or_else(|| v.get("decapod_session_id"))
+                            .and_then(Value::as_str)
+                    })
+                    .map(str::to_owned)
+                    .or_else(|| correlation.session_id.clone());
+                let work_unit_id = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("work_unit_id").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .or_else(|| correlation.work_unit_id.clone());
                 let msg = parsed
                     .as_ref()
                     .and_then(|v| {
@@ -1062,6 +1885,7 @@ impl PincherActionRouter {
                     200..=201 | 204 => ReceiptState::Acknowledged,
                     202 => ReceiptState::Requested,
                     408 | 504 => ReceiptState::TimedOut,
+                    404 | 501 | 502 | 503 => ReceiptState::Unavailable,
                     400..=599 => ReceiptState::Rejected,
                     _ => ReceiptState::Unavailable,
                 };
@@ -1071,6 +1895,8 @@ impl PincherActionRouter {
                     action_kind: action_kind.to_string(),
                     intent_id,
                     run_id: remote_run_id,
+                    session_id,
+                    work_unit_id,
                     decision_id: decision_id.map(str::to_owned),
                     state,
                     message: msg,
@@ -1090,8 +1916,10 @@ impl PincherActionRouter {
                 ActionReceipt {
                     request_id,
                     action_kind: action_kind.to_string(),
-                    intent_id: None,
-                    run_id: run_id.map(str::to_owned),
+                    intent_id: correlation.intent_id.clone(),
+                    run_id: correlation.run_id.clone(),
+                    session_id: correlation.session_id.clone(),
+                    work_unit_id: correlation.work_unit_id.clone(),
                     decision_id: decision_id.map(str::to_owned),
                     state,
                     message: format!("Pincher HTTP transport error: {err_str}"),
@@ -1109,7 +1937,24 @@ impl PincherActionRouter {
         run_id: Option<&str>,
         decision_id: Option<&str>,
     ) -> ActionReceipt {
-        let request_id = next_request_id();
+        let corr = ActionCorrelation {
+            run_id: run_id.map(str::to_owned),
+            ..ActionCorrelation::default()
+        };
+        self.run_cli_correlated(args, action_kind, decision_id, &corr)
+    }
+
+    fn run_cli_correlated(
+        &self,
+        args: &[String],
+        action_kind: &str,
+        decision_id: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let request_id = correlation
+            .request_id
+            .clone()
+            .unwrap_or_else(next_request_id);
         let bin = self
             .pincher_bin
             .clone()
@@ -1128,12 +1973,27 @@ impl PincherActionRouter {
                 let intent_id = parsed
                     .as_ref()
                     .and_then(|v| v.get("intent_id").and_then(Value::as_str))
-                    .map(str::to_owned);
+                    .map(str::to_owned)
+                    .or_else(|| correlation.intent_id.clone());
                 let remote_run_id = parsed
                     .as_ref()
                     .and_then(|v| v.get("run_id").and_then(Value::as_str))
                     .map(str::to_owned)
-                    .or_else(|| run_id.map(str::to_owned));
+                    .or_else(|| correlation.run_id.clone());
+                let session_id = parsed
+                    .as_ref()
+                    .and_then(|v| {
+                        v.get("session_id")
+                            .or_else(|| v.get("decapod_session_id"))
+                            .and_then(Value::as_str)
+                    })
+                    .map(str::to_owned)
+                    .or_else(|| correlation.session_id.clone());
+                let work_unit_id = parsed
+                    .as_ref()
+                    .and_then(|v| v.get("work_unit_id").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .or_else(|| correlation.work_unit_id.clone());
 
                 if output.status.success() {
                     let msg = parsed
@@ -1152,6 +2012,8 @@ impl PincherActionRouter {
                         action_kind: action_kind.to_string(),
                         intent_id,
                         run_id: remote_run_id,
+                        session_id,
+                        work_unit_id,
                         decision_id: decision_id.map(str::to_owned),
                         state: ReceiptState::Acknowledged,
                         message: msg,
@@ -1171,6 +2033,8 @@ impl PincherActionRouter {
                         action_kind: action_kind.to_string(),
                         intent_id,
                         run_id: remote_run_id,
+                        session_id,
+                        work_unit_id,
                         decision_id: decision_id.map(str::to_owned),
                         state: ReceiptState::Rejected,
                         message: msg,
@@ -1182,8 +2046,10 @@ impl PincherActionRouter {
             Err(err) => ActionReceipt {
                 request_id,
                 action_kind: action_kind.to_string(),
-                intent_id: None,
-                run_id: run_id.map(str::to_owned),
+                intent_id: correlation.intent_id.clone(),
+                run_id: correlation.run_id.clone(),
+                session_id: correlation.session_id.clone(),
+                work_unit_id: correlation.work_unit_id.clone(),
                 decision_id: decision_id.map(str::to_owned),
                 state: ReceiptState::Unavailable,
                 message: format!("Pincher CLI unavailable ({}): {err}", bin.display()),
@@ -1203,6 +2069,8 @@ impl ActionRouter for PincherActionRouter {
                 action_kind: "submit_intent".to_string(),
                 intent_id: None,
                 run_id: None,
+                session_id: None,
+                work_unit_id: None,
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: "Intent prompt cannot be empty".to_string(),
@@ -1241,21 +2109,47 @@ impl ActionRouter for PincherActionRouter {
         action: DecisionAction,
         comment: Option<&str>,
     ) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.decide_correlated(repo, run_id, decision_id, action, comment, &corr)
+    }
+
+    fn decide_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
         let action_kind = format!("decide.{}", action.as_str());
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
         if self.pincher_url.is_some() {
             let mut body = json!({
                 "repo": repo.to_string_lossy(),
+                "decision_id": decision_id,
                 "action": action.as_str(),
+                "request_id": request_id,
+                "subject_rev": corr.subject_rev,
             });
             if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
                 body["comment"] = json!(c.trim());
             }
-            return self.post_http(
-                &format!("/v1/runs/{run_id}/decisions/{decision_id}"),
+            return self.post_http_correlated(
+                &format!("/v1/runs/{run_id}/decisions"),
                 body,
                 &action_kind,
-                Some(run_id),
                 Some(decision_id),
+                &corr,
             );
         }
         let mut args = vec![
@@ -1274,17 +2168,40 @@ impl ActionRouter for PincherActionRouter {
             args.push(c.trim().to_string());
         }
         args.push("--json".to_string());
-        self.run_cli(&args, &action_kind, Some(run_id), Some(decision_id))
+        self.run_cli_correlated(&args, &action_kind, Some(decision_id), &corr)
     }
 
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.send_message_correlated(repo, run_id, message, &corr)
+    }
+
+    fn send_message_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
         let trimmed = message.trim();
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
         if trimmed.is_empty() {
             return ActionReceipt {
-                request_id: next_request_id(),
+                request_id,
                 action_kind: "send_message".to_string(),
-                intent_id: None,
-                run_id: Some(run_id.to_string()),
+                intent_id: corr.intent_id,
+                run_id: corr.run_id,
+                session_id: corr.session_id,
+                work_unit_id: corr.work_unit_id,
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: "Message cannot be empty".to_string(),
@@ -1293,15 +2210,16 @@ impl ActionRouter for PincherActionRouter {
             };
         }
         if self.pincher_url.is_some() {
-            return self.post_http(
-                &format!("/v1/runs/{run_id}/messages"),
+            return self.post_http_correlated(
+                &format!("/v1/runs/{run_id}/message"),
                 json!({
                     "repo": repo.to_string_lossy(),
                     "message": trimmed,
+                    "request_id": request_id,
                 }),
                 "send_message",
-                Some(run_id),
                 None,
+                &corr,
             );
         }
         let args = vec![
@@ -1314,17 +2232,41 @@ impl ActionRouter for PincherActionRouter {
             trimmed.to_string(),
             "--json".to_string(),
         ];
-        self.run_cli(&args, "send_message", Some(run_id), None)
+        self.run_cli_correlated(&args, "send_message", None, &corr)
     }
 
     fn cancel_run(&self, repo: &Path, run_id: &str) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.cancel_run_correlated(repo, run_id, &corr)
+    }
+
+    fn cancel_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
         if self.pincher_url.is_some() {
-            return self.post_http(
+            return self.post_http_correlated(
                 &format!("/v1/runs/{run_id}/cancel"),
-                json!({ "repo": repo.to_string_lossy() }),
+                json!({
+                    "repo": repo.to_string_lossy(),
+                    "request_id": request_id,
+                    "subject_rev": corr.subject_rev,
+                }),
                 "cancel_run",
-                Some(run_id),
                 None,
+                &corr,
             );
         }
         let args = vec![
@@ -1335,21 +2277,91 @@ impl ActionRouter for PincherActionRouter {
             run_id.to_string(),
             "--json".to_string(),
         ];
-        self.run_cli(&args, "cancel_run", Some(run_id), None)
+        self.run_cli_correlated(&args, "cancel_run", None, &corr)
+    }
+
+    fn pause_run(&self, repo: &Path, run_id: &str) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.pause_run_correlated(repo, run_id, &corr)
+    }
+
+    fn pause_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
+        if self.pincher_url.is_some() {
+            return self.post_http_correlated(
+                &format!("/v1/runs/{run_id}/pause"),
+                json!({
+                    "repo": repo.to_string_lossy(),
+                    "request_id": request_id,
+                    "subject_rev": corr.subject_rev,
+                }),
+                "pause_run",
+                None,
+                &corr,
+            );
+        }
+        let args = vec![
+            "pause".to_string(),
+            "--repo".to_string(),
+            repo.to_string_lossy().into_owned(),
+            "--run-id".to_string(),
+            run_id.to_string(),
+            "--json".to_string(),
+        ];
+        self.run_cli_correlated(&args, "pause_run", None, &corr)
     }
 
     fn resume_run(&self, repo: &Path, run_id: &str, message: Option<&str>) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.resume_run_correlated(repo, run_id, message, &corr)
+    }
+
+    fn resume_run_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        message: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
         if self.pincher_url.is_some() {
-            let mut body = json!({ "repo": repo.to_string_lossy() });
+            let mut body = json!({
+                "repo": repo.to_string_lossy(),
+                "request_id": request_id,
+                "subject_rev": corr.subject_rev,
+            });
             if let Some(m) = message.filter(|s| !s.trim().is_empty()) {
                 body["message"] = json!(m.trim());
             }
-            return self.post_http(
+            return self.post_http_correlated(
                 &format!("/v1/runs/{run_id}/resume"),
                 body,
                 "resume_run",
-                Some(run_id),
                 None,
+                &corr,
             );
         }
         let mut args = vec![
@@ -1364,7 +2376,141 @@ impl ActionRouter for PincherActionRouter {
             args.push(m.trim().to_string());
         }
         args.push("--json".to_string());
-        self.run_cli(&args, "resume_run", Some(run_id), None)
+        self.run_cli_correlated(&args, "resume_run", None, &corr)
+    }
+
+    fn handoff_accept(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+    ) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.handoff_accept_correlated(repo, run_id, handoff_id, comment, &corr)
+    }
+
+    fn handoff_accept_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
+        if self.pincher_url.is_some() {
+            let mut body = json!({
+                "repo": repo.to_string_lossy(),
+                "handoff_id": handoff_id,
+                "action": "accept",
+                "request_id": request_id,
+                "subject_rev": corr.subject_rev,
+            });
+            if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+                body["comment"] = json!(c.trim());
+            }
+            return self.post_http_correlated(
+                &format!("/v1/runs/{run_id}/handoff"),
+                body,
+                "handoff_accept",
+                Some(handoff_id),
+                &corr,
+            );
+        }
+        let mut args = vec![
+            "handoff".to_string(),
+            "--repo".to_string(),
+            repo.to_string_lossy().into_owned(),
+            "--run-id".to_string(),
+            run_id.to_string(),
+            "--handoff-id".to_string(),
+            handoff_id.to_string(),
+            "--action".to_string(),
+            "accept".to_string(),
+        ];
+        if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+            args.push("--comment".to_string());
+            args.push(c.trim().to_string());
+        }
+        args.push("--json".to_string());
+        self.run_cli_correlated(&args, "handoff_accept", Some(handoff_id), &corr)
+    }
+
+    fn handoff_reject(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+    ) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            run_id: Some(run_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.handoff_reject_correlated(repo, run_id, handoff_id, comment, &corr)
+    }
+
+    fn handoff_reject_correlated(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        handoff_id: &str,
+        comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        let mut corr = correlation.clone();
+        if corr.run_id.is_none() {
+            corr.run_id = Some(run_id.to_string());
+        }
+        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
+        corr.request_id = Some(request_id.clone());
+
+        if self.pincher_url.is_some() {
+            let mut body = json!({
+                "repo": repo.to_string_lossy(),
+                "handoff_id": handoff_id,
+                "action": "reject",
+                "request_id": request_id,
+                "subject_rev": corr.subject_rev,
+            });
+            if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+                body["comment"] = json!(c.trim());
+            }
+            return self.post_http_correlated(
+                &format!("/v1/runs/{run_id}/handoff"),
+                body,
+                "handoff_reject",
+                Some(handoff_id),
+                &corr,
+            );
+        }
+        let mut args = vec![
+            "handoff".to_string(),
+            "--repo".to_string(),
+            repo.to_string_lossy().into_owned(),
+            "--run-id".to_string(),
+            run_id.to_string(),
+            "--handoff-id".to_string(),
+            handoff_id.to_string(),
+            "--action".to_string(),
+            "reject".to_string(),
+        ];
+        if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
+            args.push("--comment".to_string());
+            args.push(c.trim().to_string());
+        }
+        args.push("--json".to_string());
+        self.run_cli_correlated(&args, "handoff_reject", Some(handoff_id), &corr)
     }
 
     fn submit_contextual_request(&self, repo: &Path, request: &ContextualRequest) -> ActionReceipt {
@@ -1377,6 +2523,8 @@ impl ActionRouter for PincherActionRouter {
                     action_kind,
                     intent_id: None,
                     run_id: None,
+                    session_id: None,
+                    work_unit_id: None,
                     decision_id: None,
                     state: ReceiptState::Rejected,
                     message: err,
