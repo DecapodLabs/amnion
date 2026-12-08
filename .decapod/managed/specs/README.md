@@ -1,6 +1,6 @@
 # Amnion Living Specifications
 
-Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher (`v0.2.0`).
+Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher (`v0.3.0`), routing correlated receipt-backed human decisions without local governance mutation.
 
 - [INTENT.md](./INTENT.md): Product purpose, boundaries, non-goals, and acceptance criteria.
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Crate topology, reducer architecture, and module ownership.
@@ -24,15 +24,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 17 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (2)
-- Core modules: 11 | Workflows: 1 | Integration targets: 2
+- Tracked significant codebase files: 18 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (3)
+- Core modules: 11 | Workflows: 1 | Integration targets: 3
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
+- Repository signal fingerprint: `3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
