@@ -23,8 +23,8 @@ flowchart LR
 1. `src/main.rs` parses CLI flags (`--repo`, `--pincher-bin`, `--pincher-url`, `--events-dir`, `--decapod-bin`, `--fixture`, `--monochrome`, `--json`, `--version`).
 2. `src/pincher_adapter.rs` loads and incrementally tails `pincher.host.v1` events with sequence-cursor deduplication and explicit freshness states.
 3. `src/decapod_enrichment.rs` queries read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` fallback to attach authoritative `SourceType::Decapod` evidence.
-4. `src/projection.rs` reduces all events deterministically into `ProjectionState` and `IntentProjection` without ever allowing non-Decapod events to assert authoritative readiness.
-5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection) and dispatch user decisions through `src/actions.rs` (`ActionRouter`) as receipt-backed requests.
+4. `src/projection.rs` (`Reducer` / `ProjectionEngine`) reduces all events deterministically into `ProjectionState` and `IntentProjection`, parses Pincher/Decapod receipt payloads (`action.receipt.ack`, `decision.receipt`, `approval.granted`/`denied`, `handoff.accepted`/`rejected`), verifies them against `ProjectionState.ack_ledger`, and never allows non-Decapod events to assert authoritative readiness or bypass open approval gates.
+5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection), dispatch keyboard-confirmed human decisions (`ConfirmDecision`, `ConfirmCancel`, `ConfirmPause`, `ConfirmHandoff`, `ResumeRun`) through `src/actions.rs` (`ActionRouter` / `GuardedActionRouter` / `PincherActionRouter`) with full `ActionCorrelation`, register `PendingActionRequest` entries into `ack_ledger` via `App::handle_key_with_router_and_reducer`, and periodically expire timed-out waits (`expire_timed_out_actions`) in `src/main.rs` without ever optimistically mutating projected governance state.
 
 ## Concurrency and Runtime Model
 - Single-process synchronous foreground event loop (250ms poll tick in TUI mode; one-shot exit in `--json` mode). Zero background daemons or orphaned child processes on quit.
@@ -65,7 +65,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
+- Repository signal fingerprint: `3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
