@@ -1,4 +1,5 @@
 use crate::events::{SourceEvent, SourceFreshness, SourceType, normalize_timestamp, now_iso8601};
+use crate::pincher_adapter::canonical_repo_id;
 use crate::projection::IntentProjection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -100,6 +101,12 @@ impl DecapodEnrichmentAdapter {
                 existing,
                 &now_iso8601(),
             );
+            let repo_id = canonical_repo_id(&self.config.repo);
+            for event in &mut report.events {
+                if event.repo_id.is_none() {
+                    event.repo_id = Some(repo_id.clone());
+                }
+            }
             report.diagnostics.extend(diagnostics);
             return report;
         }
@@ -122,6 +129,12 @@ impl DecapodEnrichmentAdapter {
                             existing,
                             &now_iso8601(),
                         );
+                        let repo_id = canonical_repo_id(&self.config.repo);
+                        for event in &mut report.events {
+                            if event.repo_id.is_none() {
+                                event.repo_id = Some(repo_id.clone());
+                            }
+                        }
                         report.diagnostics.push(format!(
                             "Decapod CLI unavailable ({cli_error}); used read-only governance.json fallback"
                         ));
@@ -306,6 +319,28 @@ pub fn synthesize_from_rpc_outputs(
         .and_then(Value::as_str)
         .map(str::to_owned);
 
+    let accepted_rev = tl_result
+        .and_then(|r| r.pointer("/snapshot/baseline/pinned_commit"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            ws_result
+                .and_then(|r| r.pointer("/snapshot/baseline/pinned_commit"))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned)
+        .or_else(|| commit_sha.clone());
+
+    let repo_id = ws_result
+        .and_then(|r| r.pointer("/snapshot/repository/id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| {
+            ws_result
+                .and_then(|r| r.pointer("/snapshot/repository/root"))
+                .and_then(Value::as_str)
+                .map(|root| canonical_repo_id(Path::new(root)))
+        });
+
     let workspace_path = ws_result
         .and_then(|r| r.pointer("/snapshot/worktree/path"))
         .and_then(Value::as_str)
@@ -383,6 +418,15 @@ pub fn synthesize_from_rpc_outputs(
     )
     .with_transport("decapod/rpc")
     .with_payload(Value::Object(context_payload));
+    if let Some(ref rid) = repo_id {
+        ctx_event = ctx_event.with_repo_id(rid);
+    }
+    if let Some(ref rev) = accepted_rev {
+        ctx_event = ctx_event.with_accepted_rev(rev);
+    }
+    if let Some(ref br) = branch {
+        ctx_event = ctx_event.with_workspace_branch(br);
+    }
     if let Some(ref tid) = todo_id {
         ctx_event = ctx_event.with_todo(tid);
     }
@@ -455,6 +499,25 @@ pub fn synthesize_from_rpc_outputs(
             diagnostics.push(
                 "Decapod validation receipt is stale_vs_head; re-validation required".to_string(),
             );
+            let mut payload = json!({
+                "validation_id": validation_id,
+                "proof_state": "historical",
+                "stale_vs_head": true,
+            });
+            if let Some(ref sha) = commit_sha {
+                payload["commit_sha"] = json!(sha);
+            }
+            events.push(
+                SourceEvent::new(
+                    format!("decapod-val-hist-{intent_id}-{validation_id}"),
+                    "proof.historical",
+                    &receipt_ts,
+                    SourceType::Decapod,
+                    &intent_id,
+                )
+                .with_transport("decapod/rpc")
+                .with_payload(payload),
+            );
         } else if pass_count > 0 {
             let mut payload = json!({
                 "validation_id": validation_id,
@@ -474,6 +537,51 @@ pub fn synthesize_from_rpc_outputs(
                 .with_transport("decapod/rpc")
                 .with_payload(payload),
             );
+
+            // Emit canonical `validation.receipt` ONLY when the Decapod receipt explicitly
+            // asserts verified + publication_ready alongside a candidate_sha.
+            let verified = vr
+                .get("verified")
+                .and_then(Value::as_bool)
+                .unwrap_or(integrity_valid);
+            let publication_ready = vr
+                .get("publication_ready")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let candidate_sha = vr
+                .get("candidate_sha")
+                .or_else(|| vr.get("commit_sha"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| commit_sha.clone());
+            if publication_ready
+                && let Some(cand_sha) = candidate_sha
+                && !cand_sha.trim().is_empty()
+            {
+                let mut rcpt_payload = json!({
+                    "receipt_id": validation_id,
+                    "verified": verified,
+                    "publication_ready": true,
+                    "candidate_sha": cand_sha,
+                });
+                if let Some(ref head_sha) = commit_sha {
+                    rcpt_payload["head_sha"] = json!(head_sha);
+                }
+                if let Some(sha256) = vr.get("receipt_sha256").and_then(Value::as_str) {
+                    rcpt_payload["receipt_sha256"] = json!(sha256);
+                }
+                events.push(
+                    SourceEvent::new(
+                        format!("decapod-val-rcpt-{intent_id}-{validation_id}"),
+                        "validation.receipt",
+                        &receipt_ts,
+                        SourceType::Decapod,
+                        &intent_id,
+                    )
+                    .with_transport("decapod/rpc")
+                    .with_payload(rcpt_payload),
+                );
+            }
         }
     } else if ws_result
         .and_then(|r| r.pointer("/fleet_summary/stale_source_detected"))
@@ -490,6 +598,8 @@ pub fn synthesize_from_rpc_outputs(
         && !proof_states.is_empty()
     {
         let mut any_failed = false;
+        let mut any_historical = false;
+        let mut any_claimed_unverified = false;
         let mut all_passed = true;
         let mut errors = Vec::new();
         for ps in proof_states {
@@ -500,8 +610,16 @@ pub fn synthesize_from_rpc_outputs(
                 .unwrap_or("pending")
                 .to_lowercase();
             match status.as_str() {
-                "passed" | "verified" => {}
-                "failed" | "rejected" => {
+                "passed" | "verified" | "verified_current" => {}
+                "historical" | "superseded" | "stale_vs_head" => {
+                    any_historical = true;
+                    all_passed = false;
+                }
+                "claimed_unverified" => {
+                    any_claimed_unverified = true;
+                    all_passed = false;
+                }
+                "failed" | "rejected" | "blocked" => {
                     any_failed = true;
                     all_passed = false;
                     let detail = ps
@@ -518,7 +636,11 @@ pub fn synthesize_from_rpc_outputs(
         }
         let proof_id = format!("decapod-proof-{intent_id}");
         if any_failed {
-            let mut payload = json!({ "proof_id": proof_id, "errors": errors });
+            let mut payload = json!({
+                "proof_id": proof_id,
+                "proof_state": "blocked",
+                "errors": errors,
+            });
             if let Some(ref sha) = commit_sha {
                 payload["commit_sha"] = json!(sha);
             }
@@ -533,8 +655,46 @@ pub fn synthesize_from_rpc_outputs(
                 .with_transport("decapod/rpc")
                 .with_payload(payload),
             );
+        } else if any_historical {
+            let mut payload = json!({
+                "proof_id": proof_id,
+                "proof_state": "historical",
+                "stale_vs_head": true,
+            });
+            if let Some(ref sha) = commit_sha {
+                payload["commit_sha"] = json!(sha);
+            }
+            events.push(
+                SourceEvent::new(
+                    format!("decapod-proof-hist-{intent_id}-{receipt_ts}"),
+                    "proof.historical",
+                    &receipt_ts,
+                    SourceType::Decapod,
+                    &intent_id,
+                )
+                .with_transport("decapod/rpc")
+                .with_payload(payload),
+            );
+        } else if any_claimed_unverified {
+            events.push(
+                SourceEvent::new(
+                    format!("decapod-proof-claimed-{intent_id}-{receipt_ts}"),
+                    "proof.pending",
+                    &receipt_ts,
+                    SourceType::Decapod,
+                    &intent_id,
+                )
+                .with_transport("decapod/rpc")
+                .with_payload(json!({
+                    "proof_id": proof_id,
+                    "proof_state": "claimed_unverified",
+                })),
+            );
         } else if all_passed {
-            let mut payload = json!({ "proof_id": proof_id });
+            let mut payload = json!({
+                "proof_id": proof_id,
+                "proof_state": "verified_current",
+            });
             if let Some(ref sha) = commit_sha {
                 payload["commit_sha"] = json!(sha);
             }
@@ -559,7 +719,10 @@ pub fn synthesize_from_rpc_outputs(
                     &intent_id,
                 )
                 .with_transport("decapod/rpc")
-                .with_payload(json!({ "proof_id": proof_id })),
+                .with_payload(json!({
+                    "proof_id": proof_id,
+                    "proof_state": "incomplete",
+                })),
             );
         }
     }

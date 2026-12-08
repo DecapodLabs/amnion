@@ -1,9 +1,11 @@
 # Security
 
 ## Threat Model
-- **Terminal Escape Injection (`src/ui.rs`):** Untrusted model text, event payloads, and error strings are stripped of ESC and raw control characters before rendering.
-- **Optimistic Authority Escalation (`src/projection.rs`, `src/actions.rs`):** Prevented by strictly separating Pincher observations (`ObservedOnly`) from Decapod authority (`Confirmed`) and refusing local approval/readiness transitions.
-- **Memory & Lint Safety (`Cargo.toml`):** `unsafe_code = "forbid"` and `clippy::all = "deny"`; bounded activity and event buffers prevent unbounded memory growth.
+- **Terminal Escape Injection (`src/ui.rs`):** Untrusted model text, selection chips, inbox reasons, event payloads, and error strings are stripped of ESC and raw control characters before rendering.
+- **Silent Mutation Escalation & Secret Leakage (`src/events.rs`, `src/actions.rs`, `src/app.rs`):** `RequestMode::ReadOnly` is enforced locally by `GuardedActionRouter` and `App::guard_mutating_key`, rejecting mutating actions before transport invocation. `SelectionContext::validate_for_dispatch` rejects `grants_authority = true`, `include_raw_source = true`, stale contexts for `GovernedChange`, and sensitive/secret material (`.env`, private keys, bearer/API tokens, cookies) in prompts, scope, and source refs.
+- **Receipt Forgery, Replay, Cross-Repo Confusion, & Revocation Bypass (`src/actions.rs`, `src/projection.rs`):** `ReceiptAckLedger` requires canonical `SourceType::Decapod` authority, recomputed SHA-256 digest verification, fresh status, and exact binding across `request_id`, `repo_id`, `subject_rev`, `actor`, `operation`, `scope`, and `custody_id`. Replayed, duplicate, late, tampered, or cross-repo receipts are rejected without mutating state; revocation re-opens decision attention and demotes readiness; interruption invalidates pending requests.
+- **Optimistic Authority Escalation (`src/projection.rs`, `src/actions.rs`):** Prevented by strictly separating Pincher observations (`ObservedOnly` / `ClaimedUnverified`) from Decapod authority (`Confirmed` / `VerifiedCurrent`) and demoting `Historical` proofs whenever head advances or `stale_vs_head` is set.
+- **Memory & Lint Safety (`Cargo.toml`):** `unsafe_code = "forbid"` and `clippy::all = "deny"`; bounded activity, event, conversation, receipt history, and `AttentionInbox` (128 items) buffers prevent unbounded memory growth.
 
 ## Authentication
 - When communicating with a local `pincher serve` instance (`--pincher-url`), Amnion authenticates using `PINCHER_AUTH_TOKEN` sent exclusively via HTTP `Authorization: Bearer` headers (never CLI argv).
@@ -35,7 +37,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `1d20383841441e34ee88f89973bf6daba230963cbb83cbaceaad1d487260be3b`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (1 files)
+- Repository signal fingerprint: `2b1b15e9137da70ca49252dfd55ba0a71da2ef971cb6ca081a91aa8f7e8276ae`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (2 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

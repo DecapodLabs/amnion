@@ -15,11 +15,29 @@ pub mod projection;
 pub mod sources;
 pub mod ui;
 
-pub use actions::{ActionReceipt, ActionRouter, DecisionAction, PincherActionRouter, ReceiptState};
+pub use actions::{
+    ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
+    ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
+    PendingActionRequest, PincherActionRouter, ReceiptAckLedger, ReceiptAckOutcome,
+    ReceiptAckRejection, ReceiptState,
+};
 pub use app::{App, DetailTab, InputMode, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
 };
-pub use events::{PINCHER_HOST_SCHEMA_V1, SourceEvent, SourceFreshness, SourceType};
-pub use pincher_adapter::{PincherPollResult, PincherSourceAdapter, PincherSourceConfig};
-pub use projection::{IntentProjection, Reducer};
+pub use events::{
+    PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition, ProviderErrorEvent, RequestMode,
+    RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError,
+    SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
+    SourceFreshness, SourceType,
+};
+pub use pincher_adapter::{
+    InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
+    PincherClientError, PincherPollResult, PincherSourceAdapter, PincherSourceConfig,
+    ProviderStatusSnapshot, ProviderUpdateRequest, canonical_repo_id,
+};
+pub use projection::{
+    AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
+    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, Reducer, RunProjection,
+    SessionSummary,
+};
