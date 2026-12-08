@@ -3,7 +3,7 @@ use amnion::app::{App, UiPreferences};
 use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodSourceMode,
 };
-use amnion::events::{SelectionContext, SourceFreshness};
+use amnion::events::{SelectionContext, SourceFreshness, now_iso8601};
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
 use amnion::projection::{AttentionInbox, IntentProjection, Reducer};
 use amnion::{fixtures, ui};
@@ -279,14 +279,24 @@ fn run_tui<B: ratatui::backend::Backend>(
         if event::poll(Duration::from_millis(200))?
             && let Event::Key(key) = event::read()?
         {
-            app.handle_key_with_router(key, router, repo);
+            if let Some(runtime) = live_runtime.as_deref_mut() {
+                app.handle_key_with_router_and_reducer(key, router, repo, &mut runtime.reducer);
+            } else {
+                app.handle_key_with_router(key, router, repo);
+            }
         }
 
         if let Some(runtime) = live_runtime.as_deref_mut()
             && last_refresh.elapsed() >= refresh_interval
         {
+            let now = now_iso8601();
+            let expired = runtime.reducer.expire_timed_out_actions(&now);
             let projections = runtime.refresh();
             app.update_projections(projections);
+            app.sync_ack_ledger(runtime.reducer.ack_ledger());
+            if !expired.is_empty() {
+                app.expire_timed_out_actions(&now);
+            }
             app.set_source_metadata(
                 runtime.source_label(),
                 runtime.pincher_freshness.clone(),
