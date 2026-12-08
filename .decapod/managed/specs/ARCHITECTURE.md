@@ -1,10 +1,10 @@
 # Architecture
 
 ## Direction
-Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.0, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases.
+Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.1, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases.
 
 ## Current Facts
-- Single-crate Cargo package (`Cargo.toml`, version `0.3.0`, `rust-version = "1.90"`).
+- Single-crate Cargo package (`Cargo.toml`, version `0.3.1`, `rust-version = "1.90"`).
 - Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI, enriches read-only from Decapod, binds contextual requests with `selection.context.v1`, aggregates a bounded portfolio `AttentionInbox`, and verifies canonical `ActionReceiptAck` receipts in `ReceiptAckLedger`.
 
 ## Topology
@@ -65,7 +65,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632`
+- Repository signal fingerprint: `bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
