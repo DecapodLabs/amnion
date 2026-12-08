@@ -44,7 +44,7 @@ args = ["test"]
 required = true
 
 [proof.repository_contract]
-reviewed_commands_digest = "sha256:f6276ffd2d9739207cfaca6ea1a69471492c78382bfd4670a4a3cbb9430e58f5"
+reviewed_commands_digest = "sha256:21683663fbb12e634b8e4bc9cbe18176605e8cdfd594c8fdea09f75548ce0b29"
 
 [[proof.repository_contract.source_coverage]]
 source = ".github/workflows/decapod-validate.yml"
@@ -55,6 +55,10 @@ directory = "."
 timeout_seconds = 600
 
 [proof.repository_contract.executions.cargo-clippy.environment]
+CARGO_HOME = "/Users/arx/.cargo"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+RUSTC_WRAPPER = ""
+RUSTUP_HOME = "/Users/arx/.rustup"
 
 [proof.repository_contract.executions.cargo-clippy.platforms.macos-aarch64]
 program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
@@ -79,6 +83,10 @@ directory = "."
 timeout_seconds = 120
 
 [proof.repository_contract.executions.cargo-fmt.environment]
+CARGO_HOME = "/Users/arx/.cargo"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+RUSTC_WRAPPER = ""
+RUSTUP_HOME = "/Users/arx/.rustup"
 
 [proof.repository_contract.executions.cargo-fmt.platforms.macos-aarch64]
 program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
@@ -101,6 +109,10 @@ directory = "."
 timeout_seconds = 600
 
 [proof.repository_contract.executions.cargo-test.environment]
+CARGO_HOME = "/Users/arx/.cargo"
+PATH = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/usr/bin:/bin"
+RUSTC_WRAPPER = ""
+RUSTUP_HOME = "/Users/arx/.rustup"
 
 [proof.repository_contract.executions.cargo-test.platforms.macos-aarch64]
 program = "/Users/arx/.rustup/toolchains/stable-aarch64-apple-darwin/bin/cargo"
