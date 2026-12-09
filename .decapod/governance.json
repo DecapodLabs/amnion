@@ -1,56 +1,47 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "2889fd3c5de96b47dd9438a2d2b745645119e478",
-    "release": "v0.3.0"
+    "accepted_commit": "a103b9c8921262cc72619b5d0c08c299878cfbf4"
   },
   "change": {
-    "id": "change_01M9AKEG9T3R7QMR4HYFG5PJF9",
-    "base_commit": "2889fd3c5de96b47dd9438a2d2b745645119e478",
+    "id": "change_01M9ASE7TSD56Z3VVEDMG7H4MV",
+    "base_commit": "a103b9c8921262cc72619b5d0c08c299878cfbf4",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-full-correlation-timeout": {
-      "statement": "ActionReceipt, PendingActionRequest, and ActionReceiptAck carry full (intent_id, run_id, session_id, work_unit_id, request_id) correlation, and ReceiptAckLedger::expire_timed_out transitions pending requests to TimedOut without mutating governance state while preserving safe retry.",
-      "falsifier": "Unit and integration tests verify correlation propagation, expire_timed_out transition to TimedOut, late receipt rejection, and safe retry linking.",
+    "claim-release-only-bump": {
+      "statement": "Cargo.toml and Cargo.lock bump only the amnion package version from 0.3.0 to 0.3.1 with zero dependency changes, qualifying as a release-only inventory transition.",
+      "falsifier": "git diff origin/main -- Cargo.toml Cargo.lock shows any change outside package amnion version 0.3.0 -> 0.3.1 or cargo test --locked fails.",
       "status": "supported",
       "proof_refs": [
-        "tests/human_action_routing.rs::correlation_mismatch_invalid_digest_expired_ack_and_handoff_pause_receipts",
-        "tests/human_action_routing.rs::timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_retry"
-      ]
-    },
-    "claim-no-optimistic-mutation": {
-      "statement": "No keypress, confirmation dispatch, timeout, or authority failure (403/404/501/503) can mutate projected approval, proof, or pr_ready state before an authoritative Decapod ActionReceiptAck is verified.",
-      "falsifier": "Tests prove pending->approved and ready->promoted remain impossible across keypress dispatch, timeout, duplicate/late/replayed/spoofed receipts, and 403/404/501/503 transport errors.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/human_action_routing.rs::deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guards",
-        "tests/human_action_routing.rs::keypress_confirmations_register_pending_actions_without_optimistic_approval_or_promotion"
-      ]
-    },
-    "claim-pincher-routes": {
-      "statement": "PincherActionRouter routes decide to POST /v1/runs/{run_id}/decisions with decision_id, request_id, and subject_rev in JSON body, and send_message to POST /v1/runs/{run_id}/message.",
-      "falsifier": "Mock HTTP server integration test captures path/body and fails if /decisions/{id} or /messages is used or required body fields are missing.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/human_action_routing.rs::pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_failures"
+        "cargo test --locked (65/65 passed)"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "chk-01-actions",
-      "summary": "feat(actions): fix Pincher HTTP routes, add Pause/Handoff ops, correlation, and TimedOut lifecycle",
-      "input_digest": "sha256:7830953d55e9dec9be43270f7c8b358c3647e05ea0c1fc34d1e5063238afeb16"
+      "id": "chk-01-cargo-toml",
+      "summary": "chore(release): bump amnion crate version 0.3.0 -> 0.3.1 in Cargo.toml",
+      "input_digest": "sha256:d4fc3dc851a0661bdb3c3896b6a256c849dac0e0b670f4166533c3f5583e370c"
     },
     {
-      "id": "chk-19-governance",
-      "summary": "chore(governance): record canonical spec reviews, supported claims, and trajectory evidence",
-      "input_digest": "sha256:027a6c5701337bfa019645410272ab764337a25da2603c1bbf0973372c728182"
+      "id": "chk-13-governance",
+      "summary": "chore(governance): record canonical spec reviews, claim proof, and trajectory for v0.3.1",
+      "input_digest": "sha256:cd065451c7d3e376934810b884f9b2b732501705094f003c82ce1bb6525fc1af"
+    },
+    {
+      "id": "chk-16-spec-reviews-final",
+      "summary": "chore(specs): bind canonical spec reviews to final v0.3.1 diff fingerprint",
+      "input_digest": "sha256:9de3e08925c383acb6ed4b2b5d5a50e81f2e55a734d611b6d72729c119f9cb57"
+    },
+    {
+      "id": "chk-23-spec-reviews-01821",
+      "summary": "chore(specs): bind canonical spec reviews to final v0.182.1 diff fingerprint",
+      "input_digest": "sha256:386ca27d5d716a4f31d0be4e18a80205e91dd4c3da994e0860f79468acf1e80b"
     }
   ],
   "intents": {
-    "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9": {
+    "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -60,14 +51,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+      "id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Add governed human-action routing (DecapodLabs/amnion#6)",
-      "refined_intent": "Add governed human-action routing (DecapodLabs/amnion#6)",
+      "raw_intent": "Release DecapodLabs/amnion v0.3.1 with governed human-action routing (#6)",
+      "refined_intent": "Release DecapodLabs/amnion v0.3.1 with governed human-action routing (#6)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -80,7 +71,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Fix PincherActionRouter HTTP routes (/v1/runs/{id}/decisions and /v1/runs/{id}/message), complete receipt-backed human-action routing for approval/cancel/pause/resume/handoff with full correlation and timeout lifecycle, wire App confirmation modals into ReceiptAckLedger without optimistic transitions, and update calm/detail UI and living specs.",
+      "intent": "Bump amnion crate version from 0.3.0 to 0.3.1 in Cargo.toml and Cargo.lock (zero dependency changes) and update living specs for the v0.3.1 release carrying merged #6 governed human-action routing.",
       "phases": [],
       "proof_hooks": [
         "cargo fmt --check",
@@ -93,51 +84,51 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented ProjectionEngine/Reducer and App confirmation-to-ack-ledger wiring plus main loop timeout expiration.",
-          "reviewed_code_fingerprint": "3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632",
-          "reviewed_diff_fingerprint": "d0e53bd28163225d97b2c96c2f4ef2f53c8674737f9bf5379f897c8d388b9f33",
-          "spec_material_hash": "6279d64039a74c348a451d6cbde002ca2708f9ba5e503beb8f7b831f83f4599a"
+          "reason": "Updated amnion package version from 0.3.0 to 0.3.1 for the v0.3.1 component release (validated on Decapod v0.182.1).",
+          "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
+          "reviewed_diff_fingerprint": "4caddc6a378208dd1eee59ceb2526af93cb06a9d2a84fbb6ba93fb1f9cc840f4",
+          "spec_material_hash": "0c9b21c25c39cf8f35fbc1c853b527acc029b77cd4b40d930247fa83d2ebfa2e"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented corrected Pincher HTTP routes, ActionCorrelation, Pause/HandoffAccept/HandoffReject ops, keyboard confirmation hints, and HTTP status semantics.",
-          "reviewed_code_fingerprint": "3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632",
-          "reviewed_diff_fingerprint": "d0e53bd28163225d97b2c96c2f4ef2f53c8674737f9bf5379f897c8d388b9f33",
-          "spec_material_hash": "c207df5ae73f2ccb8818d2b7d4433ef08f59ed93a3e76446151191bb29c854ed"
+          "reason": "Updated CLI --version reference from 0.3.0 to 0.3.1 for the v0.3.1 component release (validated on Decapod v0.182.1).",
+          "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
+          "reviewed_diff_fingerprint": "4caddc6a378208dd1eee59ceb2526af93cb06a9d2a84fbb6ba93fb1f9cc840f4",
+          "spec_material_hash": "3ba7e5de6e2ac2eeb36ec39b349f43eafeacb83aeff5b0e4f137086f72bfcb5e"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Documented action timeout and unsupported/unavailable Pincher endpoint degradation with safe retry.",
-          "reviewed_code_fingerprint": "3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632",
-          "reviewed_diff_fingerprint": "d0e53bd28163225d97b2c96c2f4ef2f53c8674737f9bf5379f897c8d388b9f33",
+          "reason": "Release-only crate version bump (0.3.0 -> 0.3.1) and v0.182.1 entrypoint refresh with zero operational runtime changes.",
+          "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
+          "reviewed_diff_fingerprint": "4caddc6a378208dd1eee59ceb2526af93cb06a9d2a84fbb6ba93fb1f9cc840f4",
           "spec_material_hash": "51c285b25127ef00d9bd0d4a06e39291c5236e2a49923e68593dbe4008b87d1b"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented correlation spoofing rejection, envelope authority enforcement, and 403/404/501/503 non-mutation guarantees.",
-          "reviewed_code_fingerprint": "3fcf19611b0ca03f6a27c535318a6f251e3f1acb244d9f2fa5eb13a859dec632",
-          "reviewed_diff_fingerprint": "d0e53bd28163225d97b2c96c2f4ef2f53c8674737f9bf5379f897c8d388b9f33",
+          "reason": "Release-only crate version bump (0.3.0 -> 0.3.1) and v0.182.1 entrypoint refresh with zero security-surface changes.",
+          "reviewed_code_fingerprint": "bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40",
+          "reviewed_diff_fingerprint": "4caddc6a378208dd1eee59ceb2526af93cb06a9d2a84fbb6ba93fb1f9cc840f4",
           "spec_material_hash": "f935f24cfdf66d9ff1dc3e94020a4ab4a31a28a8d423a36ce7737de298b99f3d"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Add governed human-action routing (DecapodLabs/amnion#6)",
+      "title": "Release DecapodLabs/amnion v0.3.1",
       "todo_ids": [
-        "feat_01m9akby7za5whkq"
+        "code_01m9asa47abtsasf"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796727337Z"
+      "updated_at": "1796776146Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:53098e22d15d02c03f2c6a269ffd5a2189e2f9198fcd188ece0cf8fb2e3576a0",
+      "artifact_hash": "sha256:3d91e245d79dd3b0e0933311285cfbc008a6b719fc49d3d7b6f5c2f6ad8e9dd6",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -150,10 +141,6 @@
         {
           "name": "cargo-test",
           "status": "passed"
-        },
-        {
-          "name": "verify-checkpoints",
-          "status": "passed"
         }
       ],
       "current_phase": "intent",
@@ -161,27 +148,27 @@
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+            "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+            "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01M9AKEGDW2172NPNCR1P8PYH7",
+            "detail": "trajectory:branch_01M9ASE7YYZVQPW32RZ3ZM1QTR",
             "event_id": "event:4",
-            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+            "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           },
           {
-            "detail": "trajectory:branch_01M9AKEGDW2172NPNCR1P8PYH7",
+            "detail": "trajectory:branch_01M9ASE7YYZVQPW32RZ3ZM1QTR",
             "event_id": "event:5",
-            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+            "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
             "kind": "trajectory_step_recorded",
             "sequence": 5
           }
@@ -190,24 +177,21 @@
         "next_sequence": 5,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01M9AKEGDW2172NPNCR1P8PYH7": {
+          "branch_01M9ASE7YYZVQPW32RZ3ZM1QTR": {
             "evidence_only": true,
-            "id": "branch_01M9AKEGDW2172NPNCR1P8PYH7",
-            "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+            "id": "branch_01M9ASE7YYZVQPW32RZ3ZM1QTR",
+            "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
             "steps": [
               {
                 "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/actions.rs",
-                  "src/projection.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/main.rs",
-                  "src/lib.rs",
-                  "src/events.rs",
-                  "tests/contextual_interaction.rs",
-                  "tests/projection_replay.rs"
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/README.md"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -220,21 +204,14 @@
                 "action": "trajectory.record",
                 "custody_event_id": "event:5",
                 "observations": [
-                  "src/actions.rs",
-                  "src/projection.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/main.rs",
-                  "src/lib.rs",
-                  "tests/projection_replay.rs",
-                  "tests/contextual_interaction.rs",
-                  "tests/human_action_routing.rs"
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  "tests/contextual_interaction.rs"
                 ],
                 "proof_refs": [
                   "cargo-fmt",
                   "cargo-clippy",
-                  "cargo-test",
-                  "verify-checkpoints"
+                  "cargo-test"
                 ],
                 "scope": [
                   "root"
@@ -250,27 +227,18 @@
       "destination": "pull request",
       "evidence": [],
       "inspected_files": [
-        "src/actions.rs",
-        "src/app.rs",
-        "src/events.rs",
-        "src/lib.rs",
-        "src/main.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "tests/contextual_interaction.rs",
-        "tests/projection_replay.rs"
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/README.md",
+        "Cargo.lock",
+        "Cargo.toml"
       ],
-      "intent_id": "intent:change_01M9AKEG9T3R7QMR4HYFG5PJF9",
+      "intent_id": "intent:change_01M9ASE7TSD56Z3VVEDMG7H4MV",
       "modified_files": [
-        "src/actions.rs",
-        "src/app.rs",
-        "src/lib.rs",
-        "src/main.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "tests/contextual_interaction.rs",
-        "tests/human_action_routing.rs",
-        "tests/projection_replay.rs"
+        "Cargo.lock",
+        "Cargo.toml",
+        "tests/contextual_interaction.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -278,10 +246,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9AKEGDW2172NPNCR1P8PYH7",
+      "run_id": "branch_01M9ASE7YYZVQPW32RZ3ZM1QTR",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "feat_01m9akby7za5whkq",
+      "task_id": "code_01m9asa47abtsasf",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
