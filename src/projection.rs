@@ -1053,7 +1053,62 @@ pub struct PendingDecision {
     pub comment: Option<String>,
     #[serde(default)]
     pub ack_receipt_id: Option<String>,
+    /// Independent consent channel (`"cloud_portal"`, `"local"`, or `"local_webauthn"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_channel: Option<String>,
+    /// Propodus Cloud Portal deep link when `consent_channel == "cloud_portal"`
+    /// (`<portal_url>/?governance_request=<id>&project_id=<encoded_repo_slug>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_url: Option<String>,
+    /// Independent Cloud governance request / transition identifier when applicable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_request_id: Option<String>,
+    /// Authoritative Decapod scope bound to this gate (e.g. `repo.pr-readiness.v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// Required authority basis / level when declared by Decapod or Pincher.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authority_required: Option<String>,
     pub source: SourceType,
+}
+
+impl PendingDecision {
+    pub fn is_cloud_portal(&self) -> bool {
+        self.consent_channel.as_deref() == Some("cloud_portal")
+    }
+
+    pub fn is_local_webauthn_channel(&self) -> bool {
+        matches!(
+            self.consent_channel.as_deref(),
+            Some("local" | "local_webauthn")
+        ) || (!self.is_cloud_portal()
+            && (self.decision_kind == "repository_contract_transition"
+                || self.scope.as_deref() == Some("repo.pr-readiness.v1")))
+    }
+
+    pub fn consent_guidance(&self) -> String {
+        if self.is_cloud_portal() {
+            if let Some(url) = self.consent_url.as_deref().filter(|s| !s.trim().is_empty()) {
+                format!(
+                    "Cloud Portal approval required: {url} (independent Cloud decision required; bare TUI approval cannot authorize)"
+                )
+            } else if let Some(req_id) = self
+                .cloud_request_id
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+            {
+                format!(
+                    "Cloud Portal approval required (?governance_request={req_id}); bare TUI approval cannot authorize"
+                )
+            } else {
+                "Cloud Portal approval required; bare TUI approval cannot authorize".to_string()
+            }
+        } else if self.is_local_webauthn_channel() {
+            "Local WebAuthn approval required: run `decapod govern policy request` to obtain a signed passkey/WebAuthn receipt envelope and attach it (bare TUI approval cannot authorize)".to_string()
+        } else {
+            "Submits receipt only; Decapod/Pincher confirms authoritative state.".to_string()
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1670,7 +1725,8 @@ impl Reducer {
                     .unwrap_or_else(|| "Denied by governance policy".to_string());
                 let policy_ref = event
                     .payload_string("policy_ref")
-                    .or_else(|| event.payload_string("rule"));
+                    .or_else(|| event.payload_string("rule"))
+                    .or_else(|| event.payload_string("code"));
                 projection.denied_actions.push(DeniedAction {
                     event_id: event.event_id.clone(),
                     timestamp: event.source_timestamp.clone(),
@@ -1727,25 +1783,44 @@ impl Reducer {
                 }
                 add_activity(projection, &event, "Todo completed", true);
             }
-            "approval.requested" => {
-                let decision_id = event
-                    .payload_string("decision_id")
-                    .or_else(|| event.payload_string("approval_id"))
-                    .or_else(|| event.payload_string("interlock_id"))
+            "approval.requested" | "decision.requested" => {
+                let nested = event.payload.get("decision");
+                let read_str = |key: &str| -> Option<String> {
+                    nested
+                        .and_then(|d| d.get(key))
+                        .and_then(Value::as_str)
+                        .or_else(|| event.payload.get(key).and_then(Value::as_str))
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                };
+                let decision_id = read_str("decision_id")
+                    .or_else(|| read_str("approval_id"))
+                    .or_else(|| read_str("interlock_id"))
                     .unwrap_or_else(|| event.event_id.clone());
-                let decision_kind = event
-                    .payload_string("decision_kind")
-                    .or_else(|| event.payload_string("kind"))
+                let decision_kind = read_str("decision_kind")
+                    .or_else(|| read_str("kind"))
+                    .or_else(|| read_str("category"))
                     .unwrap_or_else(|| "approval".to_string());
-                let reason = event
-                    .payload_string("reason")
-                    .or_else(|| event.payload_string("prompt"))
+                let reason = read_str("reason")
+                    .or_else(|| read_str("rationale"))
+                    .or_else(|| read_str("prompt"))
+                    .or_else(|| read_str("title"))
                     .unwrap_or_else(|| "Human approval required".to_string());
-                let mut options = event.payload_strings("options");
+                let mut options = extract_decision_options(
+                    nested
+                        .and_then(|d| d.get("options"))
+                        .or_else(|| event.payload.get("options")),
+                );
                 if options.is_empty() {
                     options = vec!["approve".to_string(), "deny".to_string()];
                 }
-                let comment = event.payload_string("comment");
+                let comment = read_str("comment");
+                let consent_channel = read_str("consent_channel");
+                let consent_url = read_str("consent_url");
+                let cloud_request_id = read_str("cloud_request_id");
+                let scope = read_str("scope");
+                let authority_required = read_str("authority_required");
 
                 push_approval(
                     projection,
@@ -1755,7 +1830,7 @@ impl Reducer {
                         source: event.source_type.clone(),
                     },
                 );
-                let canonical_decision_id = event.payload_string("canonical_decision_id");
+                let canonical_decision_id = read_str("canonical_decision_id");
                 upsert_pending_decision(
                     projection,
                     PendingDecision {
@@ -1768,6 +1843,11 @@ impl Reducer {
                         state: DecisionState::Pending,
                         comment,
                         ack_receipt_id: None,
+                        consent_channel,
+                        consent_url,
+                        cloud_request_id,
+                        scope,
+                        authority_required,
                         source: event.source_type.clone(),
                     },
                 );
@@ -3544,6 +3624,29 @@ fn push_approval(projection: &mut IntentProjection, approval: ApprovalReference)
     {
         projection.custody.approvals.push(approval);
     }
+}
+
+fn extract_decision_options(value: Option<&Value>) -> Vec<String> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            item.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    item.get("id")
+                        .or_else(|| item.get("label"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
+        })
+        .collect()
 }
 
 fn upsert_pending_decision(projection: &mut IntentProjection, decision: PendingDecision) {

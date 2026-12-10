@@ -2,6 +2,7 @@ use crate::events::{
     RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
     contains_sensitive_material, normalize_timestamp, now_iso8601, parse_iso8601_unix_seconds,
 };
+pub use crate::pincher_adapter::DecisionSubmissionRequest;
 use crate::pincher_adapter::{
     InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
     ProviderStatusSnapshot, ProviderUpdateRequest, sha256_hex,
@@ -17,6 +18,8 @@ use thiserror::Error;
 
 const MAX_ACK_HISTORY: usize = 128;
 pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 30_000;
+pub const ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED: &str = "LOCAL_AUTHORITY_RECEIPT_REQUIRED";
+pub const ERR_CLOUD_AUTHORITY_UNVERIFIED: &str = "CLOUD_AUTHORITY_UNVERIFIED";
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -143,6 +146,35 @@ impl ActionReceipt {
             self.work_unit_id = correlation.work_unit_id.clone();
         }
         self
+    }
+
+    /// Detects fail-closed Decapod #2294 / Pincher PR #23 authority error codes
+    /// returned when a bare TUI action lacks cryptographic WebAuthn or verified
+    /// Cloud Portal authorization.
+    pub fn authority_error_code(&self) -> Option<&'static str> {
+        if self.message.contains(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED) {
+            Some(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED)
+        } else if self.message.contains(ERR_CLOUD_AUTHORITY_UNVERIFIED) {
+            Some(ERR_CLOUD_AUTHORITY_UNVERIFIED)
+        } else {
+            None
+        }
+    }
+
+    /// Returns explicit fail-closed guidance for unverified authority rejections
+    /// without ever claiming authorization was granted.
+    pub fn fail_closed_authority_guidance(&self) -> Option<String> {
+        match self.authority_error_code()? {
+            ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED => Some(
+                "LOCAL_AUTHORITY_RECEIPT_REQUIRED (fail-closed, not authorized): run `decapod govern policy request` for native local WebAuthn approval and attach the signed receipt envelope."
+                    .to_string(),
+            ),
+            ERR_CLOUD_AUTHORITY_UNVERIFIED => Some(
+                "CLOUD_AUTHORITY_UNVERIFIED (fail-closed, not authorized): complete independent approval in the Cloud Portal URL (`?governance_request=...`) before verifying."
+                    .to_string(),
+            ),
+            _ => None,
+        }
     }
 }
 
@@ -1094,6 +1126,19 @@ pub trait ActionRouter {
         self.decide(repo, run_id, decision_id, action, comment)
             .with_correlation(correlation)
     }
+    #[allow(clippy::too_many_arguments)]
+    fn decide_with_policy_receipt(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        _policy_receipt_envelope: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.decide_correlated(repo, run_id, decision_id, action, comment, correlation)
+    }
     fn send_message_correlated(
         &self,
         repo: &Path,
@@ -1261,6 +1306,27 @@ impl ActionRouter for GuardedActionRouter<'_> {
         comment: Option<&str>,
         correlation: &ActionCorrelation,
     ) -> ActionReceipt {
+        self.decide_with_policy_receipt(
+            repo,
+            run_id,
+            decision_id,
+            action,
+            comment,
+            None,
+            correlation,
+        )
+    }
+
+    fn decide_with_policy_receipt(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        policy_receipt_envelope: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
         let kind = format!("decide.{}", action.as_str());
         if let Err(reason) = enforce_request_mode(self.mode, &kind) {
             return self.rejected_read_only(
@@ -1271,8 +1337,15 @@ impl ActionRouter for GuardedActionRouter<'_> {
                 reason,
             );
         }
-        self.inner
-            .decide_correlated(repo, run_id, decision_id, action, comment, correlation)
+        self.inner.decide_with_policy_receipt(
+            repo,
+            run_id,
+            decision_id,
+            action,
+            comment,
+            policy_receipt_envelope,
+            correlation,
+        )
     }
 
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
@@ -1543,6 +1616,24 @@ impl ActionRouter for ReadOnlyActionRouter {
         decision_id: &str,
         action: DecisionAction,
         _comment: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.unavailable(
+            &format!("decide.{}", action.as_str()),
+            Some(run_id),
+            Some(decision_id),
+            Some(correlation),
+        )
+    }
+
+    fn decide_with_policy_receipt(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        _comment: Option<&str>,
+        _policy_receipt_envelope: Option<&str>,
         correlation: &ActionCorrelation,
     ) -> ActionReceipt {
         self.unavailable(
@@ -1865,11 +1956,18 @@ impl PincherActionRouter {
                     .and_then(|v| v.get("work_unit_id").and_then(Value::as_str))
                     .map(str::to_owned)
                     .or_else(|| correlation.work_unit_id.clone());
-                let msg = parsed
+                let error_code = parsed.as_ref().and_then(|v| {
+                    v.get("code")
+                        .or_else(|| v.pointer("/error/code"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                });
+                let raw_msg = parsed
                     .as_ref()
                     .and_then(|v| {
                         v.get("message")
-                            .or_else(|| v.get("error"))
+                            .or_else(|| v.get("error").and_then(|e| e.get("message").or(Some(e))))
                             .and_then(Value::as_str)
                     })
                     .map(str::to_owned)
@@ -1880,6 +1978,10 @@ impl PincherActionRouter {
                             text.trim().to_string()
                         }
                     });
+                let msg = match error_code {
+                    Some(code) if !raw_msg.contains(code) => format!("{code}: {raw_msg}"),
+                    _ => raw_msg,
+                };
 
                 let state = match status {
                     200..=201 | 204 => ReceiptState::Acknowledged,
@@ -2021,12 +2123,23 @@ impl PincherActionRouter {
                         authoritative: false,
                     }
                 } else {
-                    let msg = if !stderr.is_empty() {
+                    let error_code = parsed.as_ref().and_then(|v| {
+                        v.get("code")
+                            .or_else(|| v.pointer("/error/code"))
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                    });
+                    let raw_msg = if !stderr.is_empty() {
                         stderr
                     } else if !stdout.is_empty() {
                         stdout
                     } else {
                         format!("Pincher CLI exited {:?}", output.status.code())
+                    };
+                    let msg = match error_code {
+                        Some(code) if !raw_msg.contains(code) => format!("{code}: {raw_msg}"),
+                        _ => raw_msg,
                     };
                     ActionReceipt {
                         request_id: remote_req_id,
@@ -2125,6 +2238,27 @@ impl ActionRouter for PincherActionRouter {
         comment: Option<&str>,
         correlation: &ActionCorrelation,
     ) -> ActionReceipt {
+        self.decide_with_policy_receipt(
+            repo,
+            run_id,
+            decision_id,
+            action,
+            comment,
+            None,
+            correlation,
+        )
+    }
+
+    fn decide_with_policy_receipt(
+        &self,
+        repo: &Path,
+        run_id: &str,
+        decision_id: &str,
+        action: DecisionAction,
+        comment: Option<&str>,
+        policy_receipt_envelope: Option<&str>,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
         let action_kind = format!("decide.{}", action.as_str());
         let mut corr = correlation.clone();
         if corr.run_id.is_none() {
@@ -2133,17 +2267,34 @@ impl ActionRouter for PincherActionRouter {
         let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
         corr.request_id = Some(request_id.clone());
 
+        let normalized_receipt = policy_receipt_envelope
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+
         if self.pincher_url.is_some() {
-            let mut body = json!({
-                "repo": repo.to_string_lossy(),
-                "decision_id": decision_id,
-                "action": action.as_str(),
-                "request_id": request_id,
-                "subject_rev": corr.subject_rev,
+            let mut dto = DecisionSubmissionRequest::new(
+                repo.to_string_lossy().into_owned(),
+                decision_id,
+                action.as_str(),
+            )
+            .with_comment(comment)
+            .with_policy_receipt_envelope(normalized_receipt.as_deref());
+            dto.request_id = Some(request_id);
+            dto.subject_rev = corr.subject_rev.clone();
+            dto.intent_id = corr.intent_id.clone();
+            dto.session_id = corr.session_id.clone();
+            dto.work_unit_id = corr.work_unit_id.clone();
+            dto.actor = corr.actor.clone();
+            dto.custody_id = corr.custody_id.clone();
+
+            let body = serde_json::to_value(&dto).unwrap_or_else(|_| {
+                json!({
+                    "repo": repo.to_string_lossy(),
+                    "decision_id": decision_id,
+                    "action": action.as_str(),
+                })
             });
-            if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
-                body["comment"] = json!(c.trim());
-            }
             return self.post_http_correlated(
                 &format!("/v1/runs/{run_id}/decisions"),
                 body,
@@ -2166,6 +2317,10 @@ impl ActionRouter for PincherActionRouter {
         if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
             args.push("--comment".to_string());
             args.push(c.trim().to_string());
+        }
+        if let Some(envelope) = normalized_receipt {
+            args.push("--policy-receipt-envelope".to_string());
+            args.push(envelope);
         }
         args.push("--json".to_string());
         self.run_cli_correlated(&args, &action_kind, Some(decision_id), &corr)

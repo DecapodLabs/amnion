@@ -852,6 +852,87 @@ pub struct InitRepoResponse {
     pub extra: BTreeMap<String, Value>,
 }
 
+/// Request payload forwarded to Pincher `POST /v1/runs/{run_id}/decisions`.
+///
+/// Aligns with Decapod #2294 and Pincher PR #23: carries optional
+/// `policy_receipt_envelope` (omitted when `None`) for independently
+/// authenticated local WebAuthn v2 or Ed25519 v1 policy transition receipts,
+/// and optional `external_decision_id` for verified Cloud Portal decisions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionSubmissionRequest {
+    pub repo: String,
+    pub decision_id: String,
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_unit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_decision_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_receipt_envelope: Option<String>,
+}
+
+impl DecisionSubmissionRequest {
+    pub fn new(
+        repo: impl Into<String>,
+        decision_id: impl Into<String>,
+        action: impl Into<String>,
+    ) -> Self {
+        Self {
+            repo: repo.into(),
+            decision_id: decision_id.into(),
+            action: action.into(),
+            comment: None,
+            request_id: None,
+            subject_rev: None,
+            intent_id: None,
+            session_id: None,
+            work_unit_id: None,
+            actor: None,
+            custody_id: None,
+            external_decision_id: None,
+            policy_receipt_envelope: None,
+        }
+    }
+
+    pub fn with_comment(mut self, comment: Option<&str>) -> Self {
+        self.comment = comment
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        self
+    }
+
+    pub fn with_external_decision_id(mut self, external_decision_id: Option<&str>) -> Self {
+        self.external_decision_id = external_decision_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        self
+    }
+
+    pub fn with_policy_receipt_envelope(mut self, policy_receipt_envelope: Option<&str>) -> Self {
+        self.policy_receipt_envelope = policy_receipt_envelope
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        self
+    }
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PincherClientError {
     #[error("Pincher HTTP endpoint is not configured")]
@@ -997,6 +1078,33 @@ impl PincherClient {
         serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
     }
 
+    /// Pass-through decision submission (`POST /v1/runs/{run_id}/decisions`).
+    ///
+    /// Serializes `DecisionSubmissionRequest` verbatim (omitting
+    /// `policy_receipt_envelope` when `None`) and preserves fail-closed
+    /// `LOCAL_AUTHORITY_RECEIPT_REQUIRED` / `CLOUD_AUTHORITY_UNVERIFIED`
+    /// error codes on HTTP rejection.
+    pub fn submit_decision(
+        &self,
+        run_id: &str,
+        request: &DecisionSubmissionRequest,
+    ) -> Result<Value, PincherClientError> {
+        if self.base_url.trim().is_empty() {
+            return Err(PincherClientError::NotConfigured);
+        }
+        let trimmed_run = run_id.trim();
+        if trimmed_run.is_empty() {
+            return Err(PincherClientError::InvalidInput(
+                "run_id must be non-empty".to_string(),
+            ));
+        }
+        let url = format!("{}/v1/runs/{trimmed_run}/decisions", self.base_url);
+        let body = serde_json::to_value(request)
+            .map_err(|err| PincherClientError::InvalidInput(err.to_string()))?;
+        let text = self.post_json(&url, &body)?;
+        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
+    }
+
     fn post_json(&self, url: &str, body: &Value) -> Result<String, PincherClientError> {
         let agent = self.build_agent();
         let mut req = agent.post(url);
@@ -1059,7 +1167,14 @@ fn classify_http_error(status: u16, body: &str) -> PincherClientError {
         429 => Some(ProviderErrorDisposition::RateLimited),
         _ => None,
     });
-    let message = parsed
+    let error_code = parsed.as_ref().and_then(|v| {
+        v.get("code")
+            .or_else(|| v.pointer("/error/code"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    });
+    let raw_message = parsed
         .as_ref()
         .and_then(|v| {
             v.get("message")
@@ -1074,6 +1189,10 @@ fn classify_http_error(status: u16, body: &str) -> PincherClientError {
                 body.trim().to_string()
             }
         });
+    let message = match error_code {
+        Some(code) if !raw_message.contains(code) => format!("{code}: {raw_message}"),
+        _ => raw_message,
+    };
     PincherClientError::HttpStatus {
         status,
         disposition,
@@ -1173,5 +1292,69 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn decision_submission_dto_omits_none_policy_receipt_envelope_and_serializes_some() {
+        let without_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
+            .with_comment(Some("verified"))
+            .with_policy_receipt_envelope(None);
+        let json_without = serde_json::to_value(&without_receipt).expect("serialize without");
+        assert!(
+            json_without.get("policy_receipt_envelope").is_none(),
+            "policy_receipt_envelope must be omitted when None"
+        );
+        assert_eq!(json_without["decision_id"], "dec-1");
+        assert_eq!(json_without["action"], "approve");
+        assert_eq!(json_without["comment"], "verified");
+
+        let blank_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
+            .with_policy_receipt_envelope(Some("   "));
+        let json_blank = serde_json::to_value(&blank_receipt).expect("serialize blank");
+        assert!(
+            json_blank.get("policy_receipt_envelope").is_none(),
+            "whitespace-only policy_receipt_envelope must normalize to None and be omitted"
+        );
+
+        let envelope = r#"{"schema_version":2,"kind":"webauthn","signature":"abc"}"#;
+        let with_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
+            .with_policy_receipt_envelope(Some(envelope));
+        let json_with = serde_json::to_value(&with_receipt).expect("serialize with");
+        assert_eq!(json_with["policy_receipt_envelope"], envelope);
+    }
+
+    #[test]
+    fn classify_http_error_preserves_fail_closed_authority_error_codes() {
+        let local_err = classify_http_error(
+            403,
+            r#"{"code":"LOCAL_AUTHORITY_RECEIPT_REQUIRED","error":"missing signed receipt","status":403}"#,
+        );
+        match local_err {
+            PincherClientError::HttpStatus {
+                status,
+                disposition,
+                message,
+            } => {
+                assert_eq!(status, 403);
+                assert_eq!(disposition, Some(ProviderErrorDisposition::AuthRequired));
+                assert!(message.contains("LOCAL_AUTHORITY_RECEIPT_REQUIRED"));
+                assert!(message.contains("missing signed receipt"));
+            }
+            other => panic!("unexpected error variant: {other:?}"),
+        }
+
+        let cloud_err = classify_http_error(
+            403,
+            r#"{"code":"CLOUD_AUTHORITY_UNVERIFIED","error":"CLOUD_AUTHORITY_UNVERIFIED: no verified Cloud decision","status":403}"#,
+        );
+        match cloud_err {
+            PincherClientError::HttpStatus {
+                status, message, ..
+            } => {
+                assert_eq!(status, 403);
+                assert!(message.contains("CLOUD_AUTHORITY_UNVERIFIED"));
+            }
+            other => panic!("unexpected error variant: {other:?}"),
+        }
     }
 }

@@ -23,8 +23,8 @@ flowchart LR
 1. `src/main.rs` parses CLI flags (`--repo`, `--pincher-bin`, `--pincher-url`, `--events-dir`, `--decapod-bin`, `--fixture`, `--monochrome`, `--json`, `--version`).
 2. `src/pincher_adapter.rs` loads and incrementally tails `pincher.host.v1` events with sequence-cursor deduplication and explicit freshness states.
 3. `src/decapod_enrichment.rs` queries read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` fallback to attach authoritative `SourceType::Decapod` evidence.
-4. `src/projection.rs` (`Reducer` / `ProjectionEngine`) reduces all events deterministically into `ProjectionState` and `IntentProjection`, parses Pincher/Decapod receipt payloads (`action.receipt.ack`, `decision.receipt`, `approval.granted`/`denied`, `handoff.accepted`/`rejected`), verifies them against `ProjectionState.ack_ledger`, and never allows non-Decapod events to assert authoritative readiness or bypass open approval gates.
-5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection), dispatch keyboard-confirmed human decisions (`ConfirmDecision`, `ConfirmCancel`, `ConfirmPause`, `ConfirmHandoff`, `ResumeRun`) through `src/actions.rs` (`ActionRouter` / `GuardedActionRouter` / `PincherActionRouter`) with full `ActionCorrelation`, register `PendingActionRequest` entries into `ack_ledger` via `App::handle_key_with_router_and_reducer`, and periodically expire timed-out waits (`expire_timed_out_actions`) in `src/main.rs` without ever optimistically mutating projected governance state.
+4. `src/projection.rs` (`Reducer` / `ProjectionEngine`) reduces all events deterministically into `ProjectionState` and `IntentProjection`, extracts `PendingDecision` authorization channel metadata (`consent_channel`, `consent_url`, `cloud_request_id`, `scope`, `authority_required`) from both flat and Pincher-nested `payload.decision` envelopes (`approval.requested` / `decision.requested`), parses Pincher/Decapod receipt payloads (`action.receipt.ack`, `decision.receipt`, `approval.granted`/`denied`, `handoff.accepted`/`rejected`), verifies them against `ProjectionState.ack_ledger`, and never allows non-Decapod events to assert authoritative readiness or bypass open approval gates.
+5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection), dispatch keyboard-confirmed human decisions (`ConfirmDecision` with optional `policy_receipt_envelope`, `ConfirmCancel`, `ConfirmPause`, `ConfirmHandoff`, `ResumeRun`) through `src/actions.rs` (`ActionRouter::decide_with_policy_receipt`, `GuardedActionRouter`, `PincherActionRouter`) and `DecisionSubmissionRequest` (`src/pincher_adapter.rs`) with full `ActionCorrelation`, keep `ConfirmDecision` open with explicit fail-closed guidance on `LOCAL_AUTHORITY_RECEIPT_REQUIRED` / `CLOUD_AUTHORITY_UNVERIFIED` rejections, register `PendingActionRequest` entries into `ack_ledger` via `App::handle_key_with_router_and_reducer`, and periodically expire timed-out waits (`expire_timed_out_actions`) in `src/main.rs` without ever optimistically mutating projected governance state.
 
 ## Concurrency and Runtime Model
 - Single-process synchronous foreground event loop (250ms poll tick in TUI mode; one-shot exit in `--json` mode). Zero background daemons or orphaned child processes on quit.
@@ -65,7 +65,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `bf2aefab804cd11b670b70d02fc6ef2a6d21bacec42056927f3ab23fe8a52b40`
+- Repository signal fingerprint: `7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
