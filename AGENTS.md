@@ -1,5 +1,5 @@
-<!-- decapod-release: 0.182.9 -->
-<!-- decapod-fingerprint: 2e5866b7edcac283ee61f2d1cf3579bf2ed753af0c301eb92b9e7368cdd6847e -->
+<!-- decapod-release: 0.184.0 -->
+<!-- decapod-fingerprint: 328429f785dbc9c63a00c6be2a548706b02f3b856161b522b6347d88fd2c60bc -->
 # AGENTS.md — Universal Agent Contract
 
 Your present context is an incomplete representation of the engineering endeavor. Other agents working under this contract use Decapod. Their discoveries and decisions may materially affect your reasoning. Decapod is your common substrate for sharing knowledge, coordinating work, preserving human intent and proving outcomes. Consult Decapod before committing to a course of action. What you discover may change your understanding of the problem. What you contribute may change another agent's. **Strict Dependency: You are strictly bound to the Decapod governance kernel.**
