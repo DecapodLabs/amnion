@@ -1,54 +1,63 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "ce767afe117df4e799b49f5218d6bff3b9eabeff",
-    "release": "v0.3.1"
+    "accepted_commit": "0d6967c206a08fd862f6e7e6639b5c7ce1c58df3"
   },
   "change": {
-    "id": "change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
-    "base_commit": "ce767afe117df4e799b49f5218d6bff3b9eabeff",
+    "id": "change_01M9H1AZTKT6VB7K8QQHNKNBYT",
+    "base_commit": "0d6967c206a08fd862f6e7e6639b5c7ce1c58df3",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-consent-channel-and-fail-closed-modal": {
-      "statement": "Amnion projects consent_channel and consent_url (?governance_request= for cloud_portal vs local/local_webauthn with decapod govern policy request guidance) and displays fail-closed LOCAL_AUTHORITY_RECEIPT_REQUIRED and CLOUD_AUTHORITY_UNVERIFIED rejections in ConfirmDecision without mutating projections or claiming unverified authorization.",
-      "falsifier": "TUI modal omits consent_channel/consent_url/WebAuthn guidance, closes silently on 403 authority rejection, claims authorization, or mutates WaitingApproval state without canonical Decapod receipts.",
+    "claim-decapod-v0184-living-specs": {
+      "statement": "Living specs (.decapod/managed/specs/INTENT.md, ARCHITECTURE.md, INTERFACES.md, README.md), manifest, managed Dockerfile pin, and agent entrypoints (AGENTS.md, CLAUDE.md, CODEX.md, GEMINI.md) are refreshed for Amnion v0.3.2 and Decapod v0.184.0 with material authored prose updates and verified single-file Decapod-Checkpoint trailers.",
+      "falsifier": "Living specs only refresh fingerprints without material v0.3.2 prose, entrypoints/Dockerfile do not reflect Decapod v0.184.0, or verify-checkpoints/decapod validate fails.",
       "status": "supported",
       "proof_refs": [
-        "cargo test: human_action_routing::fail_closed_local_and_cloud_authority_rejections_keep_modal_open_and_unverified",
-        "cargo test: human_action_routing::projection_and_tui_render_cloud_portal_and_local_webauthn_consent_channels",
-        "cargo test: pincher_adapter::tests::classify_http_error_preserves_fail_closed_authority_error_codes"
+        "decapod govern artifacts verify-checkpoints --base-branch origin/main: status=ok",
+        "decapod rpc --op specs.refresh: repo_signal_fingerprint=0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9"
       ]
     },
-    "claim-dto-policy-receipt-envelope": {
-      "statement": "Amnion DecisionSubmissionRequest and PincherActionRouter::decide_with_policy_receipt serialize optional policy_receipt_envelope (omitted when None) to POST /v1/runs/{run_id}/decisions while keeping ActionReceipt.authoritative == false.",
-      "falsifier": "JSON payload includes policy_receipt_envelope when None, omits it when Some, or sets ActionReceipt.authoritative to true.",
+    "claim-release-v032-version-bump": {
+      "statement": "Amnion package version is bumped from 0.3.1 to 0.3.2 in Cargo.toml and Cargo.lock with zero dependency changes, shipping PR #14 Decapod #2294 policy receipt routing while passing cargo fmt, clippy, and all locked tests.",
+      "falsifier": "Cargo.toml or Cargo.lock version is not 0.3.2, any dependency changes unexpectedly, or cargo fmt/clippy/test --locked fails.",
       "status": "supported",
       "proof_refs": [
-        "cargo test: human_action_routing::decision_submission_dto_and_router_forward_optional_policy_receipt_envelope",
-        "cargo test: pincher_adapter::tests::decision_submission_dto_omits_none_policy_receipt_envelope_and_serializes_some"
+        "cargo clippy --all-targets --all-features -- -D warnings: passed (0 warnings)",
+        "cargo fmt --check: passed",
+        "cargo test --locked: 70 passed, 0 failed (36 unit, 15 contextual_interaction, 10 human_action_routing, 9 projection_replay)"
       ]
     }
   },
   "checkpoints": [
     {
       "id": "cp-00-init",
-      "summary": "chore(governance): initialize plan and claims for Decapod #2294 auth contract alignment",
-      "input_digest": "sha256:3be2c0cce5bcb5c7514bb5866cf225108398194f46d85d27fe5cf6882511dadf"
+      "summary": "chore(governance): initialize plan and claims for Amnion v0.3.2 release",
+      "input_digest": "sha256:bc7233ec063dbdf0fe6d9ab0f32655f829e79ce744415c897d486dca1bfad291"
     },
     {
-      "id": "cp-22-governance-final",
-      "summary": "chore(governance): record canonical spec reviews, supported claims, trajectory, and final checkpoint for Decapod #2294",
-      "input_digest": "sha256:019139bbeb788e662df3898192f7654f8201ce7475b73de0835d3de6dbf9e96d",
+      "id": "cp-17-governance-final",
+      "summary": "chore(governance): record canonical spec reviews, supported claims, trajectory, and final checkpoint for Amnion v0.3.2",
+      "input_digest": "sha256:15f2017660979693e91ed94591f191a55431cadc8fc17ec5f56a69c27933d3b4",
       "proof_refs": [
         "cargo clippy --all-targets --all-features -- -D warnings: passed",
         "cargo fmt --check: passed",
-        "cargo test: 70 passed, 0 failed"
+        "cargo test --locked: 70 passed, 0 failed"
+      ]
+    },
+    {
+      "id": "cp-21-governance-rebind",
+      "summary": "chore(specs): bind canonical spec reviews to final v0.3.2 diff fingerprint",
+      "input_digest": "sha256:8a30734411345cb32b51411067a57cef76979ed73dfe6acddaaf67401fd93ea5",
+      "proof_refs": [
+        "cargo clippy --all-targets --all-features -- -D warnings: passed",
+        "cargo fmt --check: passed",
+        "cargo test --locked: 70 passed, 0 failed"
       ]
     }
   ],
   "intents": {
-    "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH": {
+    "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -58,14 +67,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
+      "id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Align Amnion with Decapod #2294 and Pincher PR #23 WebAuthn + Cloud policy receipt-consumption contracts",
-      "refined_intent": "Align Amnion with Decapod #2294 and Pincher PR #23 WebAuthn + Cloud policy receipt-consumption contracts",
+      "raw_intent": "Prepare, validate, merge, and publish governed Amnion v0.3.2 release (Decapod #2294 policy receipt alignment + Decapod v0.184.0 baseline)",
+      "refined_intent": "Prepare, validate, merge, and publish governed Amnion v0.3.2 release (Decapod #2294 policy receipt alignment + Decapod v0.184.0 baseline)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -78,7 +87,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Align Amnion with Decapod #2294 and Pincher PR #23 WebAuthn + Cloud policy receipt-consumption contracts",
+      "intent": "Prepare, validate, merge, and publish governed Amnion v0.3.2 release (Decapod #2294 policy receipt alignment + Decapod v0.184.0 baseline)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -88,51 +97,51 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented PendingDecision consent metadata extraction, DecisionSubmissionRequest policy_receipt_envelope forwarding, and fail-closed ConfirmDecision retention.",
-          "reviewed_code_fingerprint": "7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e",
-          "reviewed_diff_fingerprint": "7498990fb47792d0c86d1ce590733c75a46689d8480e1e27fdf146474929d46e",
-          "spec_material_hash": "6e3d5aa06c819ab33eff7d59ed49b9cfc8c9b1fd652ba89e0749c72156af5f43"
+          "reason": "Updated crate version to v0.3.2 and documented Decapod v0.184.0 governance baseline with zero dependency changes.",
+          "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
+          "spec_material_hash": "3481a4f0560c5eba4cf8bcf5a6452b1107265cecfee7c1918b093df8f8b8059f"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented DecisionSubmissionRequest DTO schema, Tab receipt envelope editing, cloud_portal vs local_webauthn display contracts, and 403 authority error code preservation.",
-          "reviewed_code_fingerprint": "7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e",
-          "reviewed_diff_fingerprint": "7498990fb47792d0c86d1ce590733c75a46689d8480e1e27fdf146474929d46e",
-          "spec_material_hash": "9ed946e561d3de3a90135eb9dc09f5a15adf4ff11f76b38e716aca16eebb14ce"
+          "reason": "Updated CLI --version contract to 0.3.2 shipping PR #14 Decapod #2294 policy receipt routing under Decapod v0.184.0.",
+          "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
+          "spec_material_hash": "7ddd8cbdb4f6fddce5ad25f2d18d730af012992a5ee36a21a197e050adf1017e"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Only generated codebase attestation fingerprint refreshed; foreground daemonless runtime operations remain unchanged.",
-          "reviewed_code_fingerprint": "7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e",
-          "reviewed_diff_fingerprint": "7498990fb47792d0c86d1ce590733c75a46689d8480e1e27fdf146474929d46e",
+          "reason": "Foreground lifecycle and distribution contracts unchanged in v0.3.2 self-version bump; codebase attestation refreshed.",
+          "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "51c285b25127ef00d9bd0d4a06e39291c5236e2a49923e68593dbe4008b87d1b"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented fail-closed LOCAL_AUTHORITY_RECEIPT_REQUIRED and CLOUD_AUTHORITY_UNVERIFIED boundaries preventing bare TUI clicks from claiming cryptographic authority.",
-          "reviewed_code_fingerprint": "7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e",
-          "reviewed_diff_fingerprint": "7498990fb47792d0c86d1ce590733c75a46689d8480e1e27fdf146474929d46e",
+          "reason": "Fail-closed WebAuthn/Cloud authority and sanitization boundaries already updated in PR #14 and unchanged in v0.3.2 version bump; codebase attestation refreshed.",
+          "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "e9bdb1da8b20f59d67d200a3fbe7a566259ca15d88232a4c690903832a7d6eee"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Align Amnion with Decapod #2294 and Pincher PR #23 WebAuthn + Cloud policy receipt-consumption contracts",
+      "title": "Prepare, validate, merge, and publish governed Amnion v0.3.2 release (Decapod #2294 policy receipt alignment + Decapod v0.184.0 baseline)",
       "todo_ids": [
-        "secu_01m9fv02f789kpbd"
+        "code_01m9h18ftwp2r9eb"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796902500Z"
+      "updated_at": "1796942387Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:7e193bd7a9d1cf675ab6c52e81165217d35cbab1003c2593aad75069117eb3ec",
+      "artifact_hash": "sha256:611fb7087c03f201104cff8bf50b2ccdef1cec3918175ca29fe5c876dc031897",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -152,20 +161,20 @@
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
+            "intent_id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
+            "intent_id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01M9FV2QCH3ZT00MGW3GQH3CBQ",
+            "detail": "trajectory:branch_01M9H1AZY8DEHSQ0XWANWYWM1R",
             "event_id": "event:4",
-            "intent_id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
+            "intent_id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -174,35 +183,40 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01M9FV2QCH3ZT00MGW3GQH3CBQ": {
+          "branch_01M9H1AZY8DEHSQ0XWANWYWM1R": {
             "evidence_only": true,
-            "id": "branch_01M9FV2QCH3ZT00MGW3GQH3CBQ",
-            "intent_id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
+            "id": "branch_01M9H1AZY8DEHSQ0XWANWYWM1R",
+            "intent_id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
             "steps": [
               {
                 "action": "verification",
                 "command": "cargo fmt --check",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/actions.rs",
-                  "src/app.rs",
-                  "src/projection.rs",
-                  "src/pincher_adapter.rs",
-                  "src/ui.rs",
-                  "src/lib.rs",
-                  "tests/human_action_routing.rs",
-                  "src/pincher_adapter.rs",
-                  "src/actions.rs",
-                  "src/projection.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/lib.rs",
-                  "tests/human_action_routing.rs",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  ".decapod/config.toml",
                   ".decapod/managed/specs/INTENT.md",
                   ".decapod/managed/specs/ARCHITECTURE.md",
                   ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/README.md",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/README.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
                   ".decapod/managed/specs/SECURITY.md",
-                  "cargo fmt --check passed; cargo clippy --all-targets --all-features -- -D warnings passed with 0 warnings; cargo test passed (70/70 tests: 36 unit, 15 contextual_interaction, 10 human_action_routing, 9 projection_replay)"
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  ".decapod/managed/.manifest.json",
+                  ".decapod/managed/Dockerfile.decapod",
+                  "AGENTS.md",
+                  "CLAUDE.md",
+                  "CODEX.md",
+                  "GEMINI.md",
+                  "cargo fmt --check passed; cargo clippy --all-targets --all-features -- -D warnings passed (0 warnings); cargo test --locked passed (70/70: 36 unit, 15 contextual_interaction, 10 human_action_routing, 9 projection_replay)"
                 ],
                 "proof_refs": [
                   "cargo-fmt",
@@ -222,48 +236,53 @@
       "declared_commands": [
         "cargo clippy --all-targets --all-features -- -D warnings",
         "cargo fmt --check",
-        "cargo test",
+        "cargo test --locked",
         "decapod govern artifacts verify-checkpoints --base-branch origin/main",
         "decapod rpc --op specs.refresh"
       ],
       "destination": "pull request",
       "evidence": [
-        "cargo fmt --check passed; cargo clippy --all-targets --all-features -- -D warnings passed with 0 warnings; cargo test passed (70/70 tests: 36 unit, 15 contextual_interaction, 10 human_action_routing, 9 projection_replay)"
+        "cargo fmt --check passed; cargo clippy --all-targets --all-features -- -D warnings passed (0 warnings); cargo test --locked passed (70/70: 36 unit, 15 contextual_interaction, 10 human_action_routing, 9 projection_replay)"
       ],
       "inspected_files": [
-        "src/actions.rs",
-        "src/app.rs",
-        "src/lib.rs",
-        "src/pincher_adapter.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "tests/human_action_routing.rs"
-      ],
-      "intent_id": "intent:change_01M9FV2Q8B2PREV4S9JHNQZ5HH",
-      "modified_files": [
+        ".decapod/config.toml",
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/README.md",
+        "Cargo.lock",
+        "Cargo.toml"
+      ],
+      "intent_id": "intent:change_01M9H1AZTKT6VB7K8QQHNKNBYT",
+      "modified_files": [
+        ".decapod/managed/.manifest.json",
+        ".decapod/managed/Dockerfile.decapod",
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
-        "src/actions.rs",
-        "src/app.rs",
-        "src/lib.rs",
-        "src/pincher_adapter.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "tests/human_action_routing.rs"
+        ".decapod/managed/specs/SEMANTICS.md",
+        ".decapod/managed/specs/VALIDATION.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CODEX.md",
+        "Cargo.lock",
+        "Cargo.toml",
+        "GEMINI.md"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks",
-        "Run decapod validate and push isolated branch to origin"
+        "Run decapod validate and push isolated release branch to origin"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9FV2QCH3ZT00MGW3GQH3CBQ",
+      "run_id": "branch_01M9H1AZY8DEHSQ0XWANWYWM1R",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "secu_01m9fv02f789kpbd",
+      "task_id": "code_01m9h18ftwp2r9eb",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

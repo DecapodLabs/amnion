@@ -1,6 +1,6 @@
 # Amnion Living Specifications
 
-Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher (`v0.3.1`), routing correlated receipt-backed human decisions without local governance mutation.
+Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher (`v0.3.2`, shipping Decapod `#2294` policy receipt routing under Decapod `v0.184.0`), routing correlated receipt-backed human decisions without local governance mutation.
 
 - [INTENT.md](./INTENT.md): Product purpose, boundaries, non-goals, and acceptance criteria.
 - [ARCHITECTURE.md](./ARCHITECTURE.md): Crate topology, reducer architecture, and module ownership.
@@ -32,7 +32,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `7387bd6730e5c170c1bb49ea0b0df795b1738e21ac105c3add833400ef77998e`
+- Repository signal fingerprint: `0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
