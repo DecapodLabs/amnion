@@ -1,4 +1,7 @@
-use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
+use crate::actions::{
+    ActionOperation, ERR_CLOUD_AUTHORITY_UNVERIFIED, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
+    PendingAckLifecycle, ReceiptState,
+};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::events::RequestMode;
 use crate::projection::{Attention, AttentionCategory, AuthoritativeProofState, IntentProjection};
@@ -609,6 +612,29 @@ fn build_summary_tab(
                     sanitize(&dec.reason),
                 )));
             }
+            if let Some(channel) = dec.consent_channel.as_deref() {
+                if dec.is_cloud_portal() {
+                    lines.push(Line::from(format!(
+                        "    consent_channel={} (independent Cloud approval required)",
+                        sanitize(channel),
+                    )));
+                    if let Some(url) = dec.consent_url.as_deref() {
+                        lines.push(Line::from(format!("    consent_url={}", sanitize(url))));
+                    }
+                } else if dec.is_local_webauthn_channel() {
+                    lines.push(Line::from(format!(
+                        "    consent_channel={} — WebAuthn receipt required via `decapod govern policy request`",
+                        sanitize(channel),
+                    )));
+                } else {
+                    lines.push(Line::from(format!(
+                        "    consent_channel={}",
+                        sanitize(channel),
+                    )));
+                }
+            } else if let Some(url) = dec.consent_url.as_deref() {
+                lines.push(Line::from(format!("    consent_url={}", sanitize(url))));
+            }
         }
     }
 
@@ -1202,8 +1228,20 @@ fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
 }
 
 fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
-    let modal_width = area.width.saturating_sub(4).clamp(24, 68).min(area.width);
-    let modal_height = area.height.saturating_sub(2).clamp(6, 10).min(area.height);
+    let (max_w, max_h) = match &app.input_mode {
+        InputMode::ConfirmDecision { .. } => (96, 16),
+        _ => (68, 10),
+    };
+    let modal_width = area
+        .width
+        .saturating_sub(4)
+        .clamp(24, max_w)
+        .min(area.width);
+    let modal_height = area
+        .height
+        .saturating_sub(2)
+        .clamp(6, max_h)
+        .min(area.height);
     let x = area.x + area.width.saturating_sub(modal_width) / 2;
     let y = area.y + area.height.saturating_sub(modal_height) / 2;
     let popup = Rect::new(x, y, modal_width, modal_height);
@@ -1257,20 +1295,90 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
             run_id,
             action,
             comment,
-        } => (
-            " Confirm Human Decision ",
-            vec![
-                Line::from(format!(
-                    "Action: {}   Decision: {}   Run: {}",
-                    action.as_str().to_uppercase(),
-                    sanitize(decision_id),
-                    sanitize(run_id),
-                )),
-                Line::from(format!("Optional comment: {}_", sanitize(comment))),
-                Line::from("Note: submits receipt only; Decapod/Pincher confirms truth."),
-                Line::from("Enter: submit   Esc: cancel"),
-            ],
-        ),
+            consent_channel,
+            consent_url,
+            policy_receipt_envelope,
+            editing_receipt,
+            last_error,
+        } => {
+            let comment_prefix = if *editing_receipt { "  " } else { "> " };
+            let receipt_prefix = if *editing_receipt { "> " } else { "  " };
+            let mut lines = vec![Line::from(format!(
+                "Action: {}   Decision: {}   Run: {}",
+                action.as_str().to_uppercase(),
+                sanitize(decision_id),
+                sanitize(run_id),
+            ))];
+            match consent_channel.as_deref() {
+                Some("cloud_portal") => {
+                    lines.push(Line::from(Span::styled(
+                        "Consent channel: cloud_portal (Cloud Portal approval required)",
+                        palette.attention(),
+                    )));
+                    if let Some(url) = consent_url.as_deref() {
+                        lines.push(Line::from(format!("Portal URL: {}", sanitize(url))));
+                    }
+                    lines.push(Line::from(
+                        "Bare TUI approval cannot authorize; approve via Cloud Portal URL first.",
+                    ));
+                }
+                Some(ch @ ("local" | "local_webauthn")) => {
+                    lines.push(Line::from(Span::styled(
+                        format!(
+                            "Consent channel: {} (native local WebAuthn required)",
+                            sanitize(ch)
+                        ),
+                        palette.attention(),
+                    )));
+                    lines.push(Line::from(
+                        "Run `decapod govern policy request` for WebAuthn approval and attach receipt envelope.",
+                    ));
+                }
+                Some(other) => {
+                    lines.push(Line::from(format!("Consent channel: {}", sanitize(other))));
+                    lines.push(Line::from(
+                        "Note: submits receipt only; Decapod/Pincher confirms truth.",
+                    ));
+                }
+                None => {
+                    lines.push(Line::from(
+                        "Note: submits receipt only; Decapod/Pincher confirms truth.",
+                    ));
+                }
+            }
+            lines.push(Line::from(format!(
+                "{comment_prefix}Optional comment: {}{}",
+                sanitize(comment),
+                if *editing_receipt { "" } else { "_" },
+            )));
+            lines.push(Line::from(format!(
+                "{receipt_prefix}Policy receipt envelope (optional): {}{}",
+                sanitize(policy_receipt_envelope),
+                if *editing_receipt { "_" } else { "" },
+            )));
+            if let Some(err) = last_error.as_deref() {
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "Fail-closed (unverified, NOT authorized): {}",
+                        sanitize(err)
+                    ),
+                    palette.receipt(ReceiptState::Rejected),
+                )));
+                if err.contains(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED) {
+                    lines.push(Line::from(
+                        "Action needed: run `decapod govern policy request` and attach signed WebAuthn receipt.",
+                    ));
+                } else if err.contains(ERR_CLOUD_AUTHORITY_UNVERIFIED) {
+                    lines.push(Line::from(
+                        "Action needed: approve in Cloud Portal (`?governance_request=...`) before verifying.",
+                    ));
+                }
+            }
+            lines.push(Line::from(
+                "Tab: switch field   Enter: submit   Esc: cancel",
+            ));
+            (" Confirm Human Decision ", lines)
+        }
         InputMode::ReplyMessage {
             run_id,
             decision_id,
