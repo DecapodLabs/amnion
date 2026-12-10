@@ -1,8 +1,9 @@
 use amnion::actions::{
     ActionAckStatus, ActionCorrelation, ActionOperation, ActionReceipt, ActionReceiptAck,
-    ActionRouter, DecisionAction, GuardedActionRouter, PendingAckLifecycle, PendingActionRequest,
-    PincherActionRouter, ReadOnlyActionRouter, ReceiptAckOutcome, ReceiptAckRejection,
-    ReceiptState,
+    ActionRouter, DecisionAction, DecisionSubmissionRequest, ERR_CLOUD_AUTHORITY_UNVERIFIED,
+    ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED, GuardedActionRouter, PendingAckLifecycle,
+    PendingActionRequest, PincherActionRouter, ReadOnlyActionRouter, ReceiptAckOutcome,
+    ReceiptAckRejection, ReceiptState,
 };
 use amnion::app::{App, DetailTab, InputMode, Verbosity};
 use amnion::events::{RequestMode, SourceEvent, SourceFreshness, SourceType, now_iso8601};
@@ -1280,4 +1281,430 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
     assert_eq!(handoff.state, "rejected");
     assert!(handoff.authoritative);
     assert_eq!(proj_after.attention, Attention::HandoffDecision);
+}
+
+fn render_screen_text(app: &App, width: u16, height: u16) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal.draw(|frame| ui::draw(frame, app)).expect("draw");
+    let buf = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..height {
+        for x in 0..width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn decision_submission_dto_and_router_forward_optional_policy_receipt_envelope() {
+    let without = DecisionSubmissionRequest::new("/tmp/repo", "dec-2294", "approve");
+    let raw_without = serde_json::to_value(&without).expect("serialize without");
+    assert!(
+        raw_without.get("policy_receipt_envelope").is_none(),
+        "policy_receipt_envelope must be omitted when None"
+    );
+
+    let envelope = r#"{"schema_version":2,"kind":"local_webauthn","assertion":"sig-2294"}"#;
+    let with_env = DecisionSubmissionRequest::new("/tmp/repo", "dec-2294", "approve")
+        .with_policy_receipt_envelope(Some(envelope));
+    let raw_with = serde_json::to_value(&with_env).expect("serialize with");
+    assert_eq!(raw_with["policy_receipt_envelope"], envelope);
+
+    let server = spawn_scripted_http_server(vec![
+        (
+            202,
+            r#"{"request_id":"req-bare","message":"queued without envelope"}"#.to_string(),
+        ),
+        (
+            202,
+            r#"{"request_id":"req-webauthn","message":"queued with webauthn receipt"}"#.to_string(),
+        ),
+    ]);
+
+    let router = PincherActionRouter::new(None, Some(server.base_url.clone()), None);
+    let corr_bare = ActionCorrelation {
+        intent_id: Some("intent/2294".to_string()),
+        run_id: Some("run-2294".to_string()),
+        request_id: Some("req-bare".to_string()),
+        subject_rev: Some("sha-2294".to_string()),
+        ..ActionCorrelation::default()
+    };
+    let receipt_bare = router.decide_with_policy_receipt(
+        Path::new("/tmp/repo"),
+        "run-2294",
+        "dec-2294",
+        DecisionAction::Approve,
+        Some("bare attempt"),
+        None,
+        &corr_bare,
+    );
+    assert_eq!(receipt_bare.state, ReceiptState::Requested);
+    assert!(!receipt_bare.authoritative);
+
+    let corr_signed = ActionCorrelation {
+        request_id: Some("req-webauthn".to_string()),
+        ..corr_bare
+    };
+    let receipt_signed = router.decide_with_policy_receipt(
+        Path::new("/tmp/repo"),
+        "run-2294",
+        "dec-2294",
+        DecisionAction::Approve,
+        Some("signed webauthn"),
+        Some(envelope),
+        &corr_signed,
+    );
+    assert_eq!(receipt_signed.state, ReceiptState::Requested);
+    assert!(!receipt_signed.authoritative);
+
+    server.handle.join().expect("server thread");
+
+    let reqs = server.captured.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].path, "/v1/runs/run-2294/decisions");
+    let body0: Value = serde_json::from_str(&reqs[0].body).expect("body0 json");
+    assert!(
+        body0.get("policy_receipt_envelope").is_none(),
+        "HTTP body must omit policy_receipt_envelope when None"
+    );
+    assert_eq!(body0["decision_id"], "dec-2294");
+    assert_eq!(body0["action"], "approve");
+
+    let body1: Value = serde_json::from_str(&reqs[1].body).expect("body1 json");
+    assert_eq!(body1["policy_receipt_envelope"], envelope);
+    assert_eq!(body1["decision_id"], "dec-2294");
+    assert_eq!(body1["action"], "approve");
+}
+
+#[test]
+fn projection_and_tui_render_cloud_portal_and_local_webauthn_consent_channels() {
+    // 1. Cloud portal decision (nested Pincher `payload.decision` format with `?governance_request=` URL).
+    let cloud_url =
+        "https://portal.decapod.test/?governance_request=gov-2294&project_id=DecapodLabs%2Famnion";
+    let cloud_events = vec![
+        SourceEvent::new(
+            "ev-c1",
+            "intent.created",
+            "2026-12-10T10:00:00Z",
+            SourceType::Pincher,
+            "intent/cloud-2294",
+        )
+        .with_run("run-cloud-2294")
+        .with_payload(json!({"title": "Cloud proof contract transition"})),
+        SourceEvent::new(
+            "ev-c2",
+            "approval.requested",
+            "2026-12-10T10:00:01Z",
+            SourceType::Decapod,
+            "intent/cloud-2294",
+        )
+        .with_run("run-cloud-2294")
+        .with_payload(json!({
+            "decision": {
+                "decision_id": "dec-cloud-2294",
+                "category": "repository_contract_transition",
+                "rationale": "Cloud Portal authorization required for proof contract transition",
+                "options": [
+                    {"id": "approve", "label": "Verify Cloud approval & resume"},
+                    {"id": "deny", "label": "Reject transition"}
+                ],
+                "scope": "repo.pr-readiness.v1",
+                "consent_channel": "cloud_portal",
+                "consent_url": cloud_url,
+                "cloud_request_id": "gov-2294"
+            }
+        })),
+    ];
+
+    let cloud_state = Reducer::new().reduce(cloud_events);
+    let cloud_proj = cloud_state
+        .projection("intent/cloud-2294")
+        .expect("cloud projection");
+    assert_eq!(cloud_proj.pending_decisions.len(), 1);
+    let cloud_dec = &cloud_proj.pending_decisions[0];
+    assert_eq!(cloud_dec.consent_channel.as_deref(), Some("cloud_portal"));
+    assert_eq!(cloud_dec.consent_url.as_deref(), Some(cloud_url));
+    assert_eq!(cloud_dec.cloud_request_id.as_deref(), Some("gov-2294"));
+    assert!(cloud_dec.is_cloud_portal());
+
+    let mut cloud_app = App::new(cloud_state.projections());
+    cloud_app.verbosity = Verbosity::Detailed;
+    let summary_text = render_screen_text(&cloud_app, 140, 36);
+    assert!(
+        summary_text.contains("cloud_portal"),
+        "summary should render cloud_portal consent_channel:\n{summary_text}"
+    );
+    assert!(
+        summary_text.contains("?governance_request=gov-2294"),
+        "summary should render Cloud Portal ?governance_request= URL:\n{summary_text}"
+    );
+
+    // Open decision modal and confirm channel + URL render cleanly.
+    let router = ReadOnlyActionRouter::fixture();
+    cloud_app.handle_key_with_router(key(KeyCode::Char('m')), &router, Path::new("."));
+    cloud_app.handle_key_with_router(key(KeyCode::Char('a')), &router, Path::new("."));
+    let modal_text = render_screen_text(&cloud_app, 120, 36);
+    assert!(
+        modal_text.contains("cloud_portal"),
+        "decision modal should display cloud_portal:\n{modal_text}"
+    );
+    assert!(
+        modal_text.contains("?governance_request=gov-2294"),
+        "decision modal should display ?governance_request= URL:\n{modal_text}"
+    );
+
+    // 2. Local / local_webauthn decision renders `decapod govern policy request` WebAuthn guidance.
+    for channel in ["local", "local_webauthn"] {
+        let local_events = vec![
+            SourceEvent::new(
+                format!("ev-l1-{channel}"),
+                "intent.created",
+                "2026-12-10T10:01:00Z",
+                SourceType::Pincher,
+                format!("intent/{channel}"),
+            )
+            .with_run(format!("run-{channel}"))
+            .with_payload(json!({"title": "Local WebAuthn contract transition"})),
+            SourceEvent::new(
+                format!("ev-l2-{channel}"),
+                "approval.requested",
+                "2026-12-10T10:01:01Z",
+                SourceType::Decapod,
+                format!("intent/{channel}"),
+            )
+            .with_run(format!("run-{channel}"))
+            .with_payload(json!({
+                "decision_id": format!("dec-{channel}"),
+                "decision_kind": "repository_contract_transition",
+                "reason": "Local passkey/WebAuthn policy receipt required",
+                "consent_channel": channel,
+                "scope": "repo.pr-readiness.v1",
+                "options": ["approve", "deny"]
+            })),
+        ];
+        let local_state = Reducer::new().reduce(local_events);
+        let local_proj = local_state
+            .projection(&format!("intent/{channel}"))
+            .expect("local projection");
+        assert!(local_proj.pending_decisions[0].is_local_webauthn_channel());
+
+        let mut local_app = App::new(local_state.projections());
+        let local_summary = render_screen_text(&local_app, 140, 36);
+        assert!(
+            local_summary.contains("decapod govern policy request"),
+            "summary should display WebAuthn guidance for {channel}:\n{local_summary}"
+        );
+
+        local_app.handle_key_with_router(key(KeyCode::Char('m')), &router, Path::new("."));
+        local_app.handle_key_with_router(key(KeyCode::Char('a')), &router, Path::new("."));
+        let local_modal = render_screen_text(&local_app, 120, 36);
+        assert!(
+            local_modal.contains(channel),
+            "modal should display channel {channel}:\n{local_modal}"
+        );
+        assert!(
+            local_modal.contains("decapod govern policy request"),
+            "modal should display WebAuthn guidance for {channel}:\n{local_modal}"
+        );
+    }
+}
+
+#[test]
+fn fail_closed_local_and_cloud_authority_rejections_keep_modal_open_and_unverified() {
+    // 1. LOCAL_AUTHORITY_RECEIPT_REQUIRED -> fail closed, keep modal open, allow attaching receipt and retrying.
+    let local_server = spawn_scripted_http_server(vec![
+        (
+            403,
+            r#"{"code":"LOCAL_AUTHORITY_RECEIPT_REQUIRED","error":"LOCAL_AUTHORITY_RECEIPT_REQUIRED: initiate native local_webauthn approval via `decapod govern policy request`","status":403}"#.to_string(),
+        ),
+        (
+            202,
+            r#"{"request_id":"req-retry-ok","message":"queued signed receipt for Decapod reconciliation"}"#.to_string(),
+        ),
+    ]);
+    let local_router = PincherActionRouter::new(None, Some(local_server.base_url.clone()), None);
+    let local_events = vec![
+        SourceEvent::new(
+            "ev-fc-1",
+            "intent.created",
+            "2026-12-10T10:02:00Z",
+            SourceType::Pincher,
+            "intent/fc-local",
+        )
+        .with_run("run-fc-local")
+        .with_payload(json!({"title": "Local fail-closed gate"})),
+        SourceEvent::new(
+            "ev-fc-2",
+            "approval.requested",
+            "2026-12-10T10:02:01Z",
+            SourceType::Decapod,
+            "intent/fc-local",
+        )
+        .with_run("run-fc-local")
+        .with_payload(json!({
+            "decision_id": "dec-fc-local",
+            "decision_kind": "repository_contract_transition",
+            "reason": "Requires WebAuthn policy receipt",
+            "consent_channel": "local_webauthn"
+        })),
+    ];
+    let local_state = Reducer::new().reduce(local_events);
+    let mut local_app = App::new(local_state.projections());
+    local_app.handle_key_with_router(
+        key(KeyCode::Char('m')),
+        &local_router,
+        Path::new("/tmp/repo"),
+    );
+    local_app.handle_key_with_router(
+        key(KeyCode::Char('a')),
+        &local_router,
+        Path::new("/tmp/repo"),
+    );
+    // Bare approval attempt (no policy_receipt_envelope) -> Pincher returns 403 LOCAL_AUTHORITY_RECEIPT_REQUIRED.
+    local_app.handle_key_with_router(key(KeyCode::Enter), &local_router, Path::new("/tmp/repo"));
+
+    assert_eq!(local_app.action_receipts.len(), 1);
+    assert_eq!(local_app.action_receipts[0].state, ReceiptState::Rejected);
+    assert!(!local_app.action_receipts[0].authoritative);
+    assert_eq!(
+        local_app.action_receipts[0].authority_error_code(),
+        Some(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED)
+    );
+    // Projection remains strictly WaitingApproval (never optimistically authorized!).
+    let proj = local_app.selected_projection().expect("proj");
+    assert_eq!(proj.status, IntentStatus::WaitingApproval);
+    assert_eq!(proj.attention, Attention::Approval);
+    assert!(proj.has_open_decision());
+    // Decision modal remains open displaying the fail-closed error and focusing receipt input!
+    assert!(matches!(
+        local_app.input_mode,
+        InputMode::ConfirmDecision {
+            editing_receipt: true,
+            last_error: Some(_),
+            ..
+        }
+    ));
+    let modal_after_reject = render_screen_text(&local_app, 120, 36);
+    assert!(
+        modal_after_reject.contains("LOCAL_AUTHORITY_RECEIPT_REQUIRED"),
+        "modal should display LOCAL_AUTHORITY_RECEIPT_REQUIRED:\n{modal_after_reject}"
+    );
+    assert!(
+        modal_after_reject.contains("NOT authorized"),
+        "modal should explicitly state not authorized:\n{modal_after_reject}"
+    );
+    assert!(
+        modal_after_reject.contains("decapod govern policy request"),
+        "modal should display WebAuthn recovery command:\n{modal_after_reject}"
+    );
+
+    // User enters a receipt file path / envelope and resubmits cleanly.
+    for ch in "/tmp/webauthn-receipt.json".chars() {
+        local_app.handle_key_with_router(
+            key(KeyCode::Char(ch)),
+            &local_router,
+            Path::new("/tmp/repo"),
+        );
+    }
+    local_app.handle_key_with_router(key(KeyCode::Enter), &local_router, Path::new("/tmp/repo"));
+    assert_eq!(local_app.input_mode, InputMode::Normal);
+    assert_eq!(local_app.action_receipts.len(), 2);
+    assert_eq!(local_app.action_receipts[1].state, ReceiptState::Requested);
+    assert!(!local_app.action_receipts[1].authoritative);
+
+    local_server.handle.join().expect("local server");
+    let local_reqs = local_server.captured.lock().unwrap();
+    assert_eq!(local_reqs.len(), 2);
+    let first_body: Value = serde_json::from_str(&local_reqs[0].body).expect("first body");
+    assert!(first_body.get("policy_receipt_envelope").is_none());
+    let second_body: Value = serde_json::from_str(&local_reqs[1].body).expect("second body");
+    assert_eq!(
+        second_body["policy_receipt_envelope"],
+        "/tmp/webauthn-receipt.json"
+    );
+
+    // 2. CLOUD_AUTHORITY_UNVERIFIED -> fail closed, keep modal open with Cloud Portal URL & error.
+    let cloud_url = "https://portal.decapod.test/?governance_request=gov-unverified";
+    let cloud_server = spawn_scripted_http_server(vec![(
+        403,
+        r#"{"code":"CLOUD_AUTHORITY_UNVERIFIED","error":"CLOUD_AUTHORITY_UNVERIFIED: no verified Cloud decision","status":403}"#.to_string(),
+    )]);
+    let cloud_router = PincherActionRouter::new(None, Some(cloud_server.base_url.clone()), None);
+    let cloud_events = vec![
+        SourceEvent::new(
+            "ev-fc-c1",
+            "intent.created",
+            "2026-12-10T10:03:00Z",
+            SourceType::Pincher,
+            "intent/fc-cloud",
+        )
+        .with_run("run-fc-cloud")
+        .with_payload(json!({"title": "Cloud fail-closed gate"})),
+        SourceEvent::new(
+            "ev-fc-c2",
+            "approval.requested",
+            "2026-12-10T10:03:01Z",
+            SourceType::Decapod,
+            "intent/fc-cloud",
+        )
+        .with_run("run-fc-cloud")
+        .with_payload(json!({
+            "decision_id": "dec-fc-cloud",
+            "decision_kind": "repository_contract_transition",
+            "reason": "Cloud portal decision required",
+            "consent_channel": "cloud_portal",
+            "consent_url": cloud_url
+        })),
+    ];
+    let cloud_state = Reducer::new().reduce(cloud_events);
+    let mut cloud_app = App::new(cloud_state.projections());
+    cloud_app.handle_key_with_router(
+        key(KeyCode::Char('m')),
+        &cloud_router,
+        Path::new("/tmp/repo"),
+    );
+    cloud_app.handle_key_with_router(
+        key(KeyCode::Char('a')),
+        &cloud_router,
+        Path::new("/tmp/repo"),
+    );
+    cloud_app.handle_key_with_router(key(KeyCode::Enter), &cloud_router, Path::new("/tmp/repo"));
+
+    cloud_server.handle.join().expect("cloud server");
+
+    assert_eq!(cloud_app.action_receipts.len(), 1);
+    assert_eq!(cloud_app.action_receipts[0].state, ReceiptState::Rejected);
+    assert!(!cloud_app.action_receipts[0].authoritative);
+    assert_eq!(
+        cloud_app.action_receipts[0].authority_error_code(),
+        Some(ERR_CLOUD_AUTHORITY_UNVERIFIED)
+    );
+    let cproj = cloud_app.selected_projection().expect("cloud proj");
+    assert_eq!(cproj.status, IntentStatus::WaitingApproval);
+    assert_eq!(cproj.attention, Attention::Approval);
+    assert!(cproj.has_open_decision());
+    assert!(matches!(
+        cloud_app.input_mode,
+        InputMode::ConfirmDecision {
+            last_error: Some(_),
+            ..
+        }
+    ));
+
+    let cloud_modal = render_screen_text(&cloud_app, 120, 36);
+    assert!(
+        cloud_modal.contains("CLOUD_AUTHORITY_UNVERIFIED"),
+        "cloud modal should display CLOUD_AUTHORITY_UNVERIFIED:\n{cloud_modal}"
+    );
+    assert!(
+        cloud_modal.contains("?governance_request=gov-unverified"),
+        "cloud modal should preserve Cloud Portal deep link:\n{cloud_modal}"
+    );
+    assert!(
+        cloud_modal.contains("NOT authorized"),
+        "cloud modal should explicitly indicate unverified fail-closed state:\n{cloud_modal}"
+    );
 }
