@@ -18,8 +18,9 @@ pub mod ui;
 pub use actions::{
     ActionAckStatus, ActionCorrelation, ActionExecutor, ActionOperation, ActionReceipt,
     ActionReceiptAck, ActionRouter, ContextualRequest, DEFAULT_ACTION_TIMEOUT_MS, DecisionAction,
-    GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, PincherActionRouter,
-    ReceiptAckLedger, ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
+    ERR_CLOUD_AUTHORITY_UNVERIFIED, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED, GuardedActionRouter,
+    PendingAckLifecycle, PendingActionRequest, PincherActionRouter, ReceiptAckLedger,
+    ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
 };
 pub use app::{App, DetailTab, InputMode, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
@@ -32,12 +33,13 @@ pub use events::{
     SourceFreshness, SourceType,
 };
 pub use pincher_adapter::{
-    InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
-    PincherClientError, PincherPollResult, PincherSourceAdapter, PincherSourceConfig,
-    ProviderStatusSnapshot, ProviderUpdateRequest, canonical_repo_id,
+    DecisionSubmissionRequest, InitRepoRequest, InitRepoResponse, ModelCatalogEntry,
+    ModelCatalogResponse, PincherClient, PincherClientError, PincherPollResult,
+    PincherSourceAdapter, PincherSourceConfig, ProviderStatusSnapshot, ProviderUpdateRequest,
+    canonical_repo_id,
 };
 pub use projection::{
     AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
-    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, ProjectionEngine,
-    Reducer, RunProjection, SessionSummary,
+    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, PendingDecision,
+    ProjectionEngine, Reducer, RunProjection, SessionSummary,
 };
