@@ -44,6 +44,16 @@
         "cargo fmt --check: passed",
         "cargo test --locked: 70 passed, 0 failed"
       ]
+    },
+    {
+      "id": "cp-21-governance-rebind",
+      "summary": "chore(specs): bind canonical spec reviews to final v0.3.2 diff fingerprint",
+      "input_digest": "sha256:8a30734411345cb32b51411067a57cef76979ed73dfe6acddaaf67401fd93ea5",
+      "proof_refs": [
+        "cargo clippy --all-targets --all-features -- -D warnings: passed",
+        "cargo fmt --check: passed",
+        "cargo test --locked: 70 passed, 0 failed"
+      ]
     }
   ],
   "intents": {
@@ -89,7 +99,7 @@
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Updated crate version to v0.3.2 and documented Decapod v0.184.0 governance baseline with zero dependency changes.",
           "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
-          "reviewed_diff_fingerprint": "cf1f796fde61bcd437b7acbb315b852bcfd15ed00084985b141a1334eb9b42c4",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "3481a4f0560c5eba4cf8bcf5a6452b1107265cecfee7c1918b093df8f8b8059f"
         },
         {
@@ -97,7 +107,7 @@
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Updated CLI --version contract to 0.3.2 shipping PR #14 Decapod #2294 policy receipt routing under Decapod v0.184.0.",
           "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
-          "reviewed_diff_fingerprint": "cf1f796fde61bcd437b7acbb315b852bcfd15ed00084985b141a1334eb9b42c4",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "7ddd8cbdb4f6fddce5ad25f2d18d730af012992a5ee36a21a197e050adf1017e"
         },
         {
@@ -105,7 +115,7 @@
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Foreground lifecycle and distribution contracts unchanged in v0.3.2 self-version bump; codebase attestation refreshed.",
           "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
-          "reviewed_diff_fingerprint": "cf1f796fde61bcd437b7acbb315b852bcfd15ed00084985b141a1334eb9b42c4",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "51c285b25127ef00d9bd0d4a06e39291c5236e2a49923e68593dbe4008b87d1b"
         },
         {
@@ -113,7 +123,7 @@
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Fail-closed WebAuthn/Cloud authority and sanitization boundaries already updated in PR #14 and unchanged in v0.3.2 version bump; codebase attestation refreshed.",
           "reviewed_code_fingerprint": "0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9",
-          "reviewed_diff_fingerprint": "cf1f796fde61bcd437b7acbb315b852bcfd15ed00084985b141a1334eb9b42c4",
+          "reviewed_diff_fingerprint": "3f77b9e0e7681de8f3a855a1d87b4af040a33f773af40437873584681ffa6222",
           "spec_material_hash": "e9bdb1da8b20f59d67d200a3fbe7a566259ca15d88232a4c690903832a7d6eee"
         }
       ],
@@ -125,7 +135,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796942175Z"
+      "updated_at": "1796942387Z"
     },
     "trajectory": {
       "active_boundaries": [
