@@ -1,8 +1,8 @@
 use crate::actions::{
     ActionCorrelation, ActionOperation, ActionReceipt, ActionRouter, ContextualRequest,
-    DEFAULT_ACTION_TIMEOUT_MS, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
-    PendingActionRequest, ReadOnlyActionRouter, ReceiptAckLedger, ReceiptState,
-    enforce_request_mode, next_request_id,
+    DEFAULT_ACTION_TIMEOUT_MS, DecisionAction, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
+    GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, ReadOnlyActionRouter,
+    ReceiptAckLedger, ReceiptState, enforce_request_mode, next_request_id,
 };
 use crate::events::{
     RequestMode, SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
@@ -135,6 +135,11 @@ pub enum InputMode {
         run_id: String,
         action: DecisionAction,
         comment: String,
+        consent_channel: Option<String>,
+        consent_url: Option<String>,
+        policy_receipt_envelope: String,
+        editing_receipt: bool,
+        last_error: Option<String>,
     },
     ReplyMessage {
         run_id: String,
@@ -937,6 +942,11 @@ impl App {
             run_id,
             action,
             comment: String::new(),
+            consent_channel: decision.consent_channel.clone(),
+            consent_url: decision.consent_url.clone(),
+            policy_receipt_envelope: String::new(),
+            editing_receipt: false,
+            last_error: None,
         };
     }
 
@@ -975,11 +985,17 @@ impl App {
                 self.input_mode = InputMode::Normal;
                 self.status_notice = Some("Cancelled".to_string());
             }
-            KeyCode::Tab => {
-                if let InputMode::ContextualPrompt { editing_scope, .. } = &mut self.input_mode {
+            KeyCode::Tab => match &mut self.input_mode {
+                InputMode::ContextualPrompt { editing_scope, .. } => {
                     *editing_scope = !*editing_scope;
                 }
-            }
+                InputMode::ConfirmDecision {
+                    editing_receipt, ..
+                } => {
+                    *editing_receipt = !*editing_receipt;
+                }
+                _ => {}
+            },
             KeyCode::Enter => {
                 let mode = std::mem::take(&mut self.input_mode);
                 let receipt = match mode {
@@ -1024,11 +1040,21 @@ impl App {
                         run_id,
                         action,
                         comment,
+                        consent_channel,
+                        consent_url,
+                        policy_receipt_envelope,
+                        editing_receipt,
+                        ..
                     } => {
-                        let opt = if comment.trim().is_empty() {
+                        let opt_comment = if comment.trim().is_empty() {
                             None
                         } else {
                             Some(comment.as_str())
+                        };
+                        let opt_receipt = if policy_receipt_envelope.trim().is_empty() {
+                            None
+                        } else {
+                            Some(policy_receipt_envelope.as_str())
                         };
                         let mut corr = self.current_correlation(
                             Some(next_request_id()),
@@ -1036,7 +1062,15 @@ impl App {
                         );
                         corr.run_id = Some(run_id.clone());
                         let receipt = guarded
-                            .decide_correlated(repo, &run_id, &decision_id, action, opt, &corr)
+                            .decide_with_policy_receipt(
+                                repo,
+                                &run_id,
+                                &decision_id,
+                                action,
+                                opt_comment,
+                                opt_receipt,
+                                &corr,
+                            )
                             .with_correlation(&corr);
                         let op = match action {
                             DecisionAction::Approve => Some(ActionOperation::Approve),
@@ -1048,8 +1082,24 @@ impl App {
                                 &receipt,
                                 operation,
                                 &corr,
-                                Some(decision_id),
+                                Some(decision_id.clone()),
                             );
+                        }
+                        if receipt.state == ReceiptState::Rejected
+                            && let Some(err_code) = receipt.authority_error_code()
+                        {
+                            self.input_mode = InputMode::ConfirmDecision {
+                                decision_id,
+                                run_id,
+                                action,
+                                comment,
+                                consent_channel,
+                                consent_url,
+                                policy_receipt_envelope,
+                                editing_receipt: editing_receipt
+                                    || err_code == ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
+                                last_error: Some(receipt.message.clone()),
+                            };
                         }
                         receipt
                     }
@@ -1204,8 +1254,19 @@ impl App {
                         buffer.pop();
                     }
                 }
-                InputMode::ConfirmDecision { comment, .. }
-                | InputMode::ConfirmHandoff { comment, .. } => {
+                InputMode::ConfirmDecision {
+                    comment,
+                    policy_receipt_envelope,
+                    editing_receipt,
+                    ..
+                } => {
+                    if *editing_receipt {
+                        policy_receipt_envelope.pop();
+                    } else {
+                        comment.pop();
+                    }
+                }
+                InputMode::ConfirmHandoff { comment, .. } => {
                     comment.pop();
                 }
                 InputMode::ConfirmCancel { .. }
@@ -1230,8 +1291,19 @@ impl App {
                         buffer.push(ch);
                     }
                 }
-                InputMode::ConfirmDecision { comment, .. }
-                | InputMode::ConfirmHandoff { comment, .. } => {
+                InputMode::ConfirmDecision {
+                    comment,
+                    policy_receipt_envelope,
+                    editing_receipt,
+                    ..
+                } => {
+                    if *editing_receipt {
+                        policy_receipt_envelope.push(ch);
+                    } else {
+                        comment.push(ch);
+                    }
+                }
+                InputMode::ConfirmHandoff { comment, .. } => {
                     comment.push(ch);
                 }
                 InputMode::ConfirmCancel { .. }
