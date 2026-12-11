@@ -1,10 +1,9 @@
-use crate::actions::{
-    ActionOperation, ERR_CLOUD_AUTHORITY_UNVERIFIED, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
-    PendingAckLifecycle, ReceiptState,
-};
+use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::events::RequestMode;
-use crate::projection::{Attention, AttentionCategory, AuthoritativeProofState, IntentProjection};
+use crate::projection::{
+    Attention, AttentionCategory, AuthoritativeProofState, IntentProjection, OperationalState,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -60,12 +59,18 @@ impl Palette {
         }
         let color = match attention {
             Attention::None => Color::Green,
-            Attention::Approval
+            Attention::ExternalBlocker
             | Attention::EvidenceRequired
             | Attention::HandoffDecision
             | Attention::Interrupted => Color::Yellow,
             Attention::StaleSource | Attention::AuthorityUnavailable => Color::Magenta,
-            _ => Color::Red,
+            Attention::DeniedOrInvalidOperation
+            | Attention::Blocked
+            | Attention::ValidationFailure
+            | Attention::ProofFailure
+            | Attention::SourceConflict
+            | Attention::CustodyMissing
+            | Attention::UnsupportedSource => Color::Red,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
@@ -141,11 +146,31 @@ impl Palette {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let color = match category {
-            AttentionCategory::HumanDecisionRequired => Color::Yellow,
-            AttentionCategory::AutomatedRemediation => Color::Cyan,
+            AttentionCategory::ExternalBlocker => Color::Yellow,
+            AttentionCategory::DeniedOrInvalidOperation => Color::Red,
+            AttentionCategory::AutonomousRepair => Color::Cyan,
+            AttentionCategory::AuthoritativePendingProof => Color::Blue,
             AttentionCategory::StaleEvidence => Color::Magenta,
             AttentionCategory::UnavailableSource => Color::Red,
             AttentionCategory::Advisory => Color::DarkGray,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    fn operational(&self, state: OperationalState) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match state {
+            OperationalState::VerifiedDelivery | OperationalState::ReadOnlyCompleted => {
+                Color::Green
+            }
+            OperationalState::AutonomousRepair | OperationalState::Observing => Color::Cyan,
+            OperationalState::AuthoritativePendingProof => Color::Blue,
+            OperationalState::ExternalBlocker | OperationalState::PausedOrCancelled => {
+                Color::Yellow
+            }
+            OperationalState::DeniedOrInvalidOperation => Color::Red,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
@@ -199,9 +224,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 }
 
 fn draw_header(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, compact: bool) {
-    let human_count = app.inbox.human_decision_count;
-    let attention_summary = if human_count > 0 {
-        format!(" !{human_count} human")
+    let ext_count = app.inbox.external_blocker_count;
+    let denied_count = app.inbox.denied_operation_count;
+    let repair_count = app.inbox.autonomous_repair_count;
+    let attention_summary = if ext_count > 0 || denied_count > 0 {
+        format!(" !{ext_count} ext !{denied_count} denied")
+    } else if repair_count > 0 {
+        format!(" ~{repair_count} repair")
     } else {
         " calm".to_string()
     };
@@ -271,8 +300,8 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::raw(" tab "),
             Span::styled("m", palette.key()),
             Span::raw(" mode "),
-            Span::styled("a/x", palette.key()),
-            Span::raw(" dec "),
+            Span::styled("r", palette.key()),
+            Span::raw(" reply "),
             Span::styled("c/p/u", palette.key()),
             Span::raw(" run "),
             Span::styled("h/H", palette.key()),
@@ -290,8 +319,8 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::raw(" ask/new  "),
             Span::styled("m", palette.key()),
             Span::raw(" mode  "),
-            Span::styled("a/x/r", palette.key()),
-            Span::raw(" dec/reply  "),
+            Span::styled("r", palette.key()),
+            Span::raw(" reply  "),
             Span::styled("c/p/u", palette.key()),
             Span::raw(" cancel/pause/resume  "),
             Span::styled("h/H", palette.key()),
@@ -323,7 +352,7 @@ fn draw_intent_list(
         .iter()
         .enumerate()
         .map(|(index, projection)| {
-            let marker = if projection.attention.requires_human() {
+            let marker = if projection.attention.requires_attention() {
                 "!"
             } else {
                 "·"
@@ -345,7 +374,7 @@ fn draw_intent_list(
             };
             let style = if index == app.selected_index() {
                 palette.selected()
-            } else if projection.attention.requires_human() {
+            } else if projection.attention.requires_attention() {
                 palette.attention()
             } else {
                 Style::default()
@@ -483,7 +512,16 @@ fn build_summary_tab(
             ),
         ]),
         Line::from(vec![
-            Span::raw("Proof State: "),
+            Span::raw("Operational State: "),
+            Span::styled(
+                format!(
+                    "{} {}",
+                    projection.operational_state.text_badge(),
+                    projection.operational_state.label()
+                ),
+                palette.operational(projection.operational_state),
+            ),
+            Span::raw("   Proof: "),
             Span::styled(
                 format!(
                     "{} {}",
@@ -573,7 +611,17 @@ fn build_summary_tab(
         )));
     }
 
+    let prov = projection.provenance();
     if app.verbosity != Verbosity::Quiet || app.detail_open {
+        lines.push(Line::from(format!(
+            "Provenance: repo={} session={} intent={} candidate={} rev={} receipt={}",
+            sanitize(prov.repo_id.as_deref().unwrap_or("-")),
+            sanitize(prov.session_id.as_deref().unwrap_or("-")),
+            sanitize(&prov.intent_id),
+            sanitize(prov.candidate_sha.as_deref().unwrap_or("-")),
+            sanitize(prov.accepted_rev.as_deref().unwrap_or("-")),
+            sanitize(prov.receipt_id.as_deref().unwrap_or("-")),
+        )));
         lines.push(Line::from(format!(
             "Custody: run={} session={} work-unit={}",
             sanitize(projection.custody.run_id.as_deref().unwrap_or("-")),
@@ -588,53 +636,63 @@ fn build_summary_tab(
         )));
     }
 
-    if !projection.pending_decisions.is_empty() {
+    if !projection.external_blockers.is_empty() {
+        let open_ext: Vec<_> = projection
+            .external_blockers
+            .iter()
+            .filter(|b| !b.resolved)
+            .collect();
+        if !open_ext.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "External prerequisites (outside Decapod; not a Decapod approval gate):",
+                palette.attention(),
+            )));
+            for ext in open_ext {
+                lines.push(Line::from(format!(
+                    "  [{}] {} — {} ({})",
+                    sanitize(&ext.kind),
+                    sanitize(&ext.prerequisite),
+                    sanitize(&ext.reason),
+                    ext.source.label(),
+                )));
+                if let Some(ref url) = ext.external_url {
+                    lines.push(Line::from(format!("    external_url={}", sanitize(url))));
+                }
+            }
+        }
+    }
+
+    if !projection.denied_actions.is_empty() {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "Decisions (press 'a' approve, 'x' deny, 'r' reply):",
-            palette.attention(),
+            "Denied / invalid operations (kernel-rejected):",
+            palette.operational(OperationalState::DeniedOrInvalidOperation),
         )));
-        for dec in &projection.pending_decisions {
-            if app.detail_open || app.verbosity != Verbosity::Quiet {
-                lines.push(Line::from(format!(
-                    "  [{}] {} ({}) — {} [options: {}]",
-                    dec.state.label(),
-                    sanitize(&dec.decision_id),
-                    sanitize(&dec.decision_kind),
-                    sanitize(&dec.reason),
-                    sanitize(&dec.options.join("/")),
-                )));
-            } else {
-                lines.push(Line::from(format!(
-                    "  [{}] {} — {}",
-                    dec.state.label(),
-                    sanitize(&dec.decision_kind),
-                    sanitize(&dec.reason),
-                )));
-            }
-            if let Some(channel) = dec.consent_channel.as_deref() {
-                if dec.is_cloud_portal() {
-                    lines.push(Line::from(format!(
-                        "    consent_channel={} (independent Cloud approval required)",
-                        sanitize(channel),
-                    )));
-                    if let Some(url) = dec.consent_url.as_deref() {
-                        lines.push(Line::from(format!("    consent_url={}", sanitize(url))));
-                    }
-                } else if dec.is_local_webauthn_channel() {
-                    lines.push(Line::from(format!(
-                        "    consent_channel={} — WebAuthn receipt required via `decapod govern policy request`",
-                        sanitize(channel),
-                    )));
-                } else {
-                    lines.push(Line::from(format!(
-                        "    consent_channel={}",
-                        sanitize(channel),
-                    )));
-                }
-            } else if let Some(url) = dec.consent_url.as_deref() {
-                lines.push(Line::from(format!("    consent_url={}", sanitize(url))));
-            }
+        for denied in &projection.denied_actions {
+            lines.push(Line::from(format!(
+                "  ! [{}] {} — {}",
+                denied.source.label(),
+                sanitize(denied.tool.as_deref().unwrap_or(&denied.action)),
+                sanitize(&denied.reason),
+            )));
+        }
+    }
+
+    if !projection.contract_transitions.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Autonomous contract evolution (session-native kernel adjudication):",
+            palette.operational(OperationalState::AutonomousRepair),
+        )));
+        for tr in &projection.contract_transitions {
+            lines.push(Line::from(format!(
+                "  ~ [{}] {} ({}) — {}",
+                sanitize(&tr.disposition),
+                sanitize(&tr.scope),
+                sanitize(&tr.transition_id),
+                sanitize(&tr.summary),
+            )));
         }
     }
 
@@ -998,13 +1056,24 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
 
     lines.push(Line::from(""));
     lines.push(Line::from(format!(
-        "PR Ready (canonical receipt): {}",
-        if projection.is_pr_ready() {
-            "YES (verified + publication_ready + exact HEAD SHA)"
+        "Verified Delivery (canonical readback): {}",
+        if projection.is_verified_delivery() {
+            "YES (verified + publication_ready + exact provenance match)"
         } else {
-            "NO (requires verified Decapod ValidationReceipt matching HEAD)"
+            "NO (requires canonical Decapod ValidationReceipt matching HEAD and provenance)"
         }
     )));
+    if let Some(ref rcpt) = projection.validation_receipt {
+        lines.push(Line::from(format!(
+            "  Receipt: id={} verified={} pub_ready={} revoked={} candidate={} rev={}",
+            sanitize(&rcpt.receipt_id),
+            rcpt.verified,
+            rcpt.publication_ready,
+            rcpt.revoked,
+            sanitize(&rcpt.candidate_sha),
+            sanitize(rcpt.accepted_rev.as_deref().unwrap_or("-")),
+        )));
+    }
     lines.push(Line::from(format!(
         "Authoritative Ready: {}",
         if projection.has_authoritative_ready_evidence() {
@@ -1119,11 +1188,12 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     let inbox = &app.inbox;
     let mut lines = vec![
         Line::from(format!(
-            "Portfolio Attention Inbox | Human: {} (ValFail: {}, Denied: {}) | Auto: {} | Stale: {} | Unavail: {} | Info: {}",
-            inbox.human_decision_count,
+            "Portfolio Attention Inbox | External: {} | Denied: {} (ValFail: {}) | Repair: {} | PendingProof: {} | Stale: {} | Unavail: {} | Info: {}",
+            inbox.external_blocker_count,
+            inbox.denied_operation_count,
             inbox.validation_failure_count,
-            inbox.denied_action_count,
-            inbox.automated_remediation_count,
+            inbox.autonomous_repair_count,
+            inbox.pending_proof_count,
             inbox.stale_evidence_count,
             inbox.unavailable_source_count,
             inbox.advisory_count,
@@ -1138,7 +1208,7 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
 
     if inbox.items.is_empty() {
         lines.push(Line::from(
-            "Inbox calm: no open human decisions, stale evidence, or unavailable sources.",
+            "Inbox calm: no external blockers, denied operations, stale evidence, or unavailable sources.",
         ));
         return lines;
     }
@@ -1228,10 +1298,7 @@ fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
 }
 
 fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
-    let (max_w, max_h) = match &app.input_mode {
-        InputMode::ConfirmDecision { .. } => (96, 16),
-        _ => (68, 10),
-    };
+    let (max_w, max_h) = (68, 10);
     let modal_width = area
         .width
         .saturating_sub(4)
@@ -1290,107 +1357,10 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                 ],
             )
         }
-        InputMode::ConfirmDecision {
-            decision_id,
-            run_id,
-            action,
-            comment,
-            consent_channel,
-            consent_url,
-            policy_receipt_envelope,
-            editing_receipt,
-            last_error,
-        } => {
-            let comment_prefix = if *editing_receipt { "  " } else { "> " };
-            let receipt_prefix = if *editing_receipt { "> " } else { "  " };
-            let mut lines = vec![Line::from(format!(
-                "Action: {}   Decision: {}   Run: {}",
-                action.as_str().to_uppercase(),
-                sanitize(decision_id),
-                sanitize(run_id),
-            ))];
-            match consent_channel.as_deref() {
-                Some("cloud_portal") => {
-                    lines.push(Line::from(Span::styled(
-                        "Consent channel: cloud_portal (Cloud Portal approval required)",
-                        palette.attention(),
-                    )));
-                    if let Some(url) = consent_url.as_deref() {
-                        lines.push(Line::from(format!("Portal URL: {}", sanitize(url))));
-                    }
-                    lines.push(Line::from(
-                        "Bare TUI approval cannot authorize; approve via Cloud Portal URL first.",
-                    ));
-                }
-                Some(ch @ ("local" | "local_webauthn")) => {
-                    lines.push(Line::from(Span::styled(
-                        format!(
-                            "Consent channel: {} (native local WebAuthn required)",
-                            sanitize(ch)
-                        ),
-                        palette.attention(),
-                    )));
-                    lines.push(Line::from(
-                        "Run `decapod govern policy request` for WebAuthn approval and attach receipt envelope.",
-                    ));
-                }
-                Some(other) => {
-                    lines.push(Line::from(format!("Consent channel: {}", sanitize(other))));
-                    lines.push(Line::from(
-                        "Note: submits receipt only; Decapod/Pincher confirms truth.",
-                    ));
-                }
-                None => {
-                    lines.push(Line::from(
-                        "Note: submits receipt only; Decapod/Pincher confirms truth.",
-                    ));
-                }
-            }
-            lines.push(Line::from(format!(
-                "{comment_prefix}Optional comment: {}{}",
-                sanitize(comment),
-                if *editing_receipt { "" } else { "_" },
-            )));
-            lines.push(Line::from(format!(
-                "{receipt_prefix}Policy receipt envelope (optional): {}{}",
-                sanitize(policy_receipt_envelope),
-                if *editing_receipt { "_" } else { "" },
-            )));
-            if let Some(err) = last_error.as_deref() {
-                lines.push(Line::from(Span::styled(
-                    format!(
-                        "Fail-closed (unverified, NOT authorized): {}",
-                        sanitize(err)
-                    ),
-                    palette.receipt(ReceiptState::Rejected),
-                )));
-                if err.contains(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED) {
-                    lines.push(Line::from(
-                        "Action needed: run `decapod govern policy request` and attach signed WebAuthn receipt.",
-                    ));
-                } else if err.contains(ERR_CLOUD_AUTHORITY_UNVERIFIED) {
-                    lines.push(Line::from(
-                        "Action needed: approve in Cloud Portal (`?governance_request=...`) before verifying.",
-                    ));
-                }
-            }
-            lines.push(Line::from(
-                "Tab: switch field   Enter: submit   Esc: cancel",
-            ));
-            (" Confirm Human Decision ", lines)
-        }
-        InputMode::ReplyMessage {
-            run_id,
-            decision_id,
-            buffer,
-        } => (
-            " Reply to Run ",
+        InputMode::ReplyMessage { run_id, buffer } => (
+            " Reply to Run (optional conversation) ",
             vec![
-                Line::from(format!(
-                    "Run: {}   Decision: {}",
-                    sanitize(run_id),
-                    sanitize(decision_id.as_deref().unwrap_or("none"))
-                )),
+                Line::from(format!("Run: {}", sanitize(run_id))),
                 Line::from(format!("> {}_", sanitize(buffer))),
                 Line::from("Enter: send   Esc: cancel"),
             ],
@@ -1470,7 +1440,7 @@ fn human_action_label(action_kind: &str) -> String {
             "Governed change".to_string()
         }
         "contextual.read_only" => "Ask / explain".to_string(),
-        "send_message" | "decide.respond" => "Reply".to_string(),
+        "send_message" => "Reply".to_string(),
         other => sanitize(other),
     }
 }

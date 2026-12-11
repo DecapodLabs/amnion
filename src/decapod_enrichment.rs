@@ -255,6 +255,23 @@ pub fn synthesize_from_rpc_outputs(
         .and_then(Value::as_str)
         .map(str::to_owned);
 
+    let session_id = st_resolution
+        .and_then(|r| {
+            r.pointer("/identity/session_id")
+                .or_else(|| r.pointer("/custody/session_id"))
+                .or_else(|| r.pointer("/custody/decapod_session_id"))
+        })
+        .and_then(Value::as_str)
+        .or_else(|| {
+            ws_result
+                .and_then(|r| {
+                    r.pointer("/snapshot/session_id")
+                        .or_else(|| r.pointer("/evolution/session_id"))
+                })
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned);
+
     let title = ws_result
         .and_then(|r| r.pointer("/evolution/intent_lineage/refined_intent"))
         .and_then(Value::as_str)
@@ -383,6 +400,12 @@ pub fn synthesize_from_rpc_outputs(
         if let Some(ref rid) = run_id {
             created = created.with_run(rid);
         }
+        if let Some(ref sid) = session_id {
+            created = created.with_session(sid);
+        }
+        if let Some(ref repo) = repo_id {
+            created = created.with_repo_id(repo);
+        }
         events.push(created);
     }
 
@@ -433,6 +456,12 @@ pub fn synthesize_from_rpc_outputs(
     if let Some(ref rid) = run_id {
         ctx_event = ctx_event.with_run(rid);
     }
+    if let Some(ref sid) = session_id {
+        ctx_event = ctx_event.with_session(sid);
+    }
+    if let Some(ref sha) = commit_sha {
+        ctx_event = ctx_event.with_candidate_sha(sha);
+    }
     events.push(ctx_event);
 
     // 3. Validation receipt enrichment from `observe.workspace` or `state.resolve`.
@@ -451,6 +480,7 @@ pub fn synthesize_from_rpc_outputs(
             .get("forged_or_tampered")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let revoked = vr.get("revoked").and_then(Value::as_bool).unwrap_or(false);
         let stale_vs_head = vr
             .get("stale_vs_head")
             .and_then(Value::as_bool)
@@ -463,7 +493,28 @@ pub fn synthesize_from_rpc_outputs(
             .and_then(Value::as_str)
             .unwrap_or("decapod-validation-receipt");
 
-        if forged || !integrity_valid || fail_count > 0 {
+        if revoked {
+            let mut rev_event = SourceEvent::new(
+                format!("decapod-val-revoked-{intent_id}-{validation_id}"),
+                "validation.revoked",
+                &receipt_ts,
+                SourceType::Decapod,
+                &intent_id,
+            )
+            .with_transport("decapod/rpc")
+            .with_receipt_id(validation_id)
+            .with_payload(json!({
+                "receipt_id": validation_id,
+                "reason": "Decapod validation receipt was revoked",
+            }));
+            if let Some(ref rid) = repo_id {
+                rev_event = rev_event.with_repo_id(rid);
+            }
+            if let Some(ref sid) = session_id {
+                rev_event = rev_event.with_session(sid);
+            }
+            events.push(rev_event);
+        } else if forged || !integrity_valid || fail_count > 0 {
             let mut errors = Vec::new();
             if forged {
                 errors.push("Decapod validation receipt flagged forged_or_tampered".to_string());
@@ -567,20 +618,39 @@ pub fn synthesize_from_rpc_outputs(
                 if let Some(ref head_sha) = commit_sha {
                     rcpt_payload["head_sha"] = json!(head_sha);
                 }
+                if let Some(ref rev) = accepted_rev {
+                    rcpt_payload["accepted_rev"] = json!(rev);
+                }
+                if let Some(ref rid) = repo_id {
+                    rcpt_payload["repo_id"] = json!(rid);
+                }
+                if let Some(ref sid) = session_id {
+                    rcpt_payload["session_id"] = json!(sid);
+                }
                 if let Some(sha256) = vr.get("receipt_sha256").and_then(Value::as_str) {
                     rcpt_payload["receipt_sha256"] = json!(sha256);
                 }
-                events.push(
-                    SourceEvent::new(
-                        format!("decapod-val-rcpt-{intent_id}-{validation_id}"),
-                        "validation.receipt",
-                        &receipt_ts,
-                        SourceType::Decapod,
-                        &intent_id,
-                    )
-                    .with_transport("decapod/rpc")
-                    .with_payload(rcpt_payload),
-                );
+                let mut rcpt_event = SourceEvent::new(
+                    format!("decapod-val-rcpt-{intent_id}-{validation_id}"),
+                    "validation.receipt",
+                    &receipt_ts,
+                    SourceType::Decapod,
+                    &intent_id,
+                )
+                .with_transport("decapod/rpc")
+                .with_candidate_sha(&cand_sha)
+                .with_receipt_id(validation_id)
+                .with_payload(rcpt_payload);
+                if let Some(ref rid) = repo_id {
+                    rcpt_event = rcpt_event.with_repo_id(rid);
+                }
+                if let Some(ref sid) = session_id {
+                    rcpt_event = rcpt_event.with_session(sid);
+                }
+                if let Some(ref rev) = accepted_rev {
+                    rcpt_event = rcpt_event.with_accepted_rev(rev);
+                }
+                events.push(rcpt_event);
             }
         }
     } else if ws_result
@@ -727,7 +797,7 @@ pub fn synthesize_from_rpc_outputs(
         }
     }
 
-    // 5. Blockers from `state.resolve`.
+    // 5. Blockers from `state.resolve` classified truthfully without approval routing.
     if let Some(blockers) = st_resolution
         .and_then(|r| r.get("blockers"))
         .and_then(Value::as_array)
@@ -744,17 +814,93 @@ pub fn synthesize_from_rpc_outputs(
                         .map(str::to_owned)
                 })
                 .unwrap_or_else(|| blocker.to_string());
-            events.push(
-                SourceEvent::new(
-                    format!("decapod-blocker-{intent_id}-{idx}"),
-                    "blocked",
-                    &receipt_ts,
-                    SourceType::Decapod,
-                    &intent_id,
-                )
-                .with_transport("decapod/rpc")
-                .with_payload(json!({ "cause": cause })),
+            let kind = blocker
+                .get("kind")
+                .or_else(|| blocker.get("category"))
+                .or_else(|| blocker.get("blocker_kind"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_lowercase();
+            let is_external = blocker.get("external").and_then(Value::as_bool) == Some(true)
+                || matches!(
+                    kind.as_str(),
+                    "external"
+                        | "external_blocker"
+                        | "external_prerequisite"
+                        | "credentials"
+                        | "access_denied"
+                        | "missing_dependency"
+                        | "upstream_unavailable"
+                );
+            let is_denied = matches!(
+                kind.as_str(),
+                "denied"
+                    | "denied_or_invalid_operation"
+                    | "policy_denied"
+                    | "invalid_operation"
+                    | "contract_weakening"
             );
+            let is_repair = matches!(
+                kind.as_str(),
+                "autonomous_repair" | "remediation" | "contract_evolution"
+            );
+            let (ev_type, payload) = if is_external {
+                (
+                    "external.blocker",
+                    json!({
+                        "blocker_id": blocker.get("id").and_then(Value::as_str).unwrap_or(&format!("ext-{idx}")),
+                        "kind": if kind.is_empty() { "external_prerequisite" } else { kind.as_str() },
+                        "prerequisite": blocker.get("prerequisite").and_then(Value::as_str).unwrap_or(&cause),
+                        "reason": cause,
+                    }),
+                )
+            } else if is_denied {
+                (
+                    "operation.denied",
+                    json!({
+                        "action": if kind.is_empty() { "policy.denied" } else { kind.as_str() },
+                        "reason": cause,
+                    }),
+                )
+            } else if is_repair {
+                ("remediation.started", json!({ "summary": cause }))
+            } else {
+                ("blocked", json!({ "cause": cause }))
+            };
+            let mut ev = SourceEvent::new(
+                format!("decapod-blocker-{intent_id}-{idx}"),
+                ev_type,
+                &receipt_ts,
+                SourceType::Decapod,
+                &intent_id,
+            )
+            .with_transport("decapod/rpc")
+            .with_payload(payload);
+            if let Some(ref rid) = repo_id {
+                ev = ev.with_repo_id(rid);
+            }
+            if let Some(ref sid) = session_id {
+                ev = ev.with_session(sid);
+            }
+            events.push(ev);
+        }
+    }
+
+    for ev in &mut events {
+        if ev.repo_id.is_none() {
+            ev.repo_id = repo_id.clone();
+        }
+        if ev.decapod_session_id.is_none() {
+            ev.decapod_session_id = session_id.clone();
+        }
+        if ev.accepted_rev.is_none() {
+            ev.accepted_rev = accepted_rev.clone();
+        }
+        if ev.candidate_sha.is_none() {
+            ev.candidate_sha = commit_sha.clone();
+        }
+        if ev.run_id.is_none() {
+            ev.run_id = run_id.clone();
         }
     }
 

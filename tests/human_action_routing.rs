@@ -1,13 +1,12 @@
 use amnion::actions::{
     ActionAckStatus, ActionCorrelation, ActionOperation, ActionReceipt, ActionReceiptAck,
-    ActionRouter, DecisionAction, DecisionSubmissionRequest, ERR_CLOUD_AUTHORITY_UNVERIFIED,
-    ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED, GuardedActionRouter, PendingAckLifecycle,
-    PendingActionRequest, PincherActionRouter, ReadOnlyActionRouter, ReceiptAckOutcome,
-    ReceiptAckRejection, ReceiptState,
+    ActionRouter, GuardedActionRouter, PendingAckLifecycle, PendingActionRequest,
+    PincherActionRouter, ReadOnlyActionRouter, ReceiptAckOutcome, ReceiptAckRejection,
+    ReceiptState,
 };
 use amnion::app::{App, DetailTab, InputMode, Verbosity};
 use amnion::events::{RequestMode, SourceEvent, SourceFreshness, SourceType, now_iso8601};
-use amnion::projection::{Attention, DecisionState, IntentStatus, ProjectionEngine, Reducer};
+use amnion::projection::{Attention, IntentStatus, OperationalState, ProjectionEngine, Reducer};
 use amnion::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
@@ -135,7 +134,7 @@ fn make_ack(
         session_id: pending.session_id.clone(),
         work_unit_id: pending.work_unit_id.clone(),
         canonical_ack_sha256: None,
-        authority_basis: Some("decapod.trusted_decision_channel.v1".to_string()),
+        authority_basis: Some("decapod.session_control.v1".to_string()),
         external_decision_id: pending.decision_id.clone(),
         expires_at: Some("2026-12-06T14:00:00Z".to_string()),
         issued_at: "2026-12-05T14:00:10Z".to_string(),
@@ -188,39 +187,6 @@ impl ActionRouter for CorrelatedEchoRouter {
         self.receipt("submit_intent", None, None, &ActionCorrelation::default())
     }
 
-    fn decide(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-    ) -> ActionReceipt {
-        self.receipt(
-            &format!("decide.{}", action.as_str()),
-            Some(run_id),
-            Some(decision_id),
-            &ActionCorrelation::default(),
-        )
-    }
-
-    fn decide_correlated(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.receipt(
-            &format!("decide.{}", action.as_str()),
-            Some(run_id),
-            Some(decision_id),
-            correlation,
-        )
-    }
-
     fn send_message(&self, _repo: &Path, run_id: &str, _message: &str) -> ActionReceipt {
         self.receipt(
             "send_message",
@@ -228,6 +194,16 @@ impl ActionRouter for CorrelatedEchoRouter {
             None,
             &ActionCorrelation::default(),
         )
+    }
+
+    fn send_message_correlated(
+        &self,
+        _repo: &Path,
+        run_id: &str,
+        _message: &str,
+        correlation: &ActionCorrelation,
+    ) -> ActionReceipt {
+        self.receipt("send_message", Some(run_id), None, correlation)
     }
 
     fn cancel_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
@@ -348,49 +324,65 @@ impl ActionRouter for CorrelatedEchoRouter {
     }
 }
 
-fn seed_correlated_approval_engine() -> ProjectionEngine {
+fn seed_correlated_session_engine() -> ProjectionEngine {
     let mut engine = Reducer::new();
     let mut created = SourceEvent::new(
         "ev-c1",
         "intent.created",
         "2026-12-05T14:00:00Z",
         SourceType::Pincher,
-        "intent/human-6",
+        "intent/session-6",
     )
     .with_repo_id("repo:amnion")
     .with_run("run-6")
-    .with_payload(json!({"title": "Governed human-action routing", "commit_sha": "rev-abc123"}));
+    .with_candidate_sha("rev-abc123")
+    .with_accepted_rev("main@100")
+    .with_payload(json!({"title": "Session-native autonomous run", "commit_sha": "rev-abc123"}));
     created.decapod_session_id = Some("sess-6".to_string());
     created.work_unit_id = Some("wu-6".to_string());
 
-    let mut approval_req = SourceEvent::new(
+    let mut working = SourceEvent::new(
         "ev-c2",
-        "approval.requested",
+        "autonomous.repair.started",
         "2026-12-05T14:00:02Z",
-        SourceType::Pincher,
-        "intent/human-6",
+        SourceType::Decapod,
+        "intent/session-6",
     )
     .with_repo_id("repo:amnion")
     .with_run("run-6")
+    .with_candidate_sha("rev-abc123")
+    .with_accepted_rev("main@100")
     .with_payload(json!({
-        "decision_id": "dec-6",
-        "canonical_decision_id": "canon-dec-6",
-        "reason": "Confirm release promotion gate"
+        "summary": "Kernel-adjudicated contract repair in progress",
+        "from_contract": "v1",
+        "to_contract": "v2",
+        "disposition": "admitted"
     }));
-    approval_req.decapod_session_id = Some("sess-6".to_string());
-    approval_req.work_unit_id = Some("wu-6".to_string());
+    working.decapod_session_id = Some("sess-6".to_string());
+    working.work_unit_id = Some("wu-6".to_string());
 
-    engine.apply_batch(vec![created, approval_req]);
+    engine.apply_batch(vec![created, working]);
     engine
 }
 
+fn render_screen_text(app: &App, width: u16, height: u16) -> String {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).expect("terminal");
+    terminal.draw(|frame| ui::draw(frame, app)).expect("draw");
+    let buf = terminal.backend().buffer();
+    let mut out = String::new();
+    for y in 0..height {
+        for x in 0..width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
 #[test]
-fn pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_failures() {
+fn pincher_http_routes_match_live_server_for_optional_session_controls() {
     let server = spawn_scripted_http_server(vec![
-        (
-            202,
-            json!({"request_id": "req-dec-1", "message": "decision queued"}).to_string(),
-        ),
         (
             200,
             json!({"request_id": "req-msg-1", "message": "message accepted"}).to_string(),
@@ -407,53 +399,39 @@ fn pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_fa
 
     let router = PincherActionRouter::new(None, Some(server.base_url.clone()), None);
     let corr = ActionCorrelation {
-        intent_id: Some("intent/human-6".to_string()),
+        intent_id: Some("intent/session-6".to_string()),
         run_id: Some("run-42".to_string()),
         session_id: Some("sess-42".to_string()),
         work_unit_id: Some("wu-42".to_string()),
-        request_id: Some("req-dec-1".to_string()),
+        request_id: Some("req-msg-1".to_string()),
         subject_rev: Some("sha-deadbeef".to_string()),
         actor: Some("human:alex".to_string()),
         repo_id: Some("repo:amnion".to_string()),
         custody_id: Some("sess-42".to_string()),
-        scope: Some("decision:dec-99".to_string()),
+        scope: Some("run:run-42".to_string()),
     };
 
-    // 1. decide -> POST /v1/runs/{run_id}/decisions (NOT /decisions/{decision_id})
-    let dec_receipt = router.decide_correlated(
-        Path::new("/tmp/repo"),
-        "run-42",
-        "dec-99",
-        DecisionAction::Approve,
-        Some("Verified exact subject"),
-        &corr,
-    );
-    assert_eq!(dec_receipt.state, ReceiptState::Requested);
-    assert!(!dec_receipt.authoritative);
-    assert_eq!(dec_receipt.intent_id.as_deref(), Some("intent/human-6"));
-    assert_eq!(dec_receipt.run_id.as_deref(), Some("run-42"));
-    assert_eq!(dec_receipt.session_id.as_deref(), Some("sess-42"));
-    assert_eq!(dec_receipt.work_unit_id.as_deref(), Some("wu-42"));
-    assert_eq!(dec_receipt.request_id, "req-dec-1");
-
-    // 2. send_message -> POST /v1/runs/{run_id}/message (NOT /messages)
-    let mut msg_corr = corr.clone();
-    msg_corr.request_id = Some("req-msg-1".to_string());
+    // 1. send_message -> POST /v1/runs/{run_id}/message
     let msg_receipt = router.send_message_correlated(
         Path::new("/tmp/repo"),
         "run-42",
         "Check migration rollback",
-        &msg_corr,
+        &corr,
     );
     assert_eq!(msg_receipt.state, ReceiptState::Acknowledged);
     assert!(!msg_receipt.authoritative);
+    assert_eq!(msg_receipt.intent_id.as_deref(), Some("intent/session-6"));
+    assert_eq!(msg_receipt.run_id.as_deref(), Some("run-42"));
+    assert_eq!(msg_receipt.session_id.as_deref(), Some("sess-42"));
+    assert_eq!(msg_receipt.work_unit_id.as_deref(), Some("wu-42"));
+    assert_eq!(msg_receipt.request_id, "req-msg-1");
 
-    // 3. pause -> 404 returns Unavailable (not Rejected, never mutates state)
+    // 2. pause -> 404 returns Unavailable (not Rejected, never mutates state)
     let pause_receipt = router.pause_run_correlated(Path::new("/tmp/repo"), "run-42", &corr);
     assert_eq!(pause_receipt.state, ReceiptState::Unavailable);
     assert!(!pause_receipt.authoritative);
 
-    // 4. handoff_accept -> 501 returns Unavailable
+    // 3. handoff_accept -> 501 returns Unavailable
     let handoff_receipt = router.handoff_accept_correlated(
         Path::new("/tmp/repo"),
         "run-42",
@@ -464,18 +442,18 @@ fn pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_fa
     assert_eq!(handoff_receipt.state, ReceiptState::Unavailable);
     assert!(!handoff_receipt.authoritative);
 
-    // 5. 403 -> Rejected (authority denial)
+    // 4. 403 -> Rejected (authority denial)
     let denied_receipt =
         router.handoff_reject_correlated(Path::new("/tmp/repo"), "run-42", "hoff-7", None, &corr);
     assert_eq!(denied_receipt.state, ReceiptState::Rejected);
     assert!(!denied_receipt.authoritative);
 
-    // 6. 503 -> Unavailable (authority service unavailable)
+    // 5. 503 -> Unavailable (authority service unavailable)
     let unavail_receipt = router.cancel_run_correlated(Path::new("/tmp/repo"), "run-42", &corr);
     assert_eq!(unavail_receipt.state, ReceiptState::Unavailable);
     assert!(!unavail_receipt.authoritative);
 
-    // 7. 504 -> TimedOut
+    // 6. 504 -> TimedOut
     let timeout_receipt =
         router.resume_run_correlated(Path::new("/tmp/repo"), "run-42", None, &corr);
     assert_eq!(timeout_receipt.state, ReceiptState::TimedOut);
@@ -484,38 +462,29 @@ fn pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_fa
     server.handle.join().expect("server thread");
 
     let reqs = server.captured.lock().unwrap();
-    assert_eq!(reqs.len(), 7);
-
-    // Verify decide path + body contract
-    assert_eq!(reqs[0].method, "POST");
-    assert_eq!(reqs[0].path, "/v1/runs/run-42/decisions");
-    assert_eq!(reqs[0].request_id_header.as_deref(), Some("req-dec-1"));
-    let dec_body: Value = serde_json::from_str(&reqs[0].body).expect("decide json");
-    assert_eq!(dec_body["decision_id"], "dec-99");
-    assert_eq!(dec_body["action"], "approve");
-    assert_eq!(dec_body["request_id"], "req-dec-1");
-    assert_eq!(dec_body["subject_rev"], "sha-deadbeef");
-    assert_eq!(dec_body["intent_id"], "intent/human-6");
-    assert_eq!(dec_body["session_id"], "sess-42");
-    assert_eq!(dec_body["work_unit_id"], "wu-42");
+    assert_eq!(reqs.len(), 6);
 
     // Verify send_message path + body contract
-    assert_eq!(reqs[1].method, "POST");
-    assert_eq!(reqs[1].path, "/v1/runs/run-42/message");
-    let msg_body: Value = serde_json::from_str(&reqs[1].body).expect("message json");
+    assert_eq!(reqs[0].method, "POST");
+    assert_eq!(reqs[0].path, "/v1/runs/run-42/message");
+    assert_eq!(reqs[0].request_id_header.as_deref(), Some("req-msg-1"));
+    let msg_body: Value = serde_json::from_str(&reqs[0].body).expect("message json");
     assert_eq!(msg_body["message"], "Check migration rollback");
     assert_eq!(msg_body["request_id"], "req-msg-1");
+    assert_eq!(msg_body["intent_id"], "intent/session-6");
+    assert_eq!(msg_body["session_id"], "sess-42");
+    assert_eq!(msg_body["work_unit_id"], "wu-42");
 
     // Verify pause & handoff routes
-    assert_eq!(reqs[2].path, "/v1/runs/run-42/pause");
-    assert_eq!(reqs[3].path, "/v1/runs/run-42/handoff");
-    let handoff_accept_body: Value = serde_json::from_str(&reqs[3].body).expect("handoff json");
+    assert_eq!(reqs[1].path, "/v1/runs/run-42/pause");
+    assert_eq!(reqs[2].path, "/v1/runs/run-42/handoff");
+    let handoff_accept_body: Value = serde_json::from_str(&reqs[2].body).expect("handoff json");
     assert_eq!(handoff_accept_body["handoff_id"], "hoff-7");
     assert_eq!(handoff_accept_body["action"], "accept");
     assert_eq!(handoff_accept_body["subject_rev"], "sha-deadbeef");
 
-    assert_eq!(reqs[4].path, "/v1/runs/run-42/handoff");
-    let handoff_reject_body: Value = serde_json::from_str(&reqs[4].body).expect("handoff json");
+    assert_eq!(reqs[3].path, "/v1/runs/run-42/handoff");
+    let handoff_reject_body: Value = serde_json::from_str(&reqs[3].body).expect("handoff json");
     assert_eq!(handoff_reject_body["action"], "reject");
 
     // Disconnect / unreachable port returns Unavailable safely without panicking.
@@ -526,14 +495,15 @@ fn pincher_http_routes_match_live_server_and_handle_unavailable_and_authority_fa
 }
 
 #[test]
-fn keypress_confirmations_register_pending_actions_without_optimistic_approval_or_promotion() {
-    let mut engine = seed_correlated_approval_engine();
+fn optional_controls_register_pending_actions_without_optimistic_mutation_and_no_approval_keys() {
+    let mut engine = seed_correlated_session_engine();
     let mut app = App::new(engine.state().projections());
     app.set_actor("human:alex");
     let router = CorrelatedEchoRouter::queued(Some("2026-12-05T14:00:05Z"));
 
-    // ReadOnly mode blocks pause, cancel, approve, handoff locally via GuardedActionRouter.
-    for blocked_key in ['a', 'x', 'c', 'p', 'u', 'h', 'H'] {
+    // ReadOnly mode blocks all mutating optional controls locally via GuardedActionRouter.
+    // Legacy approval keys ('a', 'x') are no-ops and NEVER open any approval modal.
+    for blocked_key in ['a', 'x', 'r', 'c', 'p', 'u', 'h', 'H'] {
         app.handle_key_with_router_and_reducer(
             key(KeyCode::Char(blocked_key)),
             &router,
@@ -553,6 +523,18 @@ fn keypress_confirmations_register_pending_actions_without_optimistic_approval_o
     );
     assert_eq!(app.request_mode, RequestMode::GovernedChange);
 
+    // Even in GovernedChange, 'a' and 'x' NEVER open approval/decision modals.
+    for removed_key in ['a', 'x'] {
+        app.handle_key_with_router_and_reducer(
+            key(KeyCode::Char(removed_key)),
+            &router,
+            Path::new("."),
+            &mut engine,
+        );
+        assert_eq!(app.input_mode, InputMode::Normal);
+    }
+    assert!(engine.ack_ledger().pending_requests().is_empty());
+
     // Esc cancels confirmation modal cleanly without dispatching.
     app.handle_key_with_router_and_reducer(
         key(KeyCode::Char('p')),
@@ -565,14 +547,43 @@ fn keypress_confirmations_register_pending_actions_without_optimistic_approval_o
     assert_eq!(app.input_mode, InputMode::Normal);
     assert!(engine.ack_ledger().pending_requests().is_empty());
 
-    // Confirm Approve via 'a' + Enter -> registers PendingActionRequest with full correlation.
+    // Optional conversation ('r' + text + Enter) dispatches send_message without mutating governance state.
     app.handle_key_with_router_and_reducer(
-        key(KeyCode::Char('a')),
+        key(KeyCode::Char('r')),
         &router,
         Path::new("."),
         &mut engine,
     );
-    assert!(matches!(app.input_mode, InputMode::ConfirmDecision { .. }));
+    assert!(matches!(app.input_mode, InputMode::ReplyMessage { .. }));
+    for ch in "Keep migrations reversible".chars() {
+        app.handle_key_with_router_and_reducer(
+            key(KeyCode::Char(ch)),
+            &router,
+            Path::new("."),
+            &mut engine,
+        );
+    }
+    app.handle_key_with_router_and_reducer(
+        key(KeyCode::Enter),
+        &router,
+        Path::new("."),
+        &mut engine,
+    );
+    assert_eq!(app.input_mode, InputMode::Normal);
+    assert_eq!(
+        app.action_receipts.last().unwrap().action_kind,
+        "send_message"
+    );
+    assert!(!app.action_receipts.last().unwrap().authoritative);
+
+    // Confirm Pause via 'p' + Enter -> registers PendingActionRequest with full correlation.
+    app.handle_key_with_router_and_reducer(
+        key(KeyCode::Char('p')),
+        &router,
+        Path::new("."),
+        &mut engine,
+    );
+    assert!(matches!(app.input_mode, InputMode::ConfirmPause { .. }));
     app.handle_key_with_router_and_reducer(
         key(KeyCode::Enter),
         &router,
@@ -584,100 +595,63 @@ fn keypress_confirmations_register_pending_actions_without_optimistic_approval_o
     let pending_list = engine.ack_ledger().pending_requests();
     assert_eq!(pending_list.len(), 1);
     let pending = pending_list[0].clone();
-    assert_eq!(pending.operation, ActionOperation::Approve);
-    assert_eq!(pending.intent_id, "intent/human-6");
+    assert_eq!(pending.operation, ActionOperation::Pause);
+    assert_eq!(pending.intent_id, "intent/session-6");
     assert_eq!(pending.run_id.as_deref(), Some("run-6"));
     assert_eq!(pending.session_id.as_deref(), Some("sess-6"));
     assert_eq!(pending.work_unit_id.as_deref(), Some("wu-6"));
-    assert_eq!(pending.decision_id.as_deref(), Some("dec-6"));
-    assert_eq!(pending.subject_rev, "rev-abc123");
+    assert_eq!(pending.subject_rev, "main@100");
     assert_eq!(pending.state, PendingAckLifecycle::Pending);
 
-    // PROHIBITED OPTIMISTIC TRANSITIONS: pending -> approved and ready -> promoted MUST NOT happen!
-    let proj_after_dispatch = engine.state().projection("intent/human-6").unwrap();
-    assert_eq!(proj_after_dispatch.status, IntentStatus::WaitingApproval);
-    assert_eq!(proj_after_dispatch.attention, Attention::Approval);
-    assert!(proj_after_dispatch.has_open_decision());
-    assert!(!proj_after_dispatch.is_pr_ready());
-
-    // Non-Decapod Pincher `run.ready` + `approval.granted` CANNOT promote or approve!
-    let spoofed_ack = make_ack("rcpt-spoof-6", &pending, ActionAckStatus::Accepted);
-    engine.apply(
-        SourceEvent::new(
-            "ev-spoof-approve",
-            "approval.granted",
-            "2026-12-05T14:00:08Z",
-            SourceType::Pincher,
-            "intent/human-6",
-        )
-        .with_run("run-6")
-        .with_payload(json!({ "receipt": spoofed_ack })),
+    // PROHIBITED OPTIMISTIC TRANSITIONS: local Pause request MUST NOT mark run Interrupted or VerifiedDelivery!
+    let proj_after_dispatch = engine.state().projection("intent/session-6").unwrap();
+    assert_eq!(
+        proj_after_dispatch.operational_state,
+        OperationalState::AutonomousRepair
     );
+    assert_eq!(proj_after_dispatch.status, IntentStatus::AutonomousRepair);
+    assert!(!proj_after_dispatch.is_verified_delivery());
+
+    // Non-Decapod Pincher `run.ready` CANNOT establish verified delivery!
     engine.apply(
         SourceEvent::new(
             "ev-spoof-ready",
             "run.ready",
             "2026-12-05T14:00:09Z",
             SourceType::Pincher,
-            "intent/human-6",
+            "intent/session-6",
         )
+        .with_repo_id("repo:amnion")
         .with_run("run-6")
         .with_payload(json!({"pr_ready": true})),
     );
-    let proj_after_spoof = engine.state().projection("intent/human-6").unwrap();
-    assert!(proj_after_spoof.has_open_decision());
-    assert_eq!(proj_after_spoof.status, IntentStatus::WaitingApproval);
+    let proj_after_spoof = engine.state().projection("intent/session-6").unwrap();
+    assert!(!proj_after_spoof.is_verified_delivery());
     assert!(!proj_after_spoof.is_pr_ready());
 
-    // Authoritative Decapod `approval.granted` with Pincher's nested receipt shape settles approval!
-    let valid_ack = make_ack("rcpt-auth-6", &pending, ActionAckStatus::Accepted);
-    let mut auth_event = SourceEvent::new(
-        "ev-auth-approve",
-        "approval.granted",
-        "2026-12-05T14:00:10Z",
-        SourceType::Decapod,
-        "intent/human-6",
-    )
-    .with_repo_id("repo:amnion")
-    .with_run("run-6")
-    .with_payload(json!({
-        "receipt": {
-            "receipt_id": valid_ack.receipt_id,
-            "receipt_sha256": valid_ack.receipt_sha256,
-            "canonical_ack_sha256": valid_ack.receipt_sha256,
-            "authority_basis": "decapod.trusted_decision_channel.v1",
-            "external_decision_id": "canon-dec-6",
-            "expires_at": "2026-12-06T14:00:00Z",
-            "actor": valid_ack.actor,
-            "repo_id": valid_ack.repo_id,
-            "subject_rev": valid_ack.subject_rev,
-            "action": "approve",
-            "scope": valid_ack.scope,
-            "custody_id": valid_ack.custody_id,
-            "request_id": valid_ack.request_id,
-            "decision_id": "dec-6",
-            "decided_at": "2026-12-05T14:00:10Z"
-        }
-    }));
-    auth_event.decapod_session_id = Some("sess-6".to_string());
-    auth_event.work_unit_id = Some("wu-6".to_string());
-
-    engine.apply(auth_event);
-
-    let proj_after_ack = engine.state().projection("intent/human-6").unwrap();
-    assert!(!proj_after_ack.has_open_decision());
+    // Authoritative Decapod Pause ack settles pause cleanly.
+    let valid_ack = make_ack("rcpt-pause-auth-6", &pending, ActionAckStatus::Accepted);
     assert_eq!(
-        proj_after_ack.pending_decisions[0].state,
-        DecisionState::Granted
+        engine.apply_action_receipt_ack(valid_ack),
+        ReceiptAckOutcome::Acknowledged {
+            request_id: pending.request_id.clone(),
+            receipt_id: "rcpt-pause-auth-6".to_string(),
+            operation: ActionOperation::Pause,
+        }
     );
-    assert_eq!(proj_after_ack.status, IntentStatus::Working);
-    // STILL not pr_ready without a canonical ValidationReceipt!
-    assert!(!proj_after_ack.is_pr_ready());
+
+    let proj_after_ack = engine.state().projection("intent/session-6").unwrap();
+    assert_eq!(proj_after_ack.status, IntentStatus::Interrupted);
+    assert_eq!(
+        proj_after_ack.operational_state,
+        OperationalState::PausedOrCancelled
+    );
+    assert!(!proj_after_ack.is_verified_delivery());
 }
 
 #[test]
 fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_retry() {
-    let mut engine = seed_correlated_approval_engine();
+    let mut engine = seed_correlated_session_engine();
     let mut app = App::new(engine.state().projections());
     app.set_actor("human:alex");
     let router = CorrelatedEchoRouter::queued(Some("2026-12-05T14:00:05Z"));
@@ -689,7 +663,7 @@ fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_r
         &mut engine,
     );
     app.handle_key_with_router_and_reducer(
-        key(KeyCode::Char('a')),
+        key(KeyCode::Char('p')),
         &router,
         Path::new("."),
         &mut engine,
@@ -729,9 +703,8 @@ fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_r
         app.action_receipts.last().unwrap().state,
         ReceiptState::TimedOut
     );
-    let proj_timed_out = engine.state().projection("intent/human-6").unwrap();
-    assert_eq!(proj_timed_out.status, IntentStatus::WaitingApproval);
-    assert!(proj_timed_out.has_open_decision());
+    let proj_timed_out = engine.state().projection("intent/session-6").unwrap();
+    assert_eq!(proj_timed_out.status, IntentStatus::AutonomousRepair);
 
     // Late receipt for the timed-out request MUST be safely rejected!
     let late_ack = make_ack(
@@ -744,18 +717,19 @@ fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_r
         ReceiptAckOutcome::Rejected(ReceiptAckRejection::RequestAlreadyTerminal { ref state })
             if state.contains("timed_out")
     ));
-    assert!(
+    assert_eq!(
         engine
             .state()
-            .projection("intent/human-6")
+            .projection("intent/session-6")
             .unwrap()
-            .has_open_decision()
+            .status,
+        IntentStatus::AutonomousRepair
     );
 
     // Safe retry via App links `retry_of_request_id` automatically and carries full correlation!
     let retry_router = CorrelatedEchoRouter::queued(Some("2026-12-05T14:01:00Z"));
     app.handle_key_with_router_and_reducer(
-        key(KeyCode::Char('a')),
+        key(KeyCode::Char('p')),
         &retry_router,
         Path::new("."),
         &mut engine,
@@ -778,7 +752,7 @@ fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_r
         retry_req.retry_of_request_id.as_deref(),
         Some(first_req.request_id.as_str())
     );
-    assert_eq!(retry_req.intent_id, "intent/human-6");
+    assert_eq!(retry_req.intent_id, "intent/session-6");
     assert_eq!(retry_req.run_id.as_deref(), Some("run-6"));
     assert_eq!(retry_req.session_id.as_deref(), Some("sess-6"));
     assert_eq!(retry_req.work_unit_id.as_deref(), Some("wu-6"));
@@ -791,15 +765,16 @@ fn timeout_transitions_cleanly_rejects_late_receipt_and_allows_correlated_safe_r
         ReceiptAckOutcome::Acknowledged {
             request_id: retry_req.request_id.clone(),
             receipt_id: "rcpt-retry-ok".to_string(),
-            operation: ActionOperation::Approve,
+            operation: ActionOperation::Pause,
         }
     );
-    assert!(
-        !engine
+    assert_eq!(
+        engine
             .state()
-            .projection("intent/human-6")
+            .projection("intent/session-6")
             .unwrap()
-            .has_open_decision()
+            .status,
+        IntentStatus::Interrupted
     );
 }
 
@@ -1011,12 +986,12 @@ fn guarded_and_readonly_routers_cover_pause_and_handoff_operations() {
 #[test]
 fn calm_default_view_hides_raw_receipts_while_progressive_detail_shows_correlation_and_modals_render()
  {
-    let mut engine = seed_correlated_approval_engine();
+    let mut engine = seed_correlated_session_engine();
     let mut app = App::new(engine.state().projections());
     app.set_actor("human:alex");
     let router = CorrelatedEchoRouter::queued(Some("2026-12-05T14:00:05Z"));
 
-    // Dispatch an approve request so there is an active pending action in `app.ack_ledger`.
+    // Dispatch a Pause request so there is an active pending action in `app.ack_ledger`.
     app.handle_key_with_router_and_reducer(
         key(KeyCode::Char('m')),
         &router,
@@ -1024,7 +999,7 @@ fn calm_default_view_hides_raw_receipts_while_progressive_detail_shows_correlati
         &mut engine,
     );
     app.handle_key_with_router_and_reducer(
-        key(KeyCode::Char('a')),
+        key(KeyCode::Char('p')),
         &router,
         Path::new("."),
         &mut engine,
@@ -1037,48 +1012,43 @@ fn calm_default_view_hides_raw_receipts_while_progressive_detail_shows_correlati
     );
     let req_id = app.action_receipts.last().unwrap().request_id.clone();
 
-    let render_text = |app: &App| -> String {
-        let backend = TestBackend::new(120, 40);
-        let mut terminal = Terminal::new(backend).expect("terminal");
-        terminal.draw(|frame| ui::draw(frame, app)).expect("draw");
-        let buf = terminal.backend().buffer();
-        let mut out = String::new();
-        for y in 0..buf.area.height {
-            for x in 0..buf.area.width {
-                out.push_str(buf[(x, y)].symbol());
-            }
-            out.push('\n');
-        }
-        out
-    };
-
-    // 1. Calm default view (Quiet + !detail_open): shows concise `[Requested] Approve` without raw correlation tuples.
+    // 1. Calm default view (Quiet + !detail_open): shows concise `[Requested] Pause run` without raw correlation tuples.
     assert_eq!(app.verbosity, Verbosity::Quiet);
     assert!(!app.detail_open);
-    let calm_screen = render_text(&app);
-    assert!(calm_screen.contains("[Requested] Approve"));
+    let calm_screen = render_screen_text(&app, 120, 40);
+    assert!(calm_screen.contains("[Requested] Pause run"));
     assert!(!calm_screen.contains("corr: intent="));
     assert!(!calm_screen.contains("work_unit="));
+    // Footer must NOT advertise approval decision keys or passkey prompts.
+    assert!(!calm_screen.contains("a/x dec"));
+    assert!(!calm_screen.contains("webauthn"));
 
     // 2. Progressive detail (detail_open = true): surfaces raw request_id + full correlation tuple.
     app.detail_open = true;
-    let detail_screen = render_text(&app);
+    let detail_screen = render_screen_text(&app, 120, 40);
     assert!(detail_screen.contains(&req_id));
     assert!(detail_screen.contains("session=sess-6"));
     assert!(detail_screen.contains("work_unit=wu-6"));
 
     // 3. Events tab also renders raw receipts cleanly.
     app.active_tab = DetailTab::Events;
-    let events_screen = render_text(&app);
+    let events_screen = render_screen_text(&app, 120, 40);
     assert!(events_screen.contains(&req_id));
 
-    // 4. ConfirmPause and ConfirmHandoff modals render without panic.
+    // 4. ConfirmPause, ReplyMessage, and ConfirmHandoff modals render without panic.
     app.active_tab = DetailTab::Summary;
     app.input_mode = InputMode::ConfirmPause {
         run_id: "run-6".to_string(),
     };
-    let pause_modal = render_text(&app);
+    let pause_modal = render_screen_text(&app, 120, 40);
     assert!(pause_modal.contains("Confirm Pause Run"));
+
+    app.input_mode = InputMode::ReplyMessage {
+        run_id: "run-6".to_string(),
+        buffer: "Optional context note".to_string(),
+    };
+    let reply_modal = render_screen_text(&app, 120, 40);
+    assert!(reply_modal.contains("Reply to Run (optional conversation)"));
 
     app.input_mode = InputMode::ConfirmHandoff {
         run_id: "run-6".to_string(),
@@ -1086,20 +1056,19 @@ fn calm_default_view_hides_raw_receipts_while_progressive_detail_shows_correlati
         accept: true,
         comment: "ship it".to_string(),
     };
-    let handoff_modal = render_text(&app);
+    let handoff_modal = render_screen_text(&app, 120, 40);
     assert!(handoff_modal.contains("Confirm Accept Handoff"));
 }
 
 #[test]
-fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guards() {
-    let mut engine = seed_correlated_approval_engine();
-    // Also add a requested handoff on the same intent so HandoffReject can be exercised cleanly.
+fn cancel_pause_resume_and_handoff_reject_confirmations_and_duplicate_replay_guards() {
+    let mut engine = seed_correlated_session_engine();
     let mut handoff_req = SourceEvent::new(
         "ev-c3-handoff",
         "handoff.requested",
         "2026-12-05T14:00:03Z",
         SourceType::Pincher,
-        "intent/human-6",
+        "intent/session-6",
     )
     .with_repo_id("repo:amnion")
     .with_run("run-6")
@@ -1120,20 +1089,14 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
         &mut engine,
     );
 
-    // 1. Deny ('x' + Enter) -> registers PendingActionRequest(Deny) without mutating projection.
+    // 1. ConfirmPause ('p' + Enter) -> registers PendingActionRequest(Pause).
     app.handle_key_with_router_and_reducer(
-        key(KeyCode::Char('x')),
+        key(KeyCode::Char('p')),
         &router,
         Path::new("."),
         &mut engine,
     );
-    assert!(matches!(
-        app.input_mode,
-        InputMode::ConfirmDecision {
-            action: DecisionAction::Deny,
-            ..
-        }
-    ));
+    assert!(matches!(app.input_mode, InputMode::ConfirmPause { .. }));
     app.handle_key_with_router_and_reducer(
         key(KeyCode::Enter),
         &router,
@@ -1197,14 +1160,14 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
         .collect();
     assert_eq!(pending_all.len(), 4);
 
-    // None of the 4 dispatches optimistically mutated decision or handoff!
-    let proj_before = engine.state().projection("intent/human-6").unwrap();
-    assert!(proj_before.has_open_decision());
+    // None of the 4 dispatches optimistically mutated status or handoff!
+    let proj_before = engine.state().projection("intent/session-6").unwrap();
+    assert_eq!(proj_before.status, IntentStatus::HandedOff);
     assert!(!proj_before.custody.handoff.as_ref().unwrap().authoritative);
 
-    let deny_req = pending_all
+    let pause_req = pending_all
         .iter()
-        .find(|r| r.operation == ActionOperation::Deny)
+        .find(|r| r.operation == ActionOperation::Pause)
         .unwrap()
         .clone();
     let reject_req = pending_all
@@ -1218,45 +1181,31 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
         .unwrap()
         .clone();
 
-    // Authoritative Decapod `approval.denied` nested receipt settles Deny.
-    let deny_ack = make_ack("rcpt-deny-6", &deny_req, ActionAckStatus::Accepted);
-    let mut deny_ev = SourceEvent::new(
-        "ev-auth-deny",
-        "approval.denied",
-        "2026-12-05T14:00:11Z",
-        SourceType::Decapod,
-        "intent/human-6",
-    )
-    .with_repo_id("repo:amnion")
-    .with_run("run-6")
-    .with_payload(json!({ "receipt": deny_ack }));
-    deny_ev.decapod_session_id = Some("sess-6".to_string());
-    deny_ev.work_unit_id = Some("wu-6".to_string());
-    engine.apply(deny_ev);
+    // Authoritative Decapod Pause ack settles Pause.
+    let pause_ack = make_ack("rcpt-pause-6", &pause_req, ActionAckStatus::Accepted);
     assert_eq!(
-        engine
-            .state()
-            .projection("intent/human-6")
-            .unwrap()
-            .pending_decisions[0]
-            .state,
-        DecisionState::Denied
+        engine.apply_action_receipt_ack(pause_ack.clone()),
+        ReceiptAckOutcome::Acknowledged {
+            request_id: pause_req.request_id.clone(),
+            receipt_id: "rcpt-pause-6".to_string(),
+            operation: ActionOperation::Pause,
+        }
     );
 
-    // Duplicate of rcpt-deny-6 is safely rejected as DuplicateReceipt.
+    // Duplicate of rcpt-pause-6 is safely rejected as DuplicateReceipt.
     assert_eq!(
-        engine.apply_action_receipt_ack(deny_ack),
+        engine.apply_action_receipt_ack(pause_ack),
         ReceiptAckOutcome::Rejected(ReceiptAckRejection::DuplicateReceipt {
-            receipt_id: "rcpt-deny-6".to_string(),
+            receipt_id: "rcpt-pause-6".to_string(),
         })
     );
 
-    // Replay of rcpt-deny-6 ID against cancel_req is safely rejected as ReplayDetected.
-    let replayed = make_ack("rcpt-deny-6", &cancel_req, ActionAckStatus::Accepted);
+    // Replay of rcpt-pause-6 ID against cancel_req is safely rejected as ReplayDetected.
+    let replayed = make_ack("rcpt-pause-6", &cancel_req, ActionAckStatus::Accepted);
     assert_eq!(
         engine.apply_action_receipt_ack(replayed),
         ReceiptAckOutcome::Rejected(ReceiptAckRejection::ReplayDetected {
-            receipt_id: "rcpt-deny-6".to_string(),
+            receipt_id: "rcpt-pause-6".to_string(),
         })
     );
 
@@ -1267,7 +1216,7 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
         "handoff.rejected",
         "2026-12-05T14:00:12Z",
         SourceType::Decapod,
-        "intent/human-6",
+        "intent/session-6",
     )
     .with_repo_id("repo:amnion")
     .with_run("run-6")
@@ -1276,435 +1225,58 @@ fn deny_cancel_resume_and_handoff_reject_confirmations_and_duplicate_replay_guar
     rej_ev.work_unit_id = Some("wu-6".to_string());
     engine.apply(rej_ev);
 
-    let proj_after = engine.state().projection("intent/human-6").unwrap();
+    let proj_after = engine.state().projection("intent/session-6").unwrap();
     let handoff = proj_after.custody.handoff.as_ref().unwrap();
     assert_eq!(handoff.state, "rejected");
     assert!(handoff.authoritative);
     assert_eq!(proj_after.attention, Attention::HandoffDecision);
 }
 
-fn render_screen_text(app: &App, width: u16, height: u16) -> String {
-    let backend = TestBackend::new(width, height);
-    let mut terminal = Terminal::new(backend).expect("terminal");
-    terminal.draw(|frame| ui::draw(frame, app)).expect("draw");
-    let buf = terminal.backend().buffer();
-    let mut out = String::new();
-    for y in 0..height {
-        for x in 0..width {
-            out.push_str(buf[(x, y)].symbol());
-        }
-        out.push('\n');
-    }
-    out
-}
-
 #[test]
-fn decision_submission_dto_and_router_forward_optional_policy_receipt_envelope() {
-    let without = DecisionSubmissionRequest::new("/tmp/repo", "dec-2294", "approve");
-    let raw_without = serde_json::to_value(&without).expect("serialize without");
-    assert!(
-        raw_without.get("policy_receipt_envelope").is_none(),
-        "policy_receipt_envelope must be omitted when None"
-    );
-
-    let envelope = r#"{"schema_version":2,"kind":"local_webauthn","assertion":"sig-2294"}"#;
-    let with_env = DecisionSubmissionRequest::new("/tmp/repo", "dec-2294", "approve")
-        .with_policy_receipt_envelope(Some(envelope));
-    let raw_with = serde_json::to_value(&with_env).expect("serialize with");
-    assert_eq!(raw_with["policy_receipt_envelope"], envelope);
-
-    let server = spawn_scripted_http_server(vec![
-        (
-            202,
-            r#"{"request_id":"req-bare","message":"queued without envelope"}"#.to_string(),
-        ),
-        (
-            202,
-            r#"{"request_id":"req-webauthn","message":"queued with webauthn receipt"}"#.to_string(),
-        ),
-    ]);
-
-    let router = PincherActionRouter::new(None, Some(server.base_url.clone()), None);
-    let corr_bare = ActionCorrelation {
-        intent_id: Some("intent/2294".to_string()),
-        run_id: Some("run-2294".to_string()),
-        request_id: Some("req-bare".to_string()),
-        subject_rev: Some("sha-2294".to_string()),
-        ..ActionCorrelation::default()
-    };
-    let receipt_bare = router.decide_with_policy_receipt(
-        Path::new("/tmp/repo"),
-        "run-2294",
-        "dec-2294",
-        DecisionAction::Approve,
-        Some("bare attempt"),
-        None,
-        &corr_bare,
-    );
-    assert_eq!(receipt_bare.state, ReceiptState::Requested);
-    assert!(!receipt_bare.authoritative);
-
-    let corr_signed = ActionCorrelation {
-        request_id: Some("req-webauthn".to_string()),
-        ..corr_bare
-    };
-    let receipt_signed = router.decide_with_policy_receipt(
-        Path::new("/tmp/repo"),
-        "run-2294",
-        "dec-2294",
-        DecisionAction::Approve,
-        Some("signed webauthn"),
-        Some(envelope),
-        &corr_signed,
-    );
-    assert_eq!(receipt_signed.state, ReceiptState::Requested);
-    assert!(!receipt_signed.authoritative);
-
-    server.handle.join().expect("server thread");
-
-    let reqs = server.captured.lock().unwrap();
-    assert_eq!(reqs.len(), 2);
-    assert_eq!(reqs[0].path, "/v1/runs/run-2294/decisions");
-    let body0: Value = serde_json::from_str(&reqs[0].body).expect("body0 json");
-    assert!(
-        body0.get("policy_receipt_envelope").is_none(),
-        "HTTP body must omit policy_receipt_envelope when None"
-    );
-    assert_eq!(body0["decision_id"], "dec-2294");
-    assert_eq!(body0["action"], "approve");
-
-    let body1: Value = serde_json::from_str(&reqs[1].body).expect("body1 json");
-    assert_eq!(body1["policy_receipt_envelope"], envelope);
-    assert_eq!(body1["decision_id"], "dec-2294");
-    assert_eq!(body1["action"], "approve");
-}
-
-#[test]
-fn projection_and_tui_render_cloud_portal_and_local_webauthn_consent_channels() {
-    // 1. Cloud portal decision (nested Pincher `payload.decision` format with `?governance_request=` URL).
-    let cloud_url =
-        "https://portal.decapod.test/?governance_request=gov-2294&project_id=DecapodLabs%2Famnion";
-    let cloud_events = vec![
+fn legacy_approval_events_never_create_mandatory_approval_routing_or_passkey_prompts() {
+    let legacy_events = vec![
         SourceEvent::new(
-            "ev-c1",
+            "ev-leg-1",
             "intent.created",
             "2026-12-10T10:00:00Z",
             SourceType::Pincher,
-            "intent/cloud-2294",
+            "intent/legacy-2294",
         )
-        .with_run("run-cloud-2294")
-        .with_payload(json!({"title": "Cloud proof contract transition"})),
+        .with_repo_id("repo:amnion")
+        .with_run("run-legacy-2294")
+        .with_payload(json!({"title": "Contract transition without mandatory approval"})),
         SourceEvent::new(
-            "ev-c2",
+            "ev-leg-2",
             "approval.requested",
             "2026-12-10T10:00:01Z",
             SourceType::Decapod,
-            "intent/cloud-2294",
+            "intent/legacy-2294",
         )
-        .with_run("run-cloud-2294")
+        .with_repo_id("repo:amnion")
+        .with_run("run-legacy-2294")
         .with_payload(json!({
             "decision": {
-                "decision_id": "dec-cloud-2294",
+                "decision_id": "dec-legacy-2294",
                 "category": "repository_contract_transition",
-                "rationale": "Cloud Portal authorization required for proof contract transition",
-                "options": [
-                    {"id": "approve", "label": "Verify Cloud approval & resume"},
-                    {"id": "deny", "label": "Reject transition"}
-                ],
-                "scope": "repo.pr-readiness.v1",
-                "consent_channel": "cloud_portal",
-                "consent_url": cloud_url,
-                "cloud_request_id": "gov-2294"
+                "rationale": "Legacy proof contract transition payload",
+                "consent_channel": "local_webauthn"
             }
         })),
     ];
 
-    let cloud_state = Reducer::new().reduce(cloud_events);
-    let cloud_proj = cloud_state
-        .projection("intent/cloud-2294")
-        .expect("cloud projection");
-    assert_eq!(cloud_proj.pending_decisions.len(), 1);
-    let cloud_dec = &cloud_proj.pending_decisions[0];
-    assert_eq!(cloud_dec.consent_channel.as_deref(), Some("cloud_portal"));
-    assert_eq!(cloud_dec.consent_url.as_deref(), Some(cloud_url));
-    assert_eq!(cloud_dec.cloud_request_id.as_deref(), Some("gov-2294"));
-    assert!(cloud_dec.is_cloud_portal());
+    let state = Reducer::new().reduce(legacy_events);
+    let proj = state
+        .projection("intent/legacy-2294")
+        .expect("legacy projection");
+    assert_eq!(proj.operational_state, OperationalState::AutonomousRepair);
+    assert_eq!(proj.status, IntentStatus::AutonomousRepair);
+    assert!(!proj.is_verified_delivery());
 
-    let mut cloud_app = App::new(cloud_state.projections());
-    cloud_app.verbosity = Verbosity::Detailed;
-    let summary_text = render_screen_text(&cloud_app, 140, 36);
-    assert!(
-        summary_text.contains("cloud_portal"),
-        "summary should render cloud_portal consent_channel:\n{summary_text}"
-    );
-    assert!(
-        summary_text.contains("?governance_request=gov-2294"),
-        "summary should render Cloud Portal ?governance_request= URL:\n{summary_text}"
-    );
-
-    // Open decision modal and confirm channel + URL render cleanly.
-    let router = ReadOnlyActionRouter::fixture();
-    cloud_app.handle_key_with_router(key(KeyCode::Char('m')), &router, Path::new("."));
-    cloud_app.handle_key_with_router(key(KeyCode::Char('a')), &router, Path::new("."));
-    let modal_text = render_screen_text(&cloud_app, 120, 36);
-    assert!(
-        modal_text.contains("cloud_portal"),
-        "decision modal should display cloud_portal:\n{modal_text}"
-    );
-    assert!(
-        modal_text.contains("?governance_request=gov-2294"),
-        "decision modal should display ?governance_request= URL:\n{modal_text}"
-    );
-
-    // 2. Local / local_webauthn decision renders `decapod govern policy request` WebAuthn guidance.
-    for channel in ["local", "local_webauthn"] {
-        let local_events = vec![
-            SourceEvent::new(
-                format!("ev-l1-{channel}"),
-                "intent.created",
-                "2026-12-10T10:01:00Z",
-                SourceType::Pincher,
-                format!("intent/{channel}"),
-            )
-            .with_run(format!("run-{channel}"))
-            .with_payload(json!({"title": "Local WebAuthn contract transition"})),
-            SourceEvent::new(
-                format!("ev-l2-{channel}"),
-                "approval.requested",
-                "2026-12-10T10:01:01Z",
-                SourceType::Decapod,
-                format!("intent/{channel}"),
-            )
-            .with_run(format!("run-{channel}"))
-            .with_payload(json!({
-                "decision_id": format!("dec-{channel}"),
-                "decision_kind": "repository_contract_transition",
-                "reason": "Local passkey/WebAuthn policy receipt required",
-                "consent_channel": channel,
-                "scope": "repo.pr-readiness.v1",
-                "options": ["approve", "deny"]
-            })),
-        ];
-        let local_state = Reducer::new().reduce(local_events);
-        let local_proj = local_state
-            .projection(&format!("intent/{channel}"))
-            .expect("local projection");
-        assert!(local_proj.pending_decisions[0].is_local_webauthn_channel());
-
-        let mut local_app = App::new(local_state.projections());
-        let local_summary = render_screen_text(&local_app, 140, 36);
-        assert!(
-            local_summary.contains("decapod govern policy request"),
-            "summary should display WebAuthn guidance for {channel}:\n{local_summary}"
-        );
-
-        local_app.handle_key_with_router(key(KeyCode::Char('m')), &router, Path::new("."));
-        local_app.handle_key_with_router(key(KeyCode::Char('a')), &router, Path::new("."));
-        let local_modal = render_screen_text(&local_app, 120, 36);
-        assert!(
-            local_modal.contains(channel),
-            "modal should display channel {channel}:\n{local_modal}"
-        );
-        assert!(
-            local_modal.contains("decapod govern policy request"),
-            "modal should display WebAuthn guidance for {channel}:\n{local_modal}"
-        );
-    }
-}
-
-#[test]
-fn fail_closed_local_and_cloud_authority_rejections_keep_modal_open_and_unverified() {
-    // 1. LOCAL_AUTHORITY_RECEIPT_REQUIRED -> fail closed, keep modal open, allow attaching receipt and retrying.
-    let local_server = spawn_scripted_http_server(vec![
-        (
-            403,
-            r#"{"code":"LOCAL_AUTHORITY_RECEIPT_REQUIRED","error":"LOCAL_AUTHORITY_RECEIPT_REQUIRED: initiate native local_webauthn approval via `decapod govern policy request`","status":403}"#.to_string(),
-        ),
-        (
-            202,
-            r#"{"request_id":"req-retry-ok","message":"queued signed receipt for Decapod reconciliation"}"#.to_string(),
-        ),
-    ]);
-    let local_router = PincherActionRouter::new(None, Some(local_server.base_url.clone()), None);
-    let local_events = vec![
-        SourceEvent::new(
-            "ev-fc-1",
-            "intent.created",
-            "2026-12-10T10:02:00Z",
-            SourceType::Pincher,
-            "intent/fc-local",
-        )
-        .with_run("run-fc-local")
-        .with_payload(json!({"title": "Local fail-closed gate"})),
-        SourceEvent::new(
-            "ev-fc-2",
-            "approval.requested",
-            "2026-12-10T10:02:01Z",
-            SourceType::Decapod,
-            "intent/fc-local",
-        )
-        .with_run("run-fc-local")
-        .with_payload(json!({
-            "decision_id": "dec-fc-local",
-            "decision_kind": "repository_contract_transition",
-            "reason": "Requires WebAuthn policy receipt",
-            "consent_channel": "local_webauthn"
-        })),
-    ];
-    let local_state = Reducer::new().reduce(local_events);
-    let mut local_app = App::new(local_state.projections());
-    local_app.handle_key_with_router(
-        key(KeyCode::Char('m')),
-        &local_router,
-        Path::new("/tmp/repo"),
-    );
-    local_app.handle_key_with_router(
-        key(KeyCode::Char('a')),
-        &local_router,
-        Path::new("/tmp/repo"),
-    );
-    // Bare approval attempt (no policy_receipt_envelope) -> Pincher returns 403 LOCAL_AUTHORITY_RECEIPT_REQUIRED.
-    local_app.handle_key_with_router(key(KeyCode::Enter), &local_router, Path::new("/tmp/repo"));
-
-    assert_eq!(local_app.action_receipts.len(), 1);
-    assert_eq!(local_app.action_receipts[0].state, ReceiptState::Rejected);
-    assert!(!local_app.action_receipts[0].authoritative);
-    assert_eq!(
-        local_app.action_receipts[0].authority_error_code(),
-        Some(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED)
-    );
-    // Projection remains strictly WaitingApproval (never optimistically authorized!).
-    let proj = local_app.selected_projection().expect("proj");
-    assert_eq!(proj.status, IntentStatus::WaitingApproval);
-    assert_eq!(proj.attention, Attention::Approval);
-    assert!(proj.has_open_decision());
-    // Decision modal remains open displaying the fail-closed error and focusing receipt input!
-    assert!(matches!(
-        local_app.input_mode,
-        InputMode::ConfirmDecision {
-            editing_receipt: true,
-            last_error: Some(_),
-            ..
-        }
-    ));
-    let modal_after_reject = render_screen_text(&local_app, 120, 36);
-    assert!(
-        modal_after_reject.contains("LOCAL_AUTHORITY_RECEIPT_REQUIRED"),
-        "modal should display LOCAL_AUTHORITY_RECEIPT_REQUIRED:\n{modal_after_reject}"
-    );
-    assert!(
-        modal_after_reject.contains("NOT authorized"),
-        "modal should explicitly state not authorized:\n{modal_after_reject}"
-    );
-    assert!(
-        modal_after_reject.contains("decapod govern policy request"),
-        "modal should display WebAuthn recovery command:\n{modal_after_reject}"
-    );
-
-    // User enters a receipt file path / envelope and resubmits cleanly.
-    for ch in "/tmp/webauthn-receipt.json".chars() {
-        local_app.handle_key_with_router(
-            key(KeyCode::Char(ch)),
-            &local_router,
-            Path::new("/tmp/repo"),
-        );
-    }
-    local_app.handle_key_with_router(key(KeyCode::Enter), &local_router, Path::new("/tmp/repo"));
-    assert_eq!(local_app.input_mode, InputMode::Normal);
-    assert_eq!(local_app.action_receipts.len(), 2);
-    assert_eq!(local_app.action_receipts[1].state, ReceiptState::Requested);
-    assert!(!local_app.action_receipts[1].authoritative);
-
-    local_server.handle.join().expect("local server");
-    let local_reqs = local_server.captured.lock().unwrap();
-    assert_eq!(local_reqs.len(), 2);
-    let first_body: Value = serde_json::from_str(&local_reqs[0].body).expect("first body");
-    assert!(first_body.get("policy_receipt_envelope").is_none());
-    let second_body: Value = serde_json::from_str(&local_reqs[1].body).expect("second body");
-    assert_eq!(
-        second_body["policy_receipt_envelope"],
-        "/tmp/webauthn-receipt.json"
-    );
-
-    // 2. CLOUD_AUTHORITY_UNVERIFIED -> fail closed, keep modal open with Cloud Portal URL & error.
-    let cloud_url = "https://portal.decapod.test/?governance_request=gov-unverified";
-    let cloud_server = spawn_scripted_http_server(vec![(
-        403,
-        r#"{"code":"CLOUD_AUTHORITY_UNVERIFIED","error":"CLOUD_AUTHORITY_UNVERIFIED: no verified Cloud decision","status":403}"#.to_string(),
-    )]);
-    let cloud_router = PincherActionRouter::new(None, Some(cloud_server.base_url.clone()), None);
-    let cloud_events = vec![
-        SourceEvent::new(
-            "ev-fc-c1",
-            "intent.created",
-            "2026-12-10T10:03:00Z",
-            SourceType::Pincher,
-            "intent/fc-cloud",
-        )
-        .with_run("run-fc-cloud")
-        .with_payload(json!({"title": "Cloud fail-closed gate"})),
-        SourceEvent::new(
-            "ev-fc-c2",
-            "approval.requested",
-            "2026-12-10T10:03:01Z",
-            SourceType::Decapod,
-            "intent/fc-cloud",
-        )
-        .with_run("run-fc-cloud")
-        .with_payload(json!({
-            "decision_id": "dec-fc-cloud",
-            "decision_kind": "repository_contract_transition",
-            "reason": "Cloud portal decision required",
-            "consent_channel": "cloud_portal",
-            "consent_url": cloud_url
-        })),
-    ];
-    let cloud_state = Reducer::new().reduce(cloud_events);
-    let mut cloud_app = App::new(cloud_state.projections());
-    cloud_app.handle_key_with_router(
-        key(KeyCode::Char('m')),
-        &cloud_router,
-        Path::new("/tmp/repo"),
-    );
-    cloud_app.handle_key_with_router(
-        key(KeyCode::Char('a')),
-        &cloud_router,
-        Path::new("/tmp/repo"),
-    );
-    cloud_app.handle_key_with_router(key(KeyCode::Enter), &cloud_router, Path::new("/tmp/repo"));
-
-    cloud_server.handle.join().expect("cloud server");
-
-    assert_eq!(cloud_app.action_receipts.len(), 1);
-    assert_eq!(cloud_app.action_receipts[0].state, ReceiptState::Rejected);
-    assert!(!cloud_app.action_receipts[0].authoritative);
-    assert_eq!(
-        cloud_app.action_receipts[0].authority_error_code(),
-        Some(ERR_CLOUD_AUTHORITY_UNVERIFIED)
-    );
-    let cproj = cloud_app.selected_projection().expect("cloud proj");
-    assert_eq!(cproj.status, IntentStatus::WaitingApproval);
-    assert_eq!(cproj.attention, Attention::Approval);
-    assert!(cproj.has_open_decision());
-    assert!(matches!(
-        cloud_app.input_mode,
-        InputMode::ConfirmDecision {
-            last_error: Some(_),
-            ..
-        }
-    ));
-
-    let cloud_modal = render_screen_text(&cloud_app, 120, 36);
-    assert!(
-        cloud_modal.contains("CLOUD_AUTHORITY_UNVERIFIED"),
-        "cloud modal should display CLOUD_AUTHORITY_UNVERIFIED:\n{cloud_modal}"
-    );
-    assert!(
-        cloud_modal.contains("?governance_request=gov-unverified"),
-        "cloud modal should preserve Cloud Portal deep link:\n{cloud_modal}"
-    );
-    assert!(
-        cloud_modal.contains("NOT authorized"),
-        "cloud modal should explicitly indicate unverified fail-closed state:\n{cloud_modal}"
-    );
+    let mut app = App::new(state.projections());
+    app.verbosity = Verbosity::Detailed;
+    let rendered = render_screen_text(&app, 140, 36);
+    assert!(rendered.contains("[AUTO:REP]") && rendered.contains("Autonomous repair"));
+    assert!(!rendered.contains("decapod govern policy request"));
+    assert!(!rendered.contains("local_webauthn"));
+    assert!(!rendered.contains("Confirm Approve"));
 }

@@ -2,8 +2,11 @@
 //!
 //! The projection layer is independent from terminal rendering and from Pincher
 //! transports. Pincher owns execution and runtime events (`pincher.host.v1`);
-//! Decapod owns authoritative governance truth; Amnion projects reconciled state
-//! and routes receipt-backed human actions without ever fabricating authority.
+//! Decapod owns authoritative governance truth; Amnion projects reconciled
+//! session-native autonomous state (`autonomous_repair`,
+//! `authoritative_pending_proof`, `denied_or_invalid_operation`,
+//! `external_blocker`, `verified_delivery`) and routes optional human controls
+//! without mandatory approval routing or fabricated authority.
 
 pub mod actions;
 pub mod app;
@@ -17,10 +20,9 @@ pub mod ui;
 
 pub use actions::{
     ActionAckStatus, ActionCorrelation, ActionExecutor, ActionOperation, ActionReceipt,
-    ActionReceiptAck, ActionRouter, ContextualRequest, DEFAULT_ACTION_TIMEOUT_MS, DecisionAction,
-    ERR_CLOUD_AUTHORITY_UNVERIFIED, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED, GuardedActionRouter,
-    PendingAckLifecycle, PendingActionRequest, PincherActionRouter, ReceiptAckLedger,
-    ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
+    ActionReceiptAck, ActionRouter, ContextualRequest, DEFAULT_ACTION_TIMEOUT_MS,
+    GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, PincherActionRouter,
+    ReceiptAckLedger, ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
 };
 pub use app::{App, DetailTab, InputMode, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
@@ -33,13 +35,13 @@ pub use events::{
     SourceFreshness, SourceType,
 };
 pub use pincher_adapter::{
-    DecisionSubmissionRequest, InitRepoRequest, InitRepoResponse, ModelCatalogEntry,
-    ModelCatalogResponse, PincherClient, PincherClientError, PincherPollResult,
-    PincherSourceAdapter, PincherSourceConfig, ProviderStatusSnapshot, ProviderUpdateRequest,
-    canonical_repo_id,
+    InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
+    PincherClientError, PincherPollResult, PincherSourceAdapter, PincherSourceConfig,
+    ProviderStatusSnapshot, ProviderUpdateRequest, canonical_repo_id,
 };
 pub use projection::{
     AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
-    AuthoritativeProofState, CanonicalValidationReceipt, IntentProjection, PendingDecision,
-    ProjectionEngine, Reducer, RunProjection, SessionSummary,
+    AuthoritativeProofState, CanonicalValidationReceipt, ContractEvolutionEvent,
+    ExternalBlockerRecord, IntentProjection, OperationalState, ProjectionEngine, ProvenanceSummary,
+    Reducer, RunProjection, SessionSummary,
 };

@@ -1,15 +1,14 @@
 use crate::actions::{
     ActionCorrelation, ActionOperation, ActionReceipt, ActionRouter, ContextualRequest,
-    DEFAULT_ACTION_TIMEOUT_MS, DecisionAction, ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
-    GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, ReadOnlyActionRouter,
-    ReceiptAckLedger, ReceiptState, enforce_request_mode, next_request_id,
+    DEFAULT_ACTION_TIMEOUT_MS, GuardedActionRouter, PendingAckLifecycle, PendingActionRequest,
+    ReadOnlyActionRouter, ReceiptAckLedger, ReceiptState, enforce_request_mode, next_request_id,
 };
 use crate::events::{
     RequestMode, SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
     SelectionScope, SourceFreshness, SourceType, now_iso8601,
 };
 use crate::projection::{
-    Activity, Attention, AttentionInbox, AttentionItem, IntentProjection, Reducer,
+    Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, IntentProjection, Reducer,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::{Deserialize, Serialize};
@@ -130,20 +129,8 @@ pub enum InputMode {
         scope_paths: String,
         editing_scope: bool,
     },
-    ConfirmDecision {
-        decision_id: String,
-        run_id: String,
-        action: DecisionAction,
-        comment: String,
-        consent_channel: Option<String>,
-        consent_url: Option<String>,
-        policy_receipt_envelope: String,
-        editing_receipt: bool,
-        last_error: Option<String>,
-    },
     ReplyMessage {
         run_id: String,
-        decision_id: Option<String>,
         buffer: String,
     },
     ConfirmCancel {
@@ -404,8 +391,8 @@ impl App {
 
     fn sync_selection_from_inbox(&mut self) {
         if let Some(item) = self.selected_inbox_item().cloned() {
-            let kind = if item.decision_id.is_some() {
-                SelectionEntityKind::Decision
+            let kind = if item.kind == AttentionKind::ExternalBlocker {
+                SelectionEntityKind::ExternalBlocker
             } else {
                 SelectionEntityKind::Intent
             };
@@ -715,25 +702,13 @@ impl App {
                     };
                 }
             }
-            KeyCode::Char('a') => {
-                if self.guard_mutating_key("decide.approve") {
-                    self.open_decision_modal(DecisionAction::Approve);
-                }
-            }
-            KeyCode::Char('x') => {
-                if self.guard_mutating_key("decide.deny") {
-                    self.open_decision_modal(DecisionAction::Deny);
-                }
-            }
             KeyCode::Char('r') => {
                 if self.guard_mutating_key("send_message")
                     && let Some(proj) = self.selected_projection()
                 {
                     if let Some(run_id) = proj.custody.run_id.clone() {
-                        let decision_id = proj.first_open_decision().map(|d| d.decision_id.clone());
                         self.input_mode = InputMode::ReplyMessage {
                             run_id,
-                            decision_id,
                             buffer: String::new(),
                         };
                     } else {
@@ -911,8 +886,7 @@ impl App {
                 run_id: proj.and_then(|p| p.custody.run_id.clone()),
                 session_id: proj.and_then(|p| p.custody.decapod_session_id.clone()),
                 work_unit_id: proj.and_then(|p| p.custody.work_unit_id.clone()),
-                decision_id: proj
-                    .and_then(|p| p.first_open_decision().map(|d| d.decision_id.clone())),
+                decision_id: None,
                 state: ReceiptState::Rejected,
                 message: reason,
                 timestamp: now_iso8601(),
@@ -921,33 +895,6 @@ impl App {
             return false;
         }
         true
-    }
-
-    fn open_decision_modal(&mut self, action: DecisionAction) {
-        let Some(proj) = self.selected_projection() else {
-            self.status_notice = Some("No intent selected".to_string());
-            return;
-        };
-        let Some(decision) = proj.first_open_decision() else {
-            self.status_notice = Some("No pending decision on selected intent".to_string());
-            return;
-        };
-        let run_id = proj
-            .custody
-            .run_id
-            .clone()
-            .unwrap_or_else(|| proj.intent_id.clone());
-        self.input_mode = InputMode::ConfirmDecision {
-            decision_id: decision.decision_id.clone(),
-            run_id,
-            action,
-            comment: String::new(),
-            consent_channel: decision.consent_channel.clone(),
-            consent_url: decision.consent_url.clone(),
-            policy_receipt_envelope: String::new(),
-            editing_receipt: false,
-            last_error: None,
-        };
     }
 
     fn open_handoff_modal(&mut self, accept: bool) {
@@ -985,17 +932,11 @@ impl App {
                 self.input_mode = InputMode::Normal;
                 self.status_notice = Some("Cancelled".to_string());
             }
-            KeyCode::Tab => match &mut self.input_mode {
-                InputMode::ContextualPrompt { editing_scope, .. } => {
+            KeyCode::Tab => {
+                if let InputMode::ContextualPrompt { editing_scope, .. } = &mut self.input_mode {
                     *editing_scope = !*editing_scope;
                 }
-                InputMode::ConfirmDecision {
-                    editing_receipt, ..
-                } => {
-                    *editing_receipt = !*editing_receipt;
-                }
-                _ => {}
-            },
+            }
             KeyCode::Enter => {
                 let mode = std::mem::take(&mut self.input_mode);
                 let receipt = match mode {
@@ -1035,100 +976,15 @@ impl App {
                         };
                         guarded.submit_contextual_request(repo, &req)
                     }
-                    InputMode::ConfirmDecision {
-                        decision_id,
-                        run_id,
-                        action,
-                        comment,
-                        consent_channel,
-                        consent_url,
-                        policy_receipt_envelope,
-                        editing_receipt,
-                        ..
-                    } => {
-                        let opt_comment = if comment.trim().is_empty() {
-                            None
-                        } else {
-                            Some(comment.as_str())
-                        };
-                        let opt_receipt = if policy_receipt_envelope.trim().is_empty() {
-                            None
-                        } else {
-                            Some(policy_receipt_envelope.as_str())
-                        };
-                        let mut corr = self.current_correlation(
-                            Some(next_request_id()),
-                            Some(format!("decision:{decision_id}")),
-                        );
-                        corr.run_id = Some(run_id.clone());
-                        let receipt = guarded
-                            .decide_with_policy_receipt(
-                                repo,
-                                &run_id,
-                                &decision_id,
-                                action,
-                                opt_comment,
-                                opt_receipt,
-                                &corr,
-                            )
-                            .with_correlation(&corr);
-                        let op = match action {
-                            DecisionAction::Approve => Some(ActionOperation::Approve),
-                            DecisionAction::Deny => Some(ActionOperation::Deny),
-                            DecisionAction::Respond => None,
-                        };
-                        if let Some(operation) = op {
-                            self.register_dispatched_action(
-                                &receipt,
-                                operation,
-                                &corr,
-                                Some(decision_id.clone()),
-                            );
-                        }
-                        if receipt.state == ReceiptState::Rejected
-                            && let Some(err_code) = receipt.authority_error_code()
-                        {
-                            self.input_mode = InputMode::ConfirmDecision {
-                                decision_id,
-                                run_id,
-                                action,
-                                comment,
-                                consent_channel,
-                                consent_url,
-                                policy_receipt_envelope,
-                                editing_receipt: editing_receipt
-                                    || err_code == ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED,
-                                last_error: Some(receipt.message.clone()),
-                            };
-                        }
-                        receipt
-                    }
-                    InputMode::ReplyMessage {
-                        run_id,
-                        decision_id,
-                        buffer,
-                    } => {
+                    InputMode::ReplyMessage { run_id, buffer } => {
                         let mut corr = self.current_correlation(
                             Some(next_request_id()),
                             Some(format!("run:{run_id}")),
                         );
                         corr.run_id = Some(run_id.clone());
-                        if let Some(dec_id) = decision_id {
-                            guarded
-                                .decide_correlated(
-                                    repo,
-                                    &run_id,
-                                    &dec_id,
-                                    DecisionAction::Respond,
-                                    Some(&buffer),
-                                    &corr,
-                                )
-                                .with_correlation(&corr)
-                        } else {
-                            guarded
-                                .send_message_correlated(repo, &run_id, &buffer, &corr)
-                                .with_correlation(&corr)
-                        }
+                        guarded
+                            .send_message_correlated(repo, &run_id, &buffer, &corr)
+                            .with_correlation(&corr)
                     }
                     InputMode::ConfirmCancel { run_id } => {
                         let mut corr = self.current_correlation(
@@ -1254,18 +1110,6 @@ impl App {
                         buffer.pop();
                     }
                 }
-                InputMode::ConfirmDecision {
-                    comment,
-                    policy_receipt_envelope,
-                    editing_receipt,
-                    ..
-                } => {
-                    if *editing_receipt {
-                        policy_receipt_envelope.pop();
-                    } else {
-                        comment.pop();
-                    }
-                }
                 InputMode::ConfirmHandoff { comment, .. } => {
                     comment.pop();
                 }
@@ -1289,18 +1133,6 @@ impl App {
                         scope_paths.push(ch);
                     } else {
                         buffer.push(ch);
-                    }
-                }
-                InputMode::ConfirmDecision {
-                    comment,
-                    policy_receipt_envelope,
-                    editing_receipt,
-                    ..
-                } => {
-                    if *editing_receipt {
-                        policy_receipt_envelope.push(ch);
-                    } else {
-                        comment.push(ch);
                     }
                 }
                 InputMode::ConfirmHandoff { comment, .. } => {
@@ -1337,28 +1169,6 @@ mod tests {
                 decision_id: None,
                 state: ReceiptState::Acknowledged,
                 message: format!("queued: {prompt}"),
-                timestamp: now_iso8601(),
-                authoritative: false,
-            }
-        }
-        fn decide(
-            &self,
-            _repo: &Path,
-            run_id: &str,
-            decision_id: &str,
-            action: DecisionAction,
-            _comment: Option<&str>,
-        ) -> ActionReceipt {
-            ActionReceipt {
-                request_id: "req-ack-2".to_string(),
-                action_kind: format!("decide.{}", action.as_str()),
-                intent_id: None,
-                run_id: Some(run_id.to_string()),
-                session_id: None,
-                work_unit_id: None,
-                decision_id: Some(decision_id.to_string()),
-                state: ReceiptState::Acknowledged,
-                message: "decision forwarded to Pincher".to_string(),
                 timestamp: now_iso8601(),
                 authoritative: false,
             }
@@ -1495,16 +1305,16 @@ mod tests {
     }
 
     #[test]
-    fn approving_decision_records_receipt_without_optimistically_mutating_projection() {
+    fn optional_pause_control_records_receipt_without_optimistically_mutating_projection() {
         let state = Reducer::new().reduce(fixtures::events_for(
-            fixtures::FixtureScenario::AwaitingApproval,
+            fixtures::FixtureScenario::AutonomousRepair,
         ));
         let mut app = App::new(state.projections());
         let router = AckRouter;
 
-        // Default ReadOnly mode must block approval mutation locally until switched.
+        // Default ReadOnly mode must block pause mutation locally until switched.
         app.handle_key_with_router(
-            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
             &router,
             Path::new("."),
         );
@@ -1512,7 +1322,7 @@ mod tests {
         assert_eq!(app.action_receipts.len(), 1);
         assert_eq!(app.action_receipts[0].state, ReceiptState::Rejected);
 
-        // Explicitly switch to GovernedChange via 'm', then approve with 'a' + Enter.
+        // Mandatory approval keys 'a' and 'x' no longer open any approval modal!
         app.handle_key_with_router(
             KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
             &router,
@@ -1524,7 +1334,20 @@ mod tests {
             &router,
             Path::new("."),
         );
-        assert!(matches!(app.input_mode, InputMode::ConfirmDecision { .. }));
+        app.handle_key_with_router(
+            KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+            &router,
+            Path::new("."),
+        );
+        assert_eq!(app.input_mode, InputMode::Normal);
+
+        // Optional pause ('p' + Enter) submits non-authoritative receipt without mutating projection.
+        app.handle_key_with_router(
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
+            &router,
+            Path::new("."),
+        );
+        assert!(matches!(app.input_mode, InputMode::ConfirmPause { .. }));
         app.handle_key_with_router(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             &router,
@@ -1536,11 +1359,10 @@ mod tests {
         assert_eq!(app.action_receipts[1].state, ReceiptState::Acknowledged);
         assert!(!app.action_receipts[1].authoritative);
 
-        // CRITICAL: projection must STILL be WaitingApproval until authoritative event arrives!
+        // CRITICAL: projection must STILL be AutonomousRepair until canonical Decapod event arrives!
         let proj = app.selected_projection().expect("projection");
-        assert_eq!(proj.status, IntentStatus::WaitingApproval);
-        assert_eq!(proj.attention, Attention::Approval);
-        assert!(proj.has_open_decision());
+        assert_eq!(proj.status, IntentStatus::AutonomousRepair);
+        assert_eq!(proj.attention, Attention::None);
     }
 
     #[test]

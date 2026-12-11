@@ -18,7 +18,109 @@ const MAX_INBOX_ITEMS: usize = 128;
 const MAX_ACK_OUTCOMES: usize = 32;
 const MAX_PROVIDER_ERRORS: usize = 32;
 
-/// Canonical Decapod validation receipt required before any run may enter `pr_ready`.
+/// Distinct session-native operational states under Decapod v0.185.0.
+///
+/// Ordinary governed transitions execute autonomously without mandatory human
+/// approval routing. These states remain strictly distinct and are never
+/// conflated with one another or with optimistic local completion claims.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationalState {
+    #[default]
+    Observing,
+    AutonomousRepair,
+    AuthoritativePendingProof,
+    DeniedOrInvalidOperation,
+    ExternalBlocker,
+    VerifiedDelivery,
+    ReadOnlyCompleted,
+    PausedOrCancelled,
+}
+
+impl OperationalState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Observing => "observing",
+            Self::AutonomousRepair => "autonomous_repair",
+            Self::AuthoritativePendingProof => "authoritative_pending_proof",
+            Self::DeniedOrInvalidOperation => "denied_or_invalid_operation",
+            Self::ExternalBlocker => "external_blocker",
+            Self::VerifiedDelivery => "verified_delivery",
+            Self::ReadOnlyCompleted => "read_only_completed",
+            Self::PausedOrCancelled => "paused_or_cancelled",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Observing => "Observing",
+            Self::AutonomousRepair => "Autonomous repair",
+            Self::AuthoritativePendingProof => "Authoritative pending proof",
+            Self::DeniedOrInvalidOperation => "Denied / invalid operation",
+            Self::ExternalBlocker => "External blocker",
+            Self::VerifiedDelivery => "Verified delivery",
+            Self::ReadOnlyCompleted => "Completed (read-only)",
+            Self::PausedOrCancelled => "Paused / cancelled",
+        }
+    }
+
+    /// Non-color textual cue for monochrome / screen-reader accessibility.
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Observing => "[OBS]",
+            Self::AutonomousRepair => "[AUTO:REP]",
+            Self::AuthoritativePendingProof => "[PRF:PND]",
+            Self::DeniedOrInvalidOperation => "[DENIED]",
+            Self::ExternalBlocker => "[EXT:BLK]",
+            Self::VerifiedDelivery => "[DELIV:OK]",
+            Self::ReadOnlyCompleted => "[DONE:RO]",
+            Self::PausedOrCancelled => "[PAUSED]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "observing" | "working" | "running" | "active" => Some(Self::Observing),
+            "autonomous_repair" | "remediating" | "remediation" | "contract_evolution" => {
+                Some(Self::AutonomousRepair)
+            }
+            "authoritative_pending_proof" | "proof_pending" | "validating" => {
+                Some(Self::AuthoritativePendingProof)
+            }
+            "denied_or_invalid_operation" | "denied" | "invalid_operation" | "policy_denied" => {
+                Some(Self::DeniedOrInvalidOperation)
+            }
+            "external_blocker" | "external_prerequisite" => Some(Self::ExternalBlocker),
+            "verified_delivery" => Some(Self::VerifiedDelivery),
+            "read_only_completed" | "completed" => Some(Self::ReadOnlyCompleted),
+            "paused_or_cancelled" | "paused" | "cancelled" | "canceled" | "interrupted" => {
+                Some(Self::PausedOrCancelled)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Exact provenance tuple preserved across live streaming, reconnect, and restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ProvenanceSummary {
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    pub intent_id: String,
+    #[serde(default)]
+    pub candidate_sha: Option<String>,
+    #[serde(default)]
+    pub accepted_rev: Option<String>,
+    #[serde(default)]
+    pub receipt_id: Option<String>,
+    #[serde(default)]
+    pub receipt_sha256: Option<String>,
+}
+
+/// Canonical Decapod validation/delivery receipt required before any run may enter
+/// `verified_delivery` (`pr_ready`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanonicalValidationReceipt {
     pub receipt_id: String,
@@ -28,24 +130,77 @@ pub struct CanonicalValidationReceipt {
     #[serde(default)]
     pub head_sha: Option<String>,
     #[serde(default)]
+    pub accepted_rev: Option<String>,
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub intent_id: Option<String>,
+    #[serde(default)]
     pub receipt_sha256: Option<String>,
     #[serde(default)]
     pub observed_at: Option<String>,
     #[serde(default)]
     pub source: Option<SourceType>,
+    #[serde(default)]
+    pub revoked: bool,
 }
 
 impl CanonicalValidationReceipt {
     /// Returns `true` ONLY when this receipt is canonical Decapod-verified,
-    /// explicitly marked `publication_ready`, and bound to the exact current HEAD SHA.
+    /// explicitly marked `publication_ready`, not revoked, and bound to the
+    /// exact current HEAD SHA.
     pub fn is_authoritatively_pr_ready(&self, current_head_sha: Option<&str>) -> bool {
-        if !self.verified || !self.publication_ready {
+        self.is_authoritative_delivery(None, None, None, current_head_sha, None)
+    }
+
+    /// Full provenance-bound check verifying canonical Decapod delivery readback
+    /// across repo, session, intent, candidate/head SHA, accepted revision, and
+    /// revocation status.
+    pub fn is_authoritative_delivery(
+        &self,
+        expected_repo: Option<&str>,
+        expected_session: Option<&str>,
+        expected_intent: Option<&str>,
+        current_head_sha: Option<&str>,
+        expected_accepted_rev: Option<&str>,
+    ) -> bool {
+        if !self.verified || !self.publication_ready || self.revoked {
             return false;
         }
         if self.source != Some(SourceType::Decapod) {
             return false;
         }
         if self.receipt_id.trim().is_empty() || self.candidate_sha.trim().is_empty() {
+            return false;
+        }
+        if let (Some(exp), Some(act)) = (expected_repo, self.repo_id.as_deref())
+            && !exp.trim().is_empty()
+            && !act.trim().is_empty()
+            && exp != act
+        {
+            return false;
+        }
+        if let (Some(exp), Some(act)) = (expected_session, self.session_id.as_deref())
+            && !exp.trim().is_empty()
+            && !act.trim().is_empty()
+            && exp != act
+        {
+            return false;
+        }
+        if let (Some(exp), Some(act)) = (expected_intent, self.intent_id.as_deref())
+            && !exp.trim().is_empty()
+            && !act.trim().is_empty()
+            && exp != act
+        {
+            return false;
+        }
+        if let (Some(exp), Some(act)) = (expected_accepted_rev, self.accepted_rev.as_deref())
+            && !exp.trim().is_empty()
+            && !act.trim().is_empty()
+            && exp != act
+        {
             return false;
         }
         let expected_head = current_head_sha.or(self.head_sha.as_deref());
@@ -56,16 +211,49 @@ impl CanonicalValidationReceipt {
     }
 }
 
-/// Fine-grained attention kind distinguishing genuine human decisions, validation
-/// failures, denied actions, and provider failures from ordinary agent activity.
+/// Truthful genuine external prerequisite (missing credentials, upstream access
+/// denial, missing external dependency, etc.) — never converted into a mandatory
+/// Decapod approval UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalBlockerRecord {
+    pub blocker_id: String,
+    #[serde(default)]
+    pub canonical_blocker_id: Option<String>,
+    pub kind: String,
+    pub prerequisite: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_url: Option<String>,
+    pub observed_at: String,
+    #[serde(default)]
+    pub resolved: bool,
+    pub source: SourceType,
+}
+
+/// Observed kernel-adjudicated contract evolution or autonomous repair transition.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractEvolutionEvent {
+    pub transition_id: String,
+    pub scope: String,
+    pub disposition: String,
+    pub summary: String,
+    pub observed_at: String,
+    pub source: SourceType,
+}
+
+/// Fine-grained attention kind distinguishing genuine external blockers,
+/// kernel-denied/invalid operations, validation failures, provider errors,
+/// autonomous repair, authoritative pending proof, stale evidence, unavailable
+/// sources, and advisories from ordinary agent activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionKind {
-    HumanDecision,
+    ExternalBlocker,
+    DeniedOrInvalidOperation,
     ValidationFailure,
-    DeniedAction,
     ProviderError,
-    AutomatedRemediation,
+    AutonomousRepair,
+    AuthoritativePendingProof,
     StaleEvidence,
     UnavailableSource,
     Advisory,
@@ -74,11 +262,12 @@ pub enum AttentionKind {
 impl AttentionKind {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::HumanDecision => "human_decision",
+            Self::ExternalBlocker => "external_blocker",
+            Self::DeniedOrInvalidOperation => "denied_or_invalid_operation",
             Self::ValidationFailure => "validation_failure",
-            Self::DeniedAction => "denied_action",
             Self::ProviderError => "provider_error",
-            Self::AutomatedRemediation => "automated_remediation",
+            Self::AutonomousRepair => "autonomous_repair",
+            Self::AuthoritativePendingProof => "authoritative_pending_proof",
             Self::StaleEvidence => "stale_evidence",
             Self::UnavailableSource => "unavailable_source",
             Self::Advisory => "advisory",
@@ -130,6 +319,11 @@ impl AttentionNotificationPolicy {
                 | "provider.configured"
                 | "provider.updated"
                 | "model.selected"
+                | "contract.transition.evaluated"
+                | "contract.transition.admitted"
+                | "autonomous.repair.started"
+                | "autonomous.repair.in_progress"
+                | "autonomous.repair.finished"
         )
     }
 }
@@ -190,12 +384,15 @@ impl AuthoritativeProofState {
     }
 }
 
-/// Explicit portfolio-wide attention categories without fabricated priority scores.
+/// Explicit portfolio-wide attention categories without fabricated priority scores
+/// or mandatory human approval routing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AttentionCategory {
-    HumanDecisionRequired,
-    AutomatedRemediation,
+    ExternalBlocker,
+    DeniedOrInvalidOperation,
+    AutonomousRepair,
+    AuthoritativePendingProof,
     StaleEvidence,
     UnavailableSource,
     Advisory,
@@ -204,8 +401,10 @@ pub enum AttentionCategory {
 impl AttentionCategory {
     pub fn label(self) -> &'static str {
         match self {
-            Self::HumanDecisionRequired => "Human decision required",
-            Self::AutomatedRemediation => "Automated remediation",
+            Self::ExternalBlocker => "External blocker",
+            Self::DeniedOrInvalidOperation => "Denied / invalid operation",
+            Self::AutonomousRepair => "Autonomous repair",
+            Self::AuthoritativePendingProof => "Authoritative pending proof",
             Self::StaleEvidence => "Stale evidence",
             Self::UnavailableSource => "Unavailable source",
             Self::Advisory => "Advisory",
@@ -214,8 +413,10 @@ impl AttentionCategory {
 
     pub fn text_badge(self) -> &'static str {
         match self {
-            Self::HumanDecisionRequired => "[HUMAN]",
-            Self::AutomatedRemediation => "[AUTO]",
+            Self::ExternalBlocker => "[EXT:BLK]",
+            Self::DeniedOrInvalidOperation => "[DENIED]",
+            Self::AutonomousRepair => "[AUTO:REP]",
+            Self::AuthoritativePendingProof => "[PRF:PND]",
             Self::StaleEvidence => "[STALE]",
             Self::UnavailableSource => "[UNAVAIL]",
             Self::Advisory => "[INFO]",
@@ -245,25 +446,29 @@ pub struct AttentionItem {
     pub observation_count: usize,
     pub first_observed_at: String,
     pub last_observed_at: String,
-    pub actionable_by_human: bool,
+    /// True ONLY when an external prerequisite outside Decapod requires user/environment setup.
+    /// Never implies a mandatory Decapod approval UI gate.
+    pub requires_external_action: bool,
 }
 
 /// Bounded cross-repository attention inbox.
 ///
 /// Deduplicates repeated observations by `canonical_decision_id` (or
-/// `repo_id:run_id:kind:decision_id`) and explicitly separates human decisions,
-/// validation failures, denied actions, automated remediation, stale evidence,
-/// unavailable sources, and advisory items from ordinary agent activity.
+/// `repo_id:run_id:kind:decision_id`) and explicitly separates genuine external
+/// blockers, kernel-denied/invalid operations, autonomous repair, authoritative
+/// pending proof, stale evidence, unavailable sources, and advisory items from
+/// ordinary agent activity.
 /// Never fabricates priority scores, progress percentages, or aggregate success metrics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AttentionInbox {
     pub items: Vec<AttentionItem>,
     pub truncated_count: usize,
     pub repo_count: usize,
-    pub human_decision_count: usize,
+    pub external_blocker_count: usize,
+    pub denied_operation_count: usize,
     pub validation_failure_count: usize,
-    pub denied_action_count: usize,
-    pub automated_remediation_count: usize,
+    pub autonomous_repair_count: usize,
+    pub pending_proof_count: usize,
     pub stale_evidence_count: usize,
     pub unavailable_source_count: usize,
     pub advisory_count: usize,
@@ -292,60 +497,60 @@ impl AttentionInbox {
                 .map(|e| e.source_type.clone())
                 .unwrap_or(SourceType::Pincher);
 
-            // 1. Open or revoked human decisions.
-            for dec in &proj.pending_decisions {
-                if !dec.state.is_open() {
+            // 1. Genuine external prerequisites (NEVER converted into mandatory Decapod approval UI).
+            for ext in &proj.external_blockers {
+                if ext.resolved {
                     continue;
                 }
                 let dedupe_key = AttentionNotificationPolicy::dedupe_key(
                     &repo_id,
                     proj.custody.run_id.as_deref(),
-                    AttentionKind::HumanDecision,
-                    Some(&dec.decision_id),
+                    AttentionKind::ExternalBlocker,
+                    Some(&ext.blocker_id),
                 );
-                let canonical = dec
-                    .canonical_decision_id
+                let canonical = ext
+                    .canonical_blocker_id
                     .clone()
                     .unwrap_or_else(|| dedupe_key.clone());
-                let reason = if dec.state == DecisionState::Revoked {
-                    format!("Revoked decision requires fresh authority: {}", dec.reason)
-                } else {
-                    dec.reason.clone()
-                };
                 upsert_inbox_item(
                     &mut by_key,
                     canonical.clone(),
                     AttentionItem {
                         canonical_decision_id: canonical,
                         dedupe_key,
-                        kind: AttentionKind::HumanDecision,
-                        category: AttentionCategory::HumanDecisionRequired,
+                        kind: AttentionKind::ExternalBlocker,
+                        category: AttentionCategory::ExternalBlocker,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
                         run_id: proj.custody.run_id.clone(),
-                        decision_id: Some(dec.decision_id.clone()),
+                        decision_id: Some(ext.blocker_id.clone()),
                         subject_rev: proj
                             .commit_sha
                             .clone()
                             .or_else(|| proj.accepted_rev.clone()),
                         title: title.clone(),
-                        reason,
+                        reason: format!(
+                            "External prerequisite ({}): {} — {}",
+                            ext.kind, ext.prerequisite, ext.reason
+                        ),
                         proof_state: proj.proof_state,
-                        source_types: vec![dec.source.clone()],
+                        source_types: vec![ext.source.clone()],
                         observation_count: 1,
-                        first_observed_at: dec.requested_at.clone(),
-                        last_observed_at: dec.requested_at.clone(),
-                        actionable_by_human: true,
+                        first_observed_at: ext.observed_at.clone(),
+                        last_observed_at: ext.observed_at.clone(),
+                        requires_external_action: true,
                     },
                 );
             }
 
-            // 2. Automated remediation (non-human self-repair in progress).
-            if proj.automated_remediation_active {
+            // 2. Autonomous repair / kernel-adjudicated contract evolution (non-human, no approval gate).
+            if proj.automated_remediation_active
+                || proj.operational_state == OperationalState::AutonomousRepair
+            {
                 let dedupe_key = AttentionNotificationPolicy::dedupe_key(
                     &repo_id,
                     proj.custody.run_id.as_deref(),
-                    AttentionKind::AutomatedRemediation,
+                    AttentionKind::AutonomousRepair,
                     Some(&proj.intent_id),
                 );
                 let canonical = proj
@@ -358,8 +563,8 @@ impl AttentionInbox {
                     AttentionItem {
                         canonical_decision_id: canonical,
                         dedupe_key,
-                        kind: AttentionKind::AutomatedRemediation,
-                        category: AttentionCategory::AutomatedRemediation,
+                        kind: AttentionKind::AutonomousRepair,
+                        category: AttentionCategory::AutonomousRepair,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
                         run_id: proj.custody.run_id.clone(),
@@ -372,18 +577,54 @@ impl AttentionInbox {
                         reason: proj
                             .remediation_summary
                             .clone()
-                            .unwrap_or_else(|| "Automated remediation in progress".to_string()),
+                            .unwrap_or_else(|| "Autonomous repair in progress".to_string()),
                         proof_state: proj.proof_state,
                         source_types: vec![default_source.clone()],
                         observation_count: 1,
                         first_observed_at: observed_at.clone(),
                         last_observed_at: observed_at.clone(),
-                        actionable_by_human: false,
+                        requires_external_action: false,
                     },
                 );
             }
 
-            // 3. Stale or historical evidence.
+            // 3. Authoritative pending proof (checks/validation in progress; never optimistic delivery).
+            if proj.operational_state == OperationalState::AuthoritativePendingProof {
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::AuthoritativePendingProof,
+                    Some(&proj.intent_id),
+                );
+                upsert_inbox_item(
+                    &mut by_key,
+                    dedupe_key.clone(),
+                    AttentionItem {
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::AuthoritativePendingProof,
+                        category: AttentionCategory::AuthoritativePendingProof,
+                        repo_id: repo_id.clone(),
+                        intent_id: proj.intent_id.clone(),
+                        run_id: proj.custody.run_id.clone(),
+                        decision_id: proj.custody.proof.reference.clone(),
+                        subject_rev: proj
+                            .commit_sha
+                            .clone()
+                            .or_else(|| proj.accepted_rev.clone()),
+                        title: title.clone(),
+                        reason: "Authoritative Decapod proof/validation in progress".to_string(),
+                        proof_state: proj.proof_state,
+                        source_types: vec![default_source.clone()],
+                        observation_count: 1,
+                        first_observed_at: observed_at.clone(),
+                        last_observed_at: observed_at.clone(),
+                        requires_external_action: false,
+                    },
+                );
+            }
+
+            // 4. Stale or historical evidence.
             if proj.proof_state == AuthoritativeProofState::Historical
                 || proj.proof_stale_vs_head
                 || matches!(proj.freshness, SourceFreshness::Stale { .. })
@@ -432,12 +673,12 @@ impl AttentionInbox {
                         observation_count: 1,
                         first_observed_at: observed_at.clone(),
                         last_observed_at: observed_at.clone(),
-                        actionable_by_human: false,
+                        requires_external_action: false,
                     },
                 );
             }
 
-            // 4. Unavailable or unsupported source.
+            // 5. Unavailable or unsupported source.
             if matches!(proj.freshness, SourceFreshness::Unavailable { .. })
                 || matches!(
                     proj.attention,
@@ -477,12 +718,12 @@ impl AttentionInbox {
                         observation_count: 1,
                         first_observed_at: observed_at.clone(),
                         last_observed_at: observed_at.clone(),
-                        actionable_by_human: false,
+                        requires_external_action: false,
                     },
                 );
             }
 
-            // 5. Typed provider errors surfaced without silent fallback.
+            // 6. Typed provider errors surfaced truthfully as external prerequisites or unavailable sources.
             if let Some(ref err) = proj.last_provider_error {
                 let dedupe_key = AttentionNotificationPolicy::dedupe_key(
                     &repo_id,
@@ -490,9 +731,9 @@ impl AttentionInbox {
                     AttentionKind::ProviderError,
                     Some(err.disposition.as_str()),
                 );
-                let needs_human = err.disposition.requires_human_intervention();
-                let category = if needs_human {
-                    AttentionCategory::HumanDecisionRequired
+                let is_external = err.disposition.is_external_prerequisite();
+                let category = if is_external {
+                    AttentionCategory::ExternalBlocker
                 } else {
                     AttentionCategory::UnavailableSource
                 };
@@ -519,18 +760,18 @@ impl AttentionInbox {
                         observation_count: 1,
                         first_observed_at: err.observed_at.clone(),
                         last_observed_at: err.observed_at.clone(),
-                        actionable_by_human: needs_human,
+                        requires_external_action: is_external,
                     },
                 );
             }
 
-            // 6. Denied actions (deduplicated per repo_id:run_id:denied_action:target).
+            // 7. Kernel-denied or invalid operations (strictly distinct from external blockers).
             for denied in &proj.denied_actions {
                 let target = denied.tool.as_deref().unwrap_or(&denied.action);
                 let dedupe_key = AttentionNotificationPolicy::dedupe_key(
                     &repo_id,
                     proj.custody.run_id.as_deref(),
-                    AttentionKind::DeniedAction,
+                    AttentionKind::DeniedOrInvalidOperation,
                     Some(target),
                 );
                 upsert_inbox_item(
@@ -539,8 +780,8 @@ impl AttentionInbox {
                     AttentionItem {
                         canonical_decision_id: dedupe_key.clone(),
                         dedupe_key,
-                        kind: AttentionKind::DeniedAction,
-                        category: AttentionCategory::HumanDecisionRequired,
+                        kind: AttentionKind::DeniedOrInvalidOperation,
+                        category: AttentionCategory::DeniedOrInvalidOperation,
                         repo_id: repo_id.clone(),
                         intent_id: proj.intent_id.clone(),
                         run_id: proj.custody.run_id.clone(),
@@ -550,20 +791,20 @@ impl AttentionInbox {
                             .clone()
                             .or_else(|| proj.accepted_rev.clone()),
                         title: title.clone(),
-                        reason: format!("Action denied ({target}): {}", denied.reason),
+                        reason: format!("Denied/invalid operation ({target}): {}", denied.reason),
                         proof_state: proj.proof_state,
                         source_types: vec![denied.source.clone()],
                         observation_count: 1,
                         first_observed_at: denied.timestamp.clone(),
                         last_observed_at: denied.timestamp.clone(),
-                        actionable_by_human: true,
+                        requires_external_action: false,
                     },
                 );
             }
 
-            // 7. Genuine human blockers/validation failures/conflicts/interruption/handoffs
-            //    (when not under automated remediation).
-            let needs_human_intervention = matches!(
+            // 8. Validation failures, proof failures, conflicts, custody issues, or residual blockers
+            //    (when not actively in autonomous repair).
+            let has_non_repair_failure = matches!(
                 proj.attention,
                 Attention::Blocked
                     | Attention::Interrupted
@@ -573,13 +814,31 @@ impl AttentionInbox {
                     | Attention::SourceConflict
                     | Attention::CustodyMissing
             );
-            if needs_human_intervention && !proj.automated_remediation_active {
-                let kind = if proj.attention == Attention::ValidationFailure
+            if has_non_repair_failure && !proj.automated_remediation_active {
+                let (kind, category, is_external) = if proj.attention
+                    == Attention::ValidationFailure
                     || proj.custody.validation.state == EvidenceState::Failed
                 {
-                    AttentionKind::ValidationFailure
+                    (
+                        AttentionKind::ValidationFailure,
+                        AttentionCategory::DeniedOrInvalidOperation,
+                        false,
+                    )
+                } else if matches!(
+                    proj.attention,
+                    Attention::ProofFailure | Attention::SourceConflict | Attention::CustodyMissing
+                ) {
+                    (
+                        AttentionKind::DeniedOrInvalidOperation,
+                        AttentionCategory::DeniedOrInvalidOperation,
+                        false,
+                    )
                 } else {
-                    AttentionKind::HumanDecision
+                    (
+                        AttentionKind::ExternalBlocker,
+                        AttentionCategory::ExternalBlocker,
+                        true,
+                    )
                 };
                 if !proj.custody.blockers.is_empty() {
                     for (idx, blocker) in proj.custody.blockers.iter().enumerate() {
@@ -604,7 +863,7 @@ impl AttentionInbox {
                                 canonical_decision_id: canonical,
                                 dedupe_key,
                                 kind,
-                                category: AttentionCategory::HumanDecisionRequired,
+                                category,
                                 repo_id: repo_id.clone(),
                                 intent_id: proj.intent_id.clone(),
                                 run_id: proj.custody.run_id.clone(),
@@ -620,7 +879,7 @@ impl AttentionInbox {
                                 observation_count: 1,
                                 first_observed_at: observed_at.clone(),
                                 last_observed_at: observed_at.clone(),
-                                actionable_by_human: true,
+                                requires_external_action: is_external,
                             },
                         );
                     }
@@ -638,7 +897,7 @@ impl AttentionInbox {
                             canonical_decision_id: dedupe_key.clone(),
                             dedupe_key,
                             kind,
-                            category: AttentionCategory::HumanDecisionRequired,
+                            category,
                             repo_id: repo_id.clone(),
                             intent_id: proj.intent_id.clone(),
                             run_id: proj.custody.run_id.clone(),
@@ -654,13 +913,13 @@ impl AttentionInbox {
                             observation_count: 1,
                             first_observed_at: observed_at.clone(),
                             last_observed_at: observed_at.clone(),
-                            actionable_by_human: true,
+                            requires_external_action: is_external,
                         },
                     );
                 }
             }
 
-            // 8. Advisory items (unverified local claims, explicit advisories).
+            // 9. Advisory items (unverified local claims, explicit advisories).
             if proj.attention == Attention::EvidenceRequired
                 || proj.proof_state == AuthoritativeProofState::ClaimedUnverified
             {
@@ -687,14 +946,14 @@ impl AttentionInbox {
                             .clone()
                             .or_else(|| proj.accepted_rev.clone()),
                         title: title.clone(),
-                        reason: "Local completion/proof claim awaits authoritative Decapod receipt"
+                        reason: "Local completion/proof claim awaits canonical Decapod readback"
                             .to_string(),
                         proof_state: proj.proof_state,
                         source_types: vec![default_source.clone()],
                         observation_count: 1,
                         first_observed_at: observed_at.clone(),
                         last_observed_at: observed_at.clone(),
-                        actionable_by_human: false,
+                        requires_external_action: false,
                     },
                 );
             }
@@ -733,7 +992,7 @@ impl AttentionInbox {
                         observation_count: 1,
                         first_observed_at: advisory.observed_at.clone(),
                         last_observed_at: advisory.observed_at.clone(),
-                        actionable_by_human: false,
+                        requires_external_action: false,
                     },
                 );
             }
@@ -759,16 +1018,16 @@ impl AttentionInbox {
         };
         for item in &all_items {
             match item.category {
-                AttentionCategory::HumanDecisionRequired => inbox.human_decision_count += 1,
-                AttentionCategory::AutomatedRemediation => inbox.automated_remediation_count += 1,
+                AttentionCategory::ExternalBlocker => inbox.external_blocker_count += 1,
+                AttentionCategory::DeniedOrInvalidOperation => inbox.denied_operation_count += 1,
+                AttentionCategory::AutonomousRepair => inbox.autonomous_repair_count += 1,
+                AttentionCategory::AuthoritativePendingProof => inbox.pending_proof_count += 1,
                 AttentionCategory::StaleEvidence => inbox.stale_evidence_count += 1,
                 AttentionCategory::UnavailableSource => inbox.unavailable_source_count += 1,
                 AttentionCategory::Advisory => inbox.advisory_count += 1,
             }
-            match item.kind {
-                AttentionKind::ValidationFailure => inbox.validation_failure_count += 1,
-                AttentionKind::DeniedAction => inbox.denied_action_count += 1,
-                _ => {}
+            if item.kind == AttentionKind::ValidationFailure {
+                inbox.validation_failure_count += 1;
             }
         }
         inbox.items = all_items;
@@ -797,10 +1056,10 @@ fn upsert_inbox_item(
         if incoming.last_observed_at > existing.last_observed_at {
             existing.last_observed_at = incoming.last_observed_at;
         }
-        // Authoritative human authority requirement is never silently downgraded.
+        // Higher-severity category is never silently downgraded.
         if incoming.category < existing.category {
             existing.category = incoming.category;
-            existing.actionable_by_human = incoming.actionable_by_human;
+            existing.requires_external_action = incoming.requires_external_action;
         }
         if existing.proof_state != AuthoritativeProofState::VerifiedCurrent
             && incoming.proof_state == AuthoritativeProofState::VerifiedCurrent
@@ -882,15 +1141,17 @@ impl AuthorityState {
 pub enum IntentStatus {
     Unknown,
     Working,
-    WaitingApproval,
+    AutonomousRepair,
+    AuthoritativePendingProof,
+    DeniedOrInvalidOperation,
+    ExternalBlocker,
+    VerifiedDelivery,
     Blocked,
     Interrupted,
     Failed,
-    ProofPending,
     WaitingForEvidence,
     Completed,
     ReadyForReview,
-    PrReady,
     HandedOff,
     Stale,
     Unavailable,
@@ -902,15 +1163,17 @@ impl IntentStatus {
         match self {
             Self::Unknown => "Unknown",
             Self::Working => "Working",
-            Self::WaitingApproval => "Waiting for approval",
+            Self::AutonomousRepair => "Autonomous repair",
+            Self::AuthoritativePendingProof => "Authoritative pending proof",
+            Self::DeniedOrInvalidOperation => "Denied / invalid operation",
+            Self::ExternalBlocker => "External blocker",
+            Self::VerifiedDelivery => "Verified delivery (canonical readback)",
             Self::Blocked => "Blocked",
-            Self::Interrupted => "Interrupted",
+            Self::Interrupted => "Paused / interrupted",
             Self::Failed => "Failed",
-            Self::ProofPending => "Proof pending",
-            Self::WaitingForEvidence => "Ready observed; evidence missing",
+            Self::WaitingForEvidence => "Ready observed; canonical proof missing",
             Self::Completed => "Completed (read-only)",
-            Self::ReadyForReview => "Ready for review",
-            Self::PrReady => "PR ready (canonical receipt)",
+            Self::ReadyForReview => "Verified (awaiting delivery receipt)",
             Self::HandedOff => "Handed off",
             Self::Stale => "Stale source",
             Self::Unavailable => "Source unavailable",
@@ -923,15 +1186,17 @@ impl IntentStatus {
         match self {
             Self::Unknown => "[?]",
             Self::Working => "[..]",
-            Self::WaitingApproval => "[!APR]",
+            Self::AutonomousRepair => "[AUTO:REP]",
+            Self::AuthoritativePendingProof => "[PRF:PND]",
+            Self::DeniedOrInvalidOperation => "[DENIED]",
+            Self::ExternalBlocker => "[EXT:BLK]",
+            Self::VerifiedDelivery => "[DELIV:OK]",
             Self::Blocked => "[!BLK]",
             Self::Interrupted => "[||]",
             Self::Failed => "[!ERR]",
-            Self::ProofPending => "[PRF]",
             Self::WaitingForEvidence => "[!EVD]",
             Self::Completed => "[DONE]",
             Self::ReadyForReview => "[OK]",
-            Self::PrReady => "[PR:OK]",
             Self::HandedOff => "[HO]",
             Self::Stale => "[!STL]",
             Self::Unavailable => "[!UNV]",
@@ -944,7 +1209,8 @@ impl IntentStatus {
 #[serde(rename_all = "snake_case")]
 pub enum Attention {
     None,
-    Approval,
+    ExternalBlocker,
+    DeniedOrInvalidOperation,
     Blocked,
     Interrupted,
     ValidationFailure,
@@ -962,22 +1228,23 @@ impl Attention {
     pub fn label(&self) -> &'static str {
         match self {
             Self::None => "No action needed",
-            Self::Approval => "Needs your decision",
+            Self::ExternalBlocker => "External prerequisite required",
+            Self::DeniedOrInvalidOperation => "Denied / invalid operation",
             Self::Blocked => "Blocked",
-            Self::Interrupted => "Interrupted (resume or inspect)",
+            Self::Interrupted => "Paused / interrupted (optional resume)",
             Self::ValidationFailure => "Validation failed",
             Self::ProofFailure => "Proof failed",
-            Self::HandoffDecision => "Needs handoff decision",
+            Self::HandoffDecision => "Optional handoff review",
             Self::SourceConflict => "Source conflict",
             Self::AuthorityUnavailable => "Authority unavailable",
             Self::StaleSource => "Source is stale",
             Self::CustodyMissing => "Custody is incomplete",
-            Self::EvidenceRequired => "Needs authoritative evidence",
+            Self::EvidenceRequired => "Awaiting authoritative evidence",
             Self::UnsupportedSource => "Unsupported source event",
         }
     }
 
-    pub fn requires_human(&self) -> bool {
+    pub fn requires_attention(&self) -> bool {
         !matches!(self, Self::None)
     }
 }
@@ -1001,114 +1268,6 @@ pub struct TodoClaim {
 pub struct WorkspaceReference {
     pub reference: String,
     pub known: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ApprovalReference {
-    pub id: String,
-    pub state: String,
-    pub source: SourceType,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionState {
-    Pending,
-    ObservedGranted,
-    ObservedDenied,
-    Granted,
-    Denied,
-    Revoked,
-    Responded,
-}
-
-impl DecisionState {
-    pub fn is_open(&self) -> bool {
-        matches!(self, Self::Pending | Self::ObservedGranted | Self::Revoked)
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::ObservedGranted => "observed-granted (unconfirmed)",
-            Self::ObservedDenied => "observed-denied",
-            Self::Granted => "granted (Decapod)",
-            Self::Denied => "denied (Decapod)",
-            Self::Revoked => "revoked (re-approval required)",
-            Self::Responded => "responded",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingDecision {
-    pub decision_id: String,
-    #[serde(default)]
-    pub canonical_decision_id: Option<String>,
-    pub decision_kind: String,
-    pub reason: String,
-    pub options: Vec<String>,
-    pub requested_at: String,
-    pub state: DecisionState,
-    pub comment: Option<String>,
-    #[serde(default)]
-    pub ack_receipt_id: Option<String>,
-    /// Independent consent channel (`"cloud_portal"`, `"local"`, or `"local_webauthn"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub consent_channel: Option<String>,
-    /// Propodus Cloud Portal deep link when `consent_channel == "cloud_portal"`
-    /// (`<portal_url>/?governance_request=<id>&project_id=<encoded_repo_slug>`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub consent_url: Option<String>,
-    /// Independent Cloud governance request / transition identifier when applicable.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cloud_request_id: Option<String>,
-    /// Authoritative Decapod scope bound to this gate (e.g. `repo.pr-readiness.v1`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<String>,
-    /// Required authority basis / level when declared by Decapod or Pincher.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub authority_required: Option<String>,
-    pub source: SourceType,
-}
-
-impl PendingDecision {
-    pub fn is_cloud_portal(&self) -> bool {
-        self.consent_channel.as_deref() == Some("cloud_portal")
-    }
-
-    pub fn is_local_webauthn_channel(&self) -> bool {
-        matches!(
-            self.consent_channel.as_deref(),
-            Some("local" | "local_webauthn")
-        ) || (!self.is_cloud_portal()
-            && (self.decision_kind == "repository_contract_transition"
-                || self.scope.as_deref() == Some("repo.pr-readiness.v1")))
-    }
-
-    pub fn consent_guidance(&self) -> String {
-        if self.is_cloud_portal() {
-            if let Some(url) = self.consent_url.as_deref().filter(|s| !s.trim().is_empty()) {
-                format!(
-                    "Cloud Portal approval required: {url} (independent Cloud decision required; bare TUI approval cannot authorize)"
-                )
-            } else if let Some(req_id) = self
-                .cloud_request_id
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-            {
-                format!(
-                    "Cloud Portal approval required (?governance_request={req_id}); bare TUI approval cannot authorize"
-                )
-            } else {
-                "Cloud Portal approval required; bare TUI approval cannot authorize".to_string()
-            }
-        } else if self.is_local_webauthn_channel() {
-            "Local WebAuthn approval required: run `decapod govern policy request` to obtain a signed passkey/WebAuthn receipt envelope and attach it (bare TUI approval cannot authorize)".to_string()
-        } else {
-            "Submits receipt only; Decapod/Pincher confirms authoritative state.".to_string()
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1174,7 +1333,6 @@ pub struct Custody {
     pub work_unit_id: Option<String>,
     pub workspace: Option<WorkspaceReference>,
     pub touched_files: Vec<String>,
-    pub approvals: Vec<ApprovalReference>,
     pub blockers: Vec<Blocker>,
     pub validation: Evidence,
     pub proof: Evidence,
@@ -1220,7 +1378,8 @@ pub struct Activity {
 pub type RunProjection = IntentProjection;
 
 /// Compact run/session projection surfacing run-bound effective model
-/// configuration, proof readiness, and typed provider error state.
+/// configuration, session-native operational state, exact provenance, proof
+/// readiness, and typed provider error state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionSummary {
     pub intent_id: String,
@@ -1231,8 +1390,14 @@ pub struct SessionSummary {
     #[serde(default)]
     pub decapod_session_id: Option<String>,
     pub status: IntentStatus,
+    #[serde(default)]
+    pub operational_state: OperationalState,
     pub proof_state: AuthoritativeProofState,
     pub pr_ready: bool,
+    #[serde(default)]
+    pub verified_delivery: bool,
+    #[serde(default)]
+    pub provenance: ProvenanceSummary,
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
@@ -1256,6 +1421,8 @@ pub struct IntentProjection {
     pub accepted_rev: Option<String>,
     pub title: Option<String>,
     pub status: IntentStatus,
+    #[serde(default)]
+    pub operational_state: OperationalState,
     pub attention: Attention,
     pub authority: AuthorityState,
     #[serde(default)]
@@ -1278,6 +1445,10 @@ pub struct IntentProjection {
     pub remediation_canonical_id: Option<String>,
     #[serde(default)]
     pub remediation_summary: Option<String>,
+    #[serde(default)]
+    pub external_blockers: Vec<ExternalBlockerRecord>,
+    #[serde(default)]
+    pub contract_transitions: Vec<ContractEvolutionEvent>,
     pub freshness: SourceFreshness,
     pub branch: Option<String>,
     pub transport: Option<String>,
@@ -1286,7 +1457,6 @@ pub struct IntentProjection {
     pub validation_history: Vec<ValidationAttempt>,
     pub denied_actions: Vec<DeniedAction>,
     pub conversation: Vec<ConversationTurn>,
-    pub pending_decisions: Vec<PendingDecision>,
     #[serde(default)]
     pub advisories: Vec<AdvisoryNote>,
     #[serde(default)]
@@ -1305,6 +1475,7 @@ impl IntentProjection {
             accepted_rev: None,
             title: None,
             status: IntentStatus::Unknown,
+            operational_state: OperationalState::Observing,
             attention: Attention::None,
             authority: AuthorityState::NotProvided,
             proof_state: AuthoritativeProofState::Incomplete,
@@ -1317,6 +1488,8 @@ impl IntentProjection {
             automated_remediation_active: false,
             remediation_canonical_id: None,
             remediation_summary: None,
+            external_blockers: Vec::new(),
+            contract_transitions: Vec::new(),
             freshness: SourceFreshness::Unknown,
             branch: None,
             transport: None,
@@ -1325,7 +1498,6 @@ impl IntentProjection {
             validation_history: Vec::new(),
             denied_actions: Vec::new(),
             conversation: Vec::new(),
-            pending_decisions: Vec::new(),
             advisories: Vec::new(),
             ack_outcomes: Vec::new(),
             events: Vec::new(),
@@ -1333,6 +1505,30 @@ impl IntentProjection {
             diagnostics: Vec::new(),
             recent_activity: Vec::new(),
         }
+    }
+
+    pub fn provenance(&self) -> ProvenanceSummary {
+        ProvenanceSummary {
+            repo_id: self.repo_id.clone(),
+            session_id: self.custody.decapod_session_id.clone(),
+            intent_id: self.intent_id.clone(),
+            candidate_sha: self.commit_sha.clone(),
+            accepted_rev: self.accepted_rev.clone(),
+            receipt_id: self
+                .validation_receipt
+                .as_ref()
+                .map(|r| r.receipt_id.clone())
+                .or_else(|| self.custody.proof.reference.clone())
+                .or_else(|| self.custody.validation.reference.clone()),
+            receipt_sha256: self
+                .validation_receipt
+                .as_ref()
+                .and_then(|r| r.receipt_sha256.clone()),
+        }
+    }
+
+    pub fn has_unresolved_external_blocker(&self) -> bool {
+        self.external_blockers.iter().any(|b| !b.resolved)
     }
 
     pub fn has_authoritative_ready_evidence(&self) -> bool {
@@ -1343,28 +1539,36 @@ impl IntentProjection {
             && self.proof_state == AuthoritativeProofState::VerifiedCurrent
             && !self.proof_stale_vs_head
             && self.authority == AuthorityState::Confirmed
-            && !self.has_open_decision()
+            && !self.has_unresolved_external_blocker()
             && self.attention == Attention::None
     }
 
     /// True ONLY when an exact canonical `CanonicalValidationReceipt` confirms
-    /// `verified == true && publication_ready == true && candidate_sha == head_sha`
-    /// alongside current Decapod proof and zero open decisions.
-    pub fn is_pr_ready(&self) -> bool {
+    /// `verified == true && publication_ready == true && !revoked` with exact
+    /// repo, session, intent, candidate/HEAD SHA, and accepted_rev provenance
+    /// alongside current Decapod proof and zero active external blockers/denials.
+    pub fn is_verified_delivery(&self) -> bool {
         self.pr_ready
-            && self
-                .validation_receipt
-                .as_ref()
-                .is_some_and(|rcpt| rcpt.is_authoritatively_pr_ready(self.commit_sha.as_deref()))
+            && self.validation_receipt.as_ref().is_some_and(|rcpt| {
+                rcpt.is_authoritative_delivery(
+                    self.repo_id.as_deref(),
+                    self.custody.decapod_session_id.as_deref(),
+                    Some(self.intent_id.as_str()),
+                    self.commit_sha.as_deref(),
+                    self.accepted_rev.as_deref(),
+                )
+            })
             && self.proof_state == AuthoritativeProofState::VerifiedCurrent
             && !self.proof_stale_vs_head
             && self.authority == AuthorityState::Confirmed
-            && !self.has_open_decision()
+            && !self.has_unresolved_external_blocker()
             && self.attention == Attention::None
             && !matches!(
                 self.status,
                 IntentStatus::Completed
                     | IntentStatus::Blocked
+                    | IntentStatus::ExternalBlocker
+                    | IntentStatus::DeniedOrInvalidOperation
                     | IntentStatus::Failed
                     | IntentStatus::Interrupted
                     | IntentStatus::Conflicting
@@ -1373,15 +1577,24 @@ impl IntentProjection {
             )
     }
 
+    /// Alias preserving backwards-compatible naming for canonical delivery readiness.
+    pub fn is_pr_ready(&self) -> bool {
+        self.is_verified_delivery()
+    }
+
     pub fn session_summary(&self) -> SessionSummary {
+        let verified = self.is_verified_delivery();
         SessionSummary {
             intent_id: self.intent_id.clone(),
             repo_id: self.repo_id.clone(),
             run_id: self.custody.run_id.clone(),
             decapod_session_id: self.custody.decapod_session_id.clone(),
             status: self.status.clone(),
+            operational_state: self.operational_state,
             proof_state: self.proof_state,
-            pr_ready: self.is_pr_ready(),
+            pr_ready: verified,
+            verified_delivery: verified,
+            provenance: self.provenance(),
             provider: self.model_binding.provider.clone(),
             model: self.model_binding.model.clone(),
             reasoning_effort: self.model_binding.reasoning_effort.clone(),
@@ -1413,6 +1626,9 @@ impl IntentProjection {
         if let Some(ref run_id) = self.custody.run_id {
             refs.push(format!("run:{run_id}"));
         }
+        if let Some(ref session_id) = self.custody.decapod_session_id {
+            refs.push(format!("session:{session_id}"));
+        }
         if let Some(ref todo) = self.custody.todo {
             refs.push(format!("todo:{}", todo.id));
         }
@@ -1425,8 +1641,11 @@ impl IntentProjection {
         if let Some(ref proof_ref) = self.custody.proof.reference {
             refs.push(format!("proof:{proof_ref}"));
         }
-        if let Some(dec) = self.first_open_decision() {
-            refs.push(format!("decision:{}", dec.decision_id));
+        if let Some(ref rcpt) = self.validation_receipt {
+            refs.push(format!("receipt:{}", rcpt.receipt_id));
+        }
+        if let Some(ext) = self.external_blockers.iter().find(|b| !b.resolved) {
+            refs.push(format!("external_blocker:{}", ext.blocker_id));
         }
 
         let mut ctx = SelectionContext::new(
@@ -1453,18 +1672,6 @@ impl IntentProjection {
         ctx
     }
 
-    pub fn has_open_decision(&self) -> bool {
-        self.pending_decisions
-            .iter()
-            .any(|decision| decision.state.is_open())
-    }
-
-    pub fn first_open_decision(&self) -> Option<&PendingDecision> {
-        self.pending_decisions
-            .iter()
-            .find(|decision| decision.state.is_open())
-    }
-
     pub fn latest_activity(&self) -> Option<&Activity> {
         self.recent_activity.last()
     }
@@ -1474,6 +1681,11 @@ impl IntentProjection {
 pub struct ProjectionState {
     intents: BTreeMap<String, IntentProjection>,
     seen_event_ids: BTreeSet<String>,
+    strict_repo_id: Option<String>,
+    consumed_delivery_receipts: BTreeMap<String, String>,
+    consumed_delivery_digests: BTreeMap<String, String>,
+    revoked_delivery_receipts: BTreeSet<String>,
+    revoked_sessions: BTreeSet<String>,
     pub ack_ledger: ReceiptAckLedger,
     pub unscoped_events: Vec<ObservedEvent>,
     pub diagnostics: Vec<String>,
@@ -1514,6 +1726,17 @@ impl Reducer {
         Self::default()
     }
 
+    /// Creates a reducer strictly scoped to a single repository identity;
+    /// any event declaring a different `repo_id` is rejected fail-closed.
+    pub fn for_repo(repo_id: impl Into<String>) -> Self {
+        Self {
+            state: ProjectionState {
+                strict_repo_id: Some(repo_id.into()),
+                ..ProjectionState::default()
+            },
+        }
+    }
+
     pub fn reduce(mut self, events: impl IntoIterator<Item = SourceEvent>) -> ProjectionState {
         self.apply_batch(events);
         self.state
@@ -1537,6 +1760,21 @@ impl Reducer {
             return;
         }
 
+        let event_repo = event
+            .repo_id
+            .clone()
+            .or_else(|| event.payload_string("repo_id"));
+        if let (Some(expected_repo), Some(actual_repo)) =
+            (self.state.strict_repo_id.as_deref(), event_repo.as_deref())
+            && expected_repo != actual_repo
+        {
+            self.state.diagnostics.push(format!(
+                "wrong-repo event {} rejected: expected {}, got {}",
+                event.event_id, expected_repo, actual_repo
+            ));
+            return;
+        }
+
         let Some(intent_id) = event.intent_id.clone() else {
             self.state.unscoped_events.push(ObservedEvent::from(&event));
             self.state.diagnostics.push(format!(
@@ -1545,6 +1783,44 @@ impl Reducer {
             ));
             return;
         };
+
+        // Fail-closed per-intent wrong-repo guard: never let a foreign repository's
+        // event mutate an established intent projection.
+        if let Some(existing) = self.state.intents.get_mut(&intent_id)
+            && let (Some(expected_repo), Some(actual_repo)) =
+                (existing.repo_id.as_deref(), event_repo.as_deref())
+            && expected_repo != actual_repo
+        {
+            existing.diagnostics.push(format!(
+                "wrong-repo event {} rejected for intent {}: expected {}, got {}",
+                event.event_id, intent_id, expected_repo, actual_repo
+            ));
+            return;
+        }
+
+        let is_decapod = event.source_type == SourceType::Decapod;
+        let event_type = event.event_type.as_str();
+
+        // Handle receipt/session revocation events before borrowing `projection` mutably
+        // so `self.state.revoked_*` ledgers update atomically alongside the projection.
+        if matches!(
+            event_type,
+            "validation.revoked"
+                | "proof.revoked"
+                | "delivery.revoked"
+                | "receipt.revoked"
+                | "session.revoked"
+        ) {
+            self.handle_revocation_event(intent_id, event, is_decapod);
+            return;
+        }
+
+        // Handle canonical validation/delivery receipt events with replay, duplicate,
+        // late, revoked, wrong-repo, and wrong-session verification.
+        if matches!(event_type, "validation.receipt" | "delivery.verified") {
+            self.handle_delivery_receipt_event(intent_id, event, is_decapod);
+            return;
+        }
 
         let projection = self
             .state
@@ -1569,6 +1845,7 @@ impl Reducer {
                 "Malformed source event preserved",
                 false,
             );
+            refresh_derived_state(projection);
             return;
         }
 
@@ -1577,6 +1854,7 @@ impl Reducer {
                 projection.status = IntentStatus::Stale;
                 projection.attention = Attention::StaleSource;
                 add_activity(projection, &event, "Source became stale", true);
+                refresh_derived_state(projection);
                 return;
             }
             SourceFreshness::Unavailable { ref reason } => {
@@ -1589,13 +1867,11 @@ impl Reducer {
                     &format!("Source unavailable: {reason}"),
                     true,
                 );
+                refresh_derived_state(projection);
                 return;
             }
             SourceFreshness::Fresh | SourceFreshness::Unknown => {}
         }
-
-        let event_type = event.event_type.as_str();
-        let is_decapod = event.source_type == SourceType::Decapod;
 
         match event_type {
             "intent.created" => {
@@ -1628,10 +1904,7 @@ impl Reducer {
                 add_activity(projection, &event, "Intent became visible", true);
             }
             "run.started" | "agent.started" | "work.started" | "work.progress" => {
-                if !matches!(
-                    projection.status,
-                    IntentStatus::WaitingApproval | IntentStatus::Conflicting
-                ) {
+                if !matches!(projection.status, IntentStatus::Conflicting) {
                     projection.status = IntentStatus::Working;
                 }
                 if projection.attention == Attention::Interrupted {
@@ -1713,16 +1986,24 @@ impl Reducer {
                     .unwrap_or_else(|| "action".to_string());
                 add_activity(projection, &event, &format!("Admitted: {action}"), false);
             }
-            "action.denied" => {
+            "action.denied"
+            | "operation.denied"
+            | "operation.invalid"
+            | "contract.transition.denied"
+            | "policy.denied" => {
                 let tool = event.payload_string("tool");
                 let action = event
                     .payload_string("action")
+                    .or_else(|| event.payload_string("operation"))
                     .or_else(|| tool.clone())
-                    .unwrap_or_else(|| "action".to_string());
+                    .unwrap_or_else(|| event_type.to_string());
                 let reason = event
                     .payload_string("reason")
                     .or_else(|| event.payload_string("cause"))
-                    .unwrap_or_else(|| "Denied by governance policy".to_string());
+                    .or_else(|| event.payload_string("error"))
+                    .unwrap_or_else(|| {
+                        "Denied or invalid operation rejected by kernel".to_string()
+                    });
                 let policy_ref = event
                     .payload_string("policy_ref")
                     .or_else(|| event.payload_string("rule"))
@@ -1736,10 +2017,30 @@ impl Reducer {
                     policy_ref,
                     source: event.source_type.clone(),
                 });
+                if event_type == "contract.transition.denied" {
+                    projection
+                        .contract_transitions
+                        .push(ContractEvolutionEvent {
+                            transition_id: event
+                                .payload_string("transition_id")
+                                .unwrap_or_else(|| event.event_id.clone()),
+                            scope: event
+                                .payload_string("scope")
+                                .unwrap_or_else(|| "repo.pr-readiness.v1".to_string()),
+                            disposition: "denied".to_string(),
+                            summary: reason.clone(),
+                            observed_at: event.source_timestamp.clone(),
+                            source: event.source_type.clone(),
+                        });
+                }
+                projection.automated_remediation_active = false;
+                projection.pr_ready = false;
+                projection.status = IntentStatus::DeniedOrInvalidOperation;
+                projection.attention = Attention::DeniedOrInvalidOperation;
                 add_activity(
                     projection,
                     &event,
-                    &format!("Action denied ({action}): {reason}"),
+                    &format!("Denied/invalid operation ({action}): {reason}"),
                     true,
                 );
             }
@@ -1784,6 +2085,9 @@ impl Reducer {
                 add_activity(projection, &event, "Todo completed", true);
             }
             "approval.requested" | "decision.requested" => {
+                // Under Decapod v0.185.0 session-native autonomy, ordinary governed
+                // transitions and contract evolutions MUST NOT route to mandatory
+                // human approval, passkey/WebAuthn prompts, or waiting-for-human UI.
                 let nested = event.payload.get("decision");
                 let read_str = |key: &str| -> Option<String> {
                     nested
@@ -1794,104 +2098,303 @@ impl Reducer {
                         .filter(|s| !s.is_empty())
                         .map(str::to_owned)
                 };
-                let decision_id = read_str("decision_id")
-                    .or_else(|| read_str("approval_id"))
-                    .or_else(|| read_str("interlock_id"))
-                    .unwrap_or_else(|| event.event_id.clone());
                 let decision_kind = read_str("decision_kind")
                     .or_else(|| read_str("kind"))
                     .or_else(|| read_str("category"))
-                    .unwrap_or_else(|| "approval".to_string());
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let blocker_kind = read_str("blocker_kind").unwrap_or_default().to_lowercase();
+                let scope = read_str("scope").unwrap_or_default();
                 let reason = read_str("reason")
                     .or_else(|| read_str("rationale"))
                     .or_else(|| read_str("prompt"))
                     .or_else(|| read_str("title"))
-                    .unwrap_or_else(|| "Human approval required".to_string());
-                let mut options = extract_decision_options(
-                    nested
-                        .and_then(|d| d.get("options"))
-                        .or_else(|| event.payload.get("options")),
-                );
-                if options.is_empty() {
-                    options = vec!["approve".to_string(), "deny".to_string()];
-                }
-                let comment = read_str("comment");
-                let consent_channel = read_str("consent_channel");
-                let consent_url = read_str("consent_url");
-                let cloud_request_id = read_str("cloud_request_id");
-                let scope = read_str("scope");
-                let authority_required = read_str("authority_required");
+                    .unwrap_or_else(|| "Legacy approval event observed".to_string());
+                let is_external = event.payload_bool("external").unwrap_or(false)
+                    || is_external_blocker_kind(&blocker_kind)
+                    || is_external_blocker_kind(&decision_kind);
 
-                push_approval(
-                    projection,
-                    ApprovalReference {
-                        id: decision_id.clone(),
-                        state: "requested".to_string(),
-                        source: event.source_type.clone(),
-                    },
-                );
-                let canonical_decision_id = read_str("canonical_decision_id");
-                upsert_pending_decision(
-                    projection,
-                    PendingDecision {
-                        decision_id,
-                        canonical_decision_id,
-                        decision_kind,
+                if is_external {
+                    let blocker_id = read_str("blocker_id")
+                        .or_else(|| read_str("decision_id"))
+                        .unwrap_or_else(|| event.event_id.clone());
+                    upsert_external_blocker(
+                        projection,
+                        ExternalBlockerRecord {
+                            blocker_id,
+                            canonical_blocker_id: read_str("canonical_blocker_id")
+                                .or_else(|| read_str("canonical_decision_id")),
+                            kind: if !blocker_kind.is_empty() {
+                                blocker_kind
+                            } else {
+                                "external_prerequisite".to_string()
+                            },
+                            prerequisite: read_str("prerequisite")
+                                .unwrap_or_else(|| "External prerequisite required".to_string()),
+                            reason: reason.clone(),
+                            external_url: read_str("external_url"),
+                            observed_at: event.source_timestamp.clone(),
+                            resolved: false,
+                            source: event.source_type.clone(),
+                        },
+                    );
+                    projection.status = IntentStatus::ExternalBlocker;
+                    projection.attention = Attention::ExternalBlocker;
+                    projection.diagnostics.push(
+                        "external prerequisite projected as external_blocker (never converted to mandatory Decapod approval UI)".to_string(),
+                    );
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("External blocker: {reason}"),
+                        true,
+                    );
+                } else if is_denied_operation_kind(&decision_kind) {
+                    projection.denied_actions.push(DeniedAction {
+                        event_id: event.event_id.clone(),
+                        timestamp: event.source_timestamp.clone(),
+                        action: decision_kind,
+                        tool: None,
                         reason: reason.clone(),
-                        options,
-                        requested_at: event.source_timestamp.clone(),
-                        state: DecisionState::Pending,
-                        comment,
-                        ack_receipt_id: None,
-                        consent_channel,
-                        consent_url,
-                        cloud_request_id,
-                        scope,
-                        authority_required,
+                        policy_ref: if scope.is_empty() { None } else { Some(scope) },
+                        source: event.source_type.clone(),
+                    });
+                    projection.status = IntentStatus::DeniedOrInvalidOperation;
+                    projection.attention = Attention::DeniedOrInvalidOperation;
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("Denied/invalid operation: {reason}"),
+                        true,
+                    );
+                } else {
+                    // Ordinary governed/contract transitions are machine-adjudicated
+                    // via session authority with zero mandatory human approval gate.
+                    projection.automated_remediation_active = true;
+                    projection.remediation_canonical_id = read_str("canonical_decision_id");
+                    projection.remediation_summary = Some(format!(
+                        "Kernel-adjudicated autonomous transition: {reason}"
+                    ));
+                    if decision_kind == "repository_contract_transition"
+                        || scope == "repo.pr-readiness.v1"
+                    {
+                        projection
+                            .contract_transitions
+                            .push(ContractEvolutionEvent {
+                                transition_id: read_str("decision_id")
+                                    .unwrap_or_else(|| event.event_id.clone()),
+                                scope: if scope.is_empty() {
+                                    "repo.pr-readiness.v1".to_string()
+                                } else {
+                                    scope
+                                },
+                                disposition: "autonomous_adjudication".to_string(),
+                                summary: reason.clone(),
+                                observed_at: event.source_timestamp.clone(),
+                                source: event.source_type.clone(),
+                            });
+                    }
+                    if !matches!(projection.status, IntentStatus::Conflicting) {
+                        projection.status = IntentStatus::AutonomousRepair;
+                        projection.attention = Attention::None;
+                    }
+                    projection.diagnostics.push(format!(
+                        "legacy {} ignored as human approval gate under session-native autonomy (Decapod v0.185.0): {reason}",
+                        event.event_type
+                    ));
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("Autonomous transition (no approval gate): {reason}"),
+                        true,
+                    );
+                }
+            }
+            "approval.granted" | "approval.denied" | "decision.confirmed" => {
+                // Legacy approval settlement events are observed as diagnostics only;
+                // ordinary transitions never depend on human approval receipts.
+                projection.diagnostics.push(format!(
+                    "legacy {} event {} recorded as diagnostic under session-native autonomy",
+                    event.event_type, event.event_id
+                ));
+                if event_type == "approval.denied" && is_decapod {
+                    let reason = event
+                        .payload_string("reason")
+                        .or_else(|| event.payload_string("comment"))
+                        .unwrap_or_else(|| "Operation denied by Decapod authority".to_string());
+                    projection.denied_actions.push(DeniedAction {
+                        event_id: event.event_id.clone(),
+                        timestamp: event.source_timestamp.clone(),
+                        action: "policy.denied".to_string(),
+                        tool: None,
+                        reason: reason.clone(),
+                        policy_ref: event.payload_string("policy_ref"),
+                        source: event.source_type.clone(),
+                    });
+                    projection.status = IntentStatus::DeniedOrInvalidOperation;
+                    projection.attention = Attention::DeniedOrInvalidOperation;
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("Denied by Decapod: {reason}"),
+                        true,
+                    );
+                } else {
+                    add_activity(
+                        projection,
+                        &event,
+                        "Legacy approval event observed (non-authoritative under session autonomy)",
+                        false,
+                    );
+                }
+            }
+            "external.blocker" | "blocker.external" | "external.prerequisite" => {
+                let blocker_id = event
+                    .payload_string("blocker_id")
+                    .unwrap_or_else(|| event.event_id.clone());
+                let kind = event
+                    .payload_string("kind")
+                    .or_else(|| event.payload_string("blocker_kind"))
+                    .or_else(|| event.payload_string("category"))
+                    .unwrap_or_else(|| "external_prerequisite".to_string());
+                let prerequisite = event
+                    .payload_string("prerequisite")
+                    .or_else(|| event.payload_string("required_action"))
+                    .unwrap_or_else(|| "External prerequisite required".to_string());
+                let reason = event
+                    .payload_string("reason")
+                    .or_else(|| event.payload_string("cause"))
+                    .unwrap_or_else(|| prerequisite.clone());
+                upsert_external_blocker(
+                    projection,
+                    ExternalBlockerRecord {
+                        blocker_id,
+                        canonical_blocker_id: event
+                            .payload_string("canonical_blocker_id")
+                            .or_else(|| event.payload_string("canonical_decision_id")),
+                        kind,
+                        prerequisite,
+                        reason: reason.clone(),
+                        external_url: event.payload_string("external_url"),
+                        observed_at: event.source_timestamp.clone(),
+                        resolved: false,
                         source: event.source_type.clone(),
                     },
                 );
-                projection.status = IntentStatus::WaitingApproval;
-                projection.attention = Attention::Approval;
+                projection.automated_remediation_active = false;
+                projection.pr_ready = false;
+                projection.status = IntentStatus::ExternalBlocker;
+                projection.attention = Attention::ExternalBlocker;
                 add_activity(
                     projection,
                     &event,
-                    &format!("Waiting for approval: {reason}"),
+                    &format!("External blocker: {reason}"),
                     true,
                 );
             }
-            "approval.granted" | "approval.denied" | "decision.confirmed" => {
-                let fallback_op = match event_type {
-                    "approval.granted" => Some(ActionOperation::Approve),
-                    "approval.denied" => Some(ActionOperation::Deny),
-                    _ => None,
-                };
-                if let Some(ack) = parse_action_receipt_ack_from_event(&event, fallback_op) {
-                    refresh_derived_state(projection);
-                    self.apply_action_receipt_ack(ack);
-                    return;
+            "external.blocker.resolved" => {
+                let target_id = event.payload_string("blocker_id");
+                for ext in &mut projection.external_blockers {
+                    if target_id.as_deref().is_none_or(|id| ext.blocker_id == id) {
+                        ext.resolved = true;
+                    }
                 }
-                handle_approval_resolution(projection, &event, is_decapod);
+                if !projection.has_unresolved_external_blocker()
+                    && projection.status == IntentStatus::ExternalBlocker
+                {
+                    projection.status = IntentStatus::Working;
+                    projection.attention = Attention::None;
+                }
+                add_activity(projection, &event, "External blocker resolved", true);
             }
             "blocked" | "interlock.encountered" => {
                 let cause = event
                     .payload_string("reason")
                     .or_else(|| event.payload_string("cause"))
                     .unwrap_or_else(|| "Blocker cause not provided".to_string());
-                projection.custody.blockers.push(Blocker {
-                    reference: event.payload_string("blocker_id"),
-                    canonical_decision_id: event.payload_string("canonical_decision_id"),
-                    cause: cause.clone(),
-                });
-                projection.status = IntentStatus::Blocked;
-                projection.attention = Attention::Blocked;
-                add_activity(projection, &event, &format!("Blocked: {cause}"), true);
+                let kind = event
+                    .payload_string("blocker_kind")
+                    .or_else(|| event.payload_string("kind"))
+                    .or_else(|| event.payload_string("category"))
+                    .unwrap_or_default()
+                    .to_lowercase();
+                let is_external = event.payload_bool("external").unwrap_or(false)
+                    || is_external_blocker_kind(&kind);
+                if is_denied_operation_kind(&kind) {
+                    projection.denied_actions.push(DeniedAction {
+                        event_id: event.event_id.clone(),
+                        timestamp: event.source_timestamp.clone(),
+                        action: if kind.is_empty() {
+                            "operation.denied".to_string()
+                        } else {
+                            kind
+                        },
+                        tool: None,
+                        reason: cause.clone(),
+                        policy_ref: event.payload_string("policy_ref"),
+                        source: event.source_type.clone(),
+                    });
+                    projection.status = IntentStatus::DeniedOrInvalidOperation;
+                    projection.attention = Attention::DeniedOrInvalidOperation;
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("Denied/invalid operation: {cause}"),
+                        true,
+                    );
+                } else if is_external {
+                    upsert_external_blocker(
+                        projection,
+                        ExternalBlockerRecord {
+                            blocker_id: event
+                                .payload_string("blocker_id")
+                                .unwrap_or_else(|| event.event_id.clone()),
+                            canonical_blocker_id: event
+                                .payload_string("canonical_blocker_id")
+                                .or_else(|| event.payload_string("canonical_decision_id")),
+                            kind: if kind.is_empty() {
+                                "external_prerequisite".to_string()
+                            } else {
+                                kind
+                            },
+                            prerequisite: event
+                                .payload_string("prerequisite")
+                                .unwrap_or_else(|| cause.clone()),
+                            reason: cause.clone(),
+                            external_url: event.payload_string("external_url"),
+                            observed_at: event.source_timestamp.clone(),
+                            resolved: false,
+                            source: event.source_type.clone(),
+                        },
+                    );
+                    projection.status = IntentStatus::ExternalBlocker;
+                    projection.attention = Attention::ExternalBlocker;
+                    add_activity(
+                        projection,
+                        &event,
+                        &format!("External blocker: {cause}"),
+                        true,
+                    );
+                } else {
+                    projection.custody.blockers.push(Blocker {
+                        reference: event.payload_string("blocker_id"),
+                        canonical_decision_id: event.payload_string("canonical_decision_id"),
+                        cause: cause.clone(),
+                    });
+                    projection.status = IntentStatus::Blocked;
+                    projection.attention = Attention::Blocked;
+                    add_activity(projection, &event, &format!("Blocked: {cause}"), true);
+                }
             }
-            "run.interrupted" => {
+            "run.interrupted" | "run.paused" | "run.cancelled" => {
                 let reason = event
                     .payload_string("reason")
                     .or_else(|| event.payload_string("cause"))
-                    .unwrap_or_else(|| "Run interrupted".to_string());
+                    .unwrap_or_else(|| match event_type {
+                        "run.paused" => "Run paused".to_string(),
+                        "run.cancelled" => "Run cancelled".to_string(),
+                        _ => "Run interrupted".to_string(),
+                    });
                 projection.status = IntentStatus::Interrupted;
                 projection.attention = Attention::Interrupted;
                 projection.automated_remediation_active = false;
@@ -1939,9 +2442,6 @@ impl Reducer {
             "validation.passed" | "validation.failed" => {
                 handle_validation_result(projection, &event, is_decapod);
             }
-            "validation.receipt" => {
-                handle_validation_receipt(projection, &event, is_decapod);
-            }
             "provider.error" => {
                 handle_provider_error(projection, &event);
             }
@@ -1956,12 +2456,12 @@ impl Reducer {
                 let is_read_only = event_type != "run.completed"
                     || mode.as_deref() == Some(RequestMode::ReadOnly.as_str());
                 if is_read_only {
-                    // Read-only explain/investigate completion is strictly distinct from pr_ready.
+                    // Read-only explain/investigate completion is strictly distinct from verified_delivery.
                     projection.status = IntentStatus::Completed;
                     projection.pr_ready = false;
                     add_activity(projection, &event, "Completed (read-only)", true);
                 } else {
-                    // Non-read-only completion never fabricates pr_ready without canonical receipt.
+                    // Non-read-only completion never fabricates verified_delivery without canonical receipt.
                     handle_ready_event(projection, &event, is_decapod);
                 }
             }
@@ -1970,22 +2470,26 @@ impl Reducer {
                     state: EvidenceState::Pending,
                     reference: event.payload_string("proof_id"),
                     commit_sha: event
-                        .payload_string("commit_sha")
+                        .candidate_sha
+                        .clone()
+                        .or_else(|| event.payload_string("candidate_sha"))
+                        .or_else(|| event.payload_string("commit_sha"))
                         .or_else(|| projection.commit_sha.clone()),
                     details: Vec::new(),
                     source: Some(event.source_type.clone()),
                     observed_at: Some(event.source_timestamp.clone()),
                 };
-                if !matches!(
-                    projection.status,
-                    IntentStatus::WaitingApproval | IntentStatus::Conflicting
-                ) {
-                    projection.status = IntentStatus::ProofPending;
-                    if projection.attention == Attention::ProofFailure {
+                projection.automated_remediation_active = false;
+                if !matches!(projection.status, IntentStatus::Conflicting) {
+                    projection.status = IntentStatus::AuthoritativePendingProof;
+                    if matches!(
+                        projection.attention,
+                        Attention::ProofFailure | Attention::ValidationFailure
+                    ) {
                         projection.attention = Attention::None;
                     }
                 }
-                add_activity(projection, &event, "Proof pending", true);
+                add_activity(projection, &event, "Authoritative proof pending", true);
             }
             "proof.passed" | "proof.verified" | "proof.failed" => {
                 handle_proof_result(projection, &event, is_decapod);
@@ -1993,7 +2497,11 @@ impl Reducer {
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
                 projection.proof_state = AuthoritativeProofState::Historical;
-                let proof_commit = event.payload_string("commit_sha");
+                projection.pr_ready = false;
+                let proof_commit = event
+                    .candidate_sha
+                    .clone()
+                    .or_else(|| event.payload_string("commit_sha"));
                 if event_type == "proof.historical" {
                     projection.custody.proof = Evidence {
                         state: EvidenceState::Pending,
@@ -2016,33 +2524,82 @@ impl Reducer {
                     true,
                 );
             }
-            "remediation.started" | "remediation.in_progress" => {
+            "remediation.started"
+            | "remediation.in_progress"
+            | "autonomous.repair.started"
+            | "autonomous.repair.in_progress"
+            | "contract.transition.evaluated"
+            | "contract.transition.admitted" => {
                 projection.automated_remediation_active = true;
-                projection.remediation_canonical_id = event.payload_string("canonical_decision_id");
-                projection.remediation_summary = event
+                projection.remediation_canonical_id = event
+                    .payload_string("canonical_decision_id")
+                    .or_else(|| event.payload_string("transition_id"));
+                let summary = event
                     .payload_string("summary")
-                    .or_else(|| event.payload_string("reason"));
-                if !matches!(
-                    projection.status,
-                    IntentStatus::WaitingApproval | IntentStatus::Conflicting
+                    .or_else(|| event.payload_string("reason"))
+                    .unwrap_or_else(|| match event_type {
+                        "contract.transition.admitted" => {
+                            "Kernel admitted monotonic repository contract evolution".to_string()
+                        }
+                        "contract.transition.evaluated" => {
+                            "Kernel evaluating repository contract evolution".to_string()
+                        }
+                        _ => "Autonomous repair in progress".to_string(),
+                    });
+                projection.remediation_summary = Some(summary.clone());
+                if matches!(
+                    event_type,
+                    "contract.transition.evaluated" | "contract.transition.admitted"
                 ) {
-                    projection.status = IntentStatus::Working;
+                    projection
+                        .contract_transitions
+                        .push(ContractEvolutionEvent {
+                            transition_id: event
+                                .payload_string("transition_id")
+                                .unwrap_or_else(|| event.event_id.clone()),
+                            scope: event
+                                .payload_string("scope")
+                                .unwrap_or_else(|| "repo.pr-readiness.v1".to_string()),
+                            disposition: if event_type == "contract.transition.admitted" {
+                                "admitted".to_string()
+                            } else {
+                                "evaluating".to_string()
+                            },
+                            summary: summary.clone(),
+                            observed_at: event.source_timestamp.clone(),
+                            source: event.source_type.clone(),
+                        });
                 }
-                let summary = projection
-                    .remediation_summary
-                    .clone()
-                    .unwrap_or_else(|| "Automated remediation in progress".to_string());
+                if !matches!(projection.status, IntentStatus::Conflicting) {
+                    projection.status = IntentStatus::AutonomousRepair;
+                    if matches!(
+                        projection.attention,
+                        Attention::ValidationFailure | Attention::ProofFailure
+                    ) {
+                        projection.attention = Attention::None;
+                    }
+                }
                 add_activity(projection, &event, &summary, true);
             }
-            "remediation.finished" | "remediation.failed" => {
+            "remediation.finished"
+            | "remediation.failed"
+            | "autonomous.repair.finished"
+            | "autonomous.repair.failed" => {
                 projection.automated_remediation_active = false;
+                let failed = event_type.ends_with("failed");
+                if failed {
+                    projection.status = IntentStatus::Failed;
+                    projection.attention = Attention::Blocked;
+                } else if projection.status == IntentStatus::AutonomousRepair {
+                    projection.status = IntentStatus::Working;
+                }
                 add_activity(
                     projection,
                     &event,
-                    if event_type == "remediation.finished" {
-                        "Automated remediation finished"
+                    if failed {
+                        "Autonomous repair failed"
                     } else {
-                        "Automated remediation failed"
+                        "Autonomous repair finished"
                     },
                     true,
                 );
@@ -2233,40 +2790,6 @@ impl Reducer {
                     ..
                 } => {
                     match operation {
-                        ActionOperation::Approve => {
-                            if let Some(dec) = find_decision_mut(projection, decision_id.as_deref())
-                            {
-                                dec.state = DecisionState::Granted;
-                                dec.ack_receipt_id = Some(receipt_id.clone());
-                            }
-                            if !projection.has_open_decision() {
-                                projection.attention = Attention::None;
-                                if projection.status == IntentStatus::WaitingApproval {
-                                    projection.status = IntentStatus::Working;
-                                }
-                            }
-                            push_synthetic_activity(
-                                projection,
-                                receipt_id,
-                                &ack.issued_at,
-                                &format!("Approval acknowledged by canonical receipt {receipt_id}"),
-                            );
-                        }
-                        ActionOperation::Deny => {
-                            if let Some(dec) = find_decision_mut(projection, decision_id.as_deref())
-                            {
-                                dec.state = DecisionState::Denied;
-                                dec.ack_receipt_id = Some(receipt_id.clone());
-                            }
-                            projection.status = IntentStatus::Blocked;
-                            projection.attention = Attention::Blocked;
-                            push_synthetic_activity(
-                                projection,
-                                receipt_id,
-                                &ack.issued_at,
-                                &format!("Denial acknowledged by canonical receipt {receipt_id}"),
-                            );
-                        }
                         ActionOperation::Cancel => {
                             projection.status = IntentStatus::Interrupted;
                             projection.attention = Attention::Interrupted;
@@ -2366,14 +2889,7 @@ impl Reducer {
                     operation,
                     ..
                 } => {
-                    if matches!(operation, ActionOperation::Approve | ActionOperation::Deny) {
-                        if let Some(dec) = find_decision_mut(projection, decision_id.as_deref()) {
-                            dec.state = DecisionState::Revoked;
-                            dec.ack_receipt_id = Some(receipt_id.clone());
-                        }
-                        projection.status = IntentStatus::WaitingApproval;
-                        projection.attention = Attention::Approval;
-                    } else if matches!(
+                    if matches!(
                         operation,
                         ActionOperation::HandoffAccept | ActionOperation::HandoffReject
                     ) {
@@ -2393,8 +2909,9 @@ impl Reducer {
                         projection.status = IntentStatus::HandedOff;
                         projection.attention = Attention::HandoffDecision;
                     } else {
-                        projection.status = IntentStatus::Blocked;
-                        projection.attention = Attention::Blocked;
+                        projection.pr_ready = false;
+                        projection.status = IntentStatus::DeniedOrInvalidOperation;
+                        projection.attention = Attention::DeniedOrInvalidOperation;
                     }
                     projection.diagnostics.push(format!(
                         "canonical receipt {receipt_id} revoked {} authority",
@@ -2438,6 +2955,400 @@ impl Reducer {
         }
 
         outcome
+    }
+
+    fn handle_revocation_event(&mut self, intent_id: String, event: SourceEvent, is_decapod: bool) {
+        let receipt_id = event
+            .receipt_id
+            .clone()
+            .or_else(|| event.payload_string("receipt_id"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let revoked_session = event
+            .decapod_session_id
+            .clone()
+            .or_else(|| event.payload_string("session_id"))
+            .or_else(|| event.payload_string("decapod_session_id"))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        let projection = self
+            .state
+            .intents
+            .entry(intent_id)
+            .or_insert_with_key(|key| IntentProjection::new(key.clone()));
+        push_bounded_event(projection, ObservedEvent::from(&event));
+
+        if !is_decapod {
+            projection.diagnostics.push(format!(
+                "non-Decapod {} event {} cannot forge authoritative revocation",
+                event.event_type, event.event_id
+            ));
+            return;
+        }
+
+        if let Some(ref rid) = receipt_id {
+            self.state.revoked_delivery_receipts.insert(rid.clone());
+            if let Some(rcpt) = projection.validation_receipt.as_mut()
+                && rcpt.receipt_id == *rid
+            {
+                rcpt.revoked = true;
+            }
+        }
+        if event.event_type == "session.revoked"
+            && let Some(ref sid) = revoked_session
+        {
+            self.state.revoked_sessions.insert(sid.clone());
+            if let Some(rcpt) = projection.validation_receipt.as_mut()
+                && rcpt.session_id.as_deref() == Some(sid.as_str())
+            {
+                rcpt.revoked = true;
+            }
+        }
+
+        let reason = event
+            .payload_string("reason")
+            .unwrap_or_else(|| format!("Revoked by canonical {}", event.event_type));
+        projection.pr_ready = false;
+        projection.proof_stale_vs_head = true;
+        projection.proof_state = AuthoritativeProofState::Blocked;
+        projection.status = IntentStatus::DeniedOrInvalidOperation;
+        projection.attention = Attention::DeniedOrInvalidOperation;
+        projection.diagnostics.push(format!(
+            "canonical revocation ({}): {reason}",
+            receipt_id
+                .as_deref()
+                .or(revoked_session.as_deref())
+                .unwrap_or(event.event_id.as_str())
+        ));
+        add_activity(projection, &event, &format!("Revoked: {reason}"), true);
+        refresh_derived_state(projection);
+    }
+
+    fn handle_delivery_receipt_event(
+        &mut self,
+        intent_id: String,
+        event: SourceEvent,
+        is_decapod: bool,
+    ) {
+        let receipt_id = event
+            .receipt_id
+            .clone()
+            .or_else(|| event.payload_string("receipt_id"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let verified = event.payload_bool("verified").unwrap_or(false);
+        let publication_ready = event.payload_bool("publication_ready").unwrap_or(false);
+        let candidate_sha = event
+            .candidate_sha
+            .clone()
+            .or_else(|| event.payload_string("candidate_sha"))
+            .or_else(|| event.payload_string("commit_sha"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let head_sha = event.payload_string("head_sha");
+        let accepted_rev = event
+            .accepted_rev
+            .clone()
+            .or_else(|| event.payload_string("accepted_rev"));
+        let repo_id = event
+            .repo_id
+            .clone()
+            .or_else(|| event.payload_string("repo_id"));
+        let session_id = event
+            .decapod_session_id
+            .clone()
+            .or_else(|| event.payload_string("session_id"))
+            .or_else(|| event.payload_string("decapod_session_id"));
+        let receipt_intent_id = event
+            .payload_string("intent_id")
+            .or_else(|| event.intent_id.clone());
+        let receipt_sha256 = event.payload_string("receipt_sha256");
+
+        let projection = self
+            .state
+            .intents
+            .entry(intent_id.clone())
+            .or_insert_with_key(|key| IntentProjection::new(key.clone()));
+
+        push_bounded_event(projection, ObservedEvent::from(&event));
+
+        // Non-Decapod optimistic delivery receipts MUST fail closed without mutating provenance or delivery.
+        if !is_decapod {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "non-Decapod {} {} cannot authorize verified_delivery",
+                event.event_type, event.event_id
+            ));
+            add_activity(
+                projection,
+                &event,
+                "Unverified delivery receipt observed (non-Decapod rejected)",
+                true,
+            );
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Stale or unavailable receipt freshness fails closed.
+        if event.freshness != SourceFreshness::Fresh {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "stale/unavailable delivery receipt {} rejected ({})",
+                receipt_id,
+                event.freshness.label()
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Reject late receipt after run interruption / cancellation.
+        if projection.status == IntentStatus::Interrupted {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "late delivery receipt {receipt_id} rejected while run is interrupted/cancelled"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Reject revoked receipt ID or revoked session ID.
+        if !receipt_id.is_empty() && self.state.revoked_delivery_receipts.contains(&receipt_id) {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "revoked delivery receipt {receipt_id} rejected fail-closed"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let Some(ref sid) = session_id
+            && self.state.revoked_sessions.contains(sid)
+        {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "delivery receipt {receipt_id} for revoked session {sid} rejected fail-closed"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let Some(ref existing_sid) = projection.custody.decapod_session_id
+            && self.state.revoked_sessions.contains(existing_sid)
+        {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "delivery receipt {receipt_id} rejected: intent session {existing_sid} is revoked"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Check repo_id, session_id, intent_id, and accepted_rev provenance bindings.
+        if let (Some(expected_repo), Some(actual_repo)) =
+            (projection.repo_id.as_deref(), repo_id.as_deref())
+            && expected_repo != actual_repo
+        {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "wrong-repo delivery receipt {receipt_id} rejected: expected {expected_repo}, got {actual_repo}"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let (Some(expected_sess), Some(actual_sess)) = (
+            projection.custody.decapod_session_id.as_deref(),
+            session_id.as_deref(),
+        ) && expected_sess != actual_sess
+        {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "wrong-session delivery receipt {receipt_id} rejected: expected {expected_sess}, got {actual_sess}"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let Some(ref actual_intent) = receipt_intent_id
+            && actual_intent != &intent_id
+        {
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "wrong-intent delivery receipt {receipt_id} rejected: expected {intent_id}, got {actual_intent}"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let (Some(expected_rev), Some(actual_rev)) =
+            (projection.accepted_rev.as_deref(), accepted_rev.as_deref())
+            && expected_rev != actual_rev
+        {
+            projection.pr_ready = false;
+            projection.proof_stale_vs_head = true;
+            projection.proof_state = AuthoritativeProofState::Historical;
+            projection.diagnostics.push(format!(
+                "delivery receipt {receipt_id} accepted_rev mismatch ({actual_rev} != {expected_rev}); rejected"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Duplicate & replay detection over receipt_id and receipt_sha256.
+        let binding_key = format!("{intent_id}:{candidate_sha}");
+        if !receipt_id.is_empty()
+            && let Some(prev_binding) = self.state.consumed_delivery_receipts.get(&receipt_id)
+        {
+            let kind = if prev_binding == &binding_key {
+                "duplicate"
+            } else {
+                "replayed"
+            };
+            projection.diagnostics.push(format!(
+                "{kind} delivery receipt {receipt_id} rejected fail-closed"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+        if let Some(ref sha) = receipt_sha256
+            && !sha.trim().is_empty()
+            && let Some(prev_binding) = self
+                .state
+                .consumed_delivery_digests
+                .get(&sha.to_lowercase())
+        {
+            let kind = if prev_binding == &binding_key {
+                "duplicate"
+            } else {
+                "replayed"
+            };
+            projection.diagnostics.push(format!(
+                "{kind} delivery receipt digest {sha} rejected fail-closed"
+            ));
+            refresh_derived_state(projection);
+            return;
+        }
+
+        // Now capture non-conflicting provenance fields on the projection.
+        let prior_head = projection.commit_sha.clone();
+        if projection.repo_id.is_none() && repo_id.is_some() {
+            projection.repo_id = repo_id.clone();
+        }
+        if projection.custody.decapod_session_id.is_none() && session_id.is_some() {
+            projection.custody.decapod_session_id = session_id.clone();
+        }
+        if projection.accepted_rev.is_none() && accepted_rev.is_some() {
+            projection.accepted_rev = accepted_rev.clone();
+        }
+        if projection.commit_sha.is_none() {
+            projection.commit_sha = head_sha.clone().or_else(|| {
+                if candidate_sha.is_empty() {
+                    None
+                } else {
+                    Some(candidate_sha.clone())
+                }
+            });
+        }
+
+        let effective_head = head_sha.or_else(|| projection.commit_sha.clone());
+        let receipt = CanonicalValidationReceipt {
+            receipt_id: receipt_id.clone(),
+            verified,
+            publication_ready,
+            candidate_sha: candidate_sha.clone(),
+            head_sha: effective_head.clone(),
+            accepted_rev: accepted_rev.or_else(|| projection.accepted_rev.clone()),
+            repo_id: repo_id.or_else(|| projection.repo_id.clone()),
+            session_id: session_id.or_else(|| projection.custody.decapod_session_id.clone()),
+            intent_id: Some(intent_id.clone()),
+            receipt_sha256: receipt_sha256.clone(),
+            observed_at: Some(event.source_timestamp.clone()),
+            source: Some(SourceType::Decapod),
+            revoked: false,
+        };
+
+        // Late receipt whose candidate_sha != current known HEAD fails closed as Historical.
+        if let Some(ref cur_head) = prior_head
+            && !candidate_sha.is_empty()
+            && candidate_sha != *cur_head
+        {
+            projection.proof_stale_vs_head = true;
+            projection.proof_state = AuthoritativeProofState::Historical;
+            projection.pr_ready = false;
+            projection.diagnostics.push(format!(
+                "late canonical delivery receipt {receipt_id} candidate_sha ({candidate_sha}) != head_sha ({cur_head}); marked historical"
+            ));
+            add_activity(
+                projection,
+                &event,
+                "Delivery receipt stale against HEAD (historical)",
+                true,
+            );
+            refresh_derived_state(projection);
+            return;
+        }
+
+        if receipt.is_authoritative_delivery(
+            projection.repo_id.as_deref(),
+            projection.custody.decapod_session_id.as_deref(),
+            Some(projection.intent_id.as_str()),
+            projection.commit_sha.as_deref(),
+            projection.accepted_rev.as_deref(),
+        ) {
+            if !receipt_id.is_empty() {
+                self.state
+                    .consumed_delivery_receipts
+                    .insert(receipt_id.clone(), binding_key.clone());
+            }
+            if let Some(ref sha) = receipt_sha256
+                && !sha.trim().is_empty()
+            {
+                self.state
+                    .consumed_delivery_digests
+                    .insert(sha.to_lowercase(), binding_key);
+            }
+            projection.automated_remediation_active = false;
+            projection.proof_stale_vs_head = false;
+            projection.custody.validation = Evidence {
+                state: EvidenceState::Passed,
+                reference: Some(receipt_id.clone()),
+                commit_sha: Some(candidate_sha.clone()),
+                details: Vec::new(),
+                source: Some(SourceType::Decapod),
+                observed_at: Some(event.source_timestamp.clone()),
+            };
+            projection.custody.proof = Evidence {
+                state: EvidenceState::Passed,
+                reference: Some(receipt_id.clone()),
+                commit_sha: Some(candidate_sha),
+                details: Vec::new(),
+                source: Some(SourceType::Decapod),
+                observed_at: Some(event.source_timestamp.clone()),
+            };
+            if projection.authority != AuthorityState::Conflicting {
+                projection.authority = AuthorityState::Confirmed;
+            }
+            projection.proof_state = AuthoritativeProofState::VerifiedCurrent;
+            projection.validation_receipt = Some(receipt);
+            projection.pr_ready = true;
+            add_activity(
+                projection,
+                &event,
+                &format!("Verified delivery established by canonical receipt ({receipt_id})"),
+                true,
+            );
+        } else {
+            projection.pr_ready = false;
+            projection.validation_receipt = Some(receipt);
+            projection.diagnostics.push(format!(
+                "delivery receipt {receipt_id} did not satisfy verified && publication_ready && exact provenance match"
+            ));
+            add_activity(
+                projection,
+                &event,
+                "Delivery receipt incomplete for verified_delivery",
+                true,
+            );
+        }
+        refresh_derived_state(projection);
     }
 }
 
@@ -2550,23 +3461,6 @@ fn parse_action_receipt_ack_from_event(
     Some(ack)
 }
 
-fn find_decision_mut<'a>(
-    projection: &'a mut IntentProjection,
-    decision_id: Option<&str>,
-) -> Option<&'a mut PendingDecision> {
-    match decision_id {
-        Some(id) => projection
-            .pending_decisions
-            .iter_mut()
-            .find(|dec| dec.decision_id == id || dec.canonical_decision_id.as_deref() == Some(id)),
-        None => projection
-            .pending_decisions
-            .iter_mut()
-            .rev()
-            .find(|dec| dec.state.is_open()),
-    }
-}
-
 fn push_synthetic_activity(
     projection: &mut IntentProjection,
     event_id: &str,
@@ -2603,40 +3497,68 @@ fn handle_run_state_changed(
             }
             add_activity(projection, event, "Run active", false);
         }
+        "autonomous_repair" | "remediating" | "remediation" | "contract_evolution" => {
+            projection.automated_remediation_active = true;
+            projection.status = IntentStatus::AutonomousRepair;
+            projection.attention = Attention::None;
+            add_activity(projection, event, "Autonomous repair active", true);
+        }
+        "authoritative_pending_proof" | "proof_pending" | "validating" => {
+            projection.automated_remediation_active = false;
+            projection.status = IntentStatus::AuthoritativePendingProof;
+            projection.attention = Attention::None;
+            add_activity(projection, event, "Authoritative proof pending", true);
+        }
+        "denied_or_invalid_operation" | "denied" | "invalid_operation" | "policy_denied" => {
+            projection.automated_remediation_active = false;
+            projection.pr_ready = false;
+            projection.status = IntentStatus::DeniedOrInvalidOperation;
+            projection.attention = Attention::DeniedOrInvalidOperation;
+            add_activity(projection, event, "Denied / invalid operation", true);
+        }
+        "external_blocker" | "external_prerequisite" => {
+            projection.automated_remediation_active = false;
+            projection.pr_ready = false;
+            projection.status = IntentStatus::ExternalBlocker;
+            projection.attention = Attention::ExternalBlocker;
+            add_activity(projection, event, "External blocker", true);
+        }
         "waiting_approval" | "awaiting_approval" => {
-            projection.status = IntentStatus::WaitingApproval;
-            projection.attention = Attention::Approval;
-            add_activity(projection, event, "Waiting for approval", true);
+            projection.diagnostics.push(
+                "legacy waiting_approval run state ignored under session-native autonomy (Decapod v0.185.0)".to_string(),
+            );
+            add_activity(
+                projection,
+                event,
+                "Legacy waiting_approval ignored (session-native autonomy active)",
+                false,
+            );
         }
         "blocked" => {
             projection.status = IntentStatus::Blocked;
             projection.attention = Attention::Blocked;
             add_activity(projection, event, "Run blocked", true);
         }
-        "interrupted" | "paused" => {
+        "interrupted" | "paused" | "cancelled" | "canceled" => {
             projection.status = IntentStatus::Interrupted;
             projection.attention = Attention::Interrupted;
-            add_activity(projection, event, "Run interrupted", true);
-        }
-        "proof_pending" => {
-            projection.status = IntentStatus::ProofPending;
-            add_activity(projection, event, "Proof pending", true);
+            add_activity(projection, event, "Run paused / interrupted", true);
         }
         "failed" => {
             projection.status = IntentStatus::Failed;
             projection.attention = Attention::Blocked;
             add_activity(projection, event, "Run failed", true);
         }
-        "completed" => {
-            // Read-only / non-PR completion is strictly distinct from pr_ready.
+        "completed" | "read_only_completed" => {
+            // Read-only / non-delivery completion is strictly distinct from verified_delivery.
             projection.status = IntentStatus::Completed;
             projection.pr_ready = false;
             add_activity(projection, event, "Completed (read-only)", true);
         }
-        "ready" | "ready_for_review" | "pr_ready" => {
-            if raw_state == "pr_ready" {
+        "ready" | "ready_for_review" | "pr_ready" | "verified_delivery" => {
+            if matches!(raw_state.as_str(), "pr_ready" | "verified_delivery") {
                 projection.diagnostics.push(
-                    "unverified run.state.changed=pr_ready cannot promote without canonical ValidationReceipt"
+                    "unverified run.state.changed=verified_delivery cannot promote without canonical Decapod ValidationReceipt"
                         .to_string(),
                 );
             }
@@ -2738,295 +3660,6 @@ fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEve
     }
 }
 
-fn handle_approval_resolution(
-    projection: &mut IntentProjection,
-    event: &SourceEvent,
-    is_decapod: bool,
-) {
-    let state_label = match event.event_type.as_str() {
-        "decision.confirmed" => event
-            .payload_string("action")
-            .or_else(|| event.payload_string("outcome"))
-            .unwrap_or_else(|| "granted".to_string()),
-        other => other
-            .strip_prefix("approval.")
-            .unwrap_or("observed")
-            .to_string(),
-    };
-    let state_label = state_label.as_str();
-    let target_id = event
-        .payload_string("decision_id")
-        .or_else(|| event.payload_string("approval_id"))
-        .or_else(|| event.payload_string("interlock_id"))
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let comment = event
-        .payload_string("comment")
-        .or_else(|| event.payload_string("reason"));
-
-    // Strict canonical decision receipt verification:
-    // NEVER clear a pending human decision based on unverified event flags or
-    // substring "confirmed" matching (e.g. "unconfirmed".contains("confirmed")).
-    let canonical_receipt =
-        verify_decapod_confirmed_decision_event(event, is_decapod, target_id.as_deref());
-
-    match canonical_receipt {
-        Ok((receipt_id, matched_id)) => {
-            if let Some(approval) = projection
-                .custody
-                .approvals
-                .iter_mut()
-                .find(|existing| existing.id == matched_id)
-            {
-                approval.state = state_label.to_string();
-                approval.source = SourceType::Decapod;
-            }
-
-            let decision_match = projection.pending_decisions.iter_mut().find(|existing| {
-                existing.decision_id == matched_id
-                    || existing.canonical_decision_id.as_deref() == Some(matched_id.as_str())
-            });
-
-            if let Some(decision) = decision_match {
-                if comment.is_some() {
-                    decision.comment = comment.clone();
-                }
-                decision.ack_receipt_id = Some(receipt_id.clone());
-                decision.state = match state_label {
-                    "granted" | "approve" | "approved" => DecisionState::Granted,
-                    "denied" | "deny" => DecisionState::Denied,
-                    _ => DecisionState::Responded,
-                };
-            } else {
-                projection.diagnostics.push(format!(
-                    "canonical decision receipt {receipt_id} referenced unknown decision_id '{matched_id}'; no open decision cleared"
-                ));
-                return;
-            }
-
-            add_activity(
-                projection,
-                event,
-                &format!("Approval {state_label} (decapod_confirmed receipt={receipt_id})"),
-                true,
-            );
-            if matches!(state_label, "granted" | "approve" | "approved") {
-                if !projection.has_open_decision() {
-                    projection.attention = Attention::None;
-                    if projection.status == IntentStatus::WaitingApproval {
-                        projection.status = IntentStatus::Working;
-                    }
-                }
-            } else if matches!(state_label, "denied" | "deny") {
-                projection.status = IntentStatus::Blocked;
-                projection.attention = Attention::Blocked;
-                if let Some(reason) = comment {
-                    projection.custody.blockers.push(Blocker {
-                        reference: Some(matched_id),
-                        canonical_decision_id: event.payload_string("canonical_decision_id"),
-                        cause: format!("Approval denied: {reason}"),
-                    });
-                }
-            }
-        }
-        Err(reason) => {
-            // Unverified / non-canonical observation: NEVER clear pending approval!
-            if let Some(id) = target_id.as_deref()
-                && let Some(decision) = projection.pending_decisions.iter_mut().find(|existing| {
-                    existing.decision_id == id
-                        || existing.canonical_decision_id.as_deref() == Some(id)
-                })
-            {
-                if comment.is_some() {
-                    decision.comment = comment.clone();
-                }
-                decision.state = match state_label {
-                    "granted" | "approve" | "approved" => DecisionState::ObservedGranted,
-                    "denied" | "deny" => DecisionState::ObservedDenied,
-                    _ => decision.state.clone(),
-                };
-            }
-            projection.diagnostics.push(format!(
-                "{} cannot clear human decision: {reason}",
-                event.event_id
-            ));
-            add_activity(
-                projection,
-                event,
-                &format!("Approval {state_label} (unconfirmed)"),
-                true,
-            );
-            if matches!(state_label, "denied" | "deny") {
-                projection.status = IntentStatus::Blocked;
-                projection.attention = Attention::Blocked;
-            }
-        }
-    }
-}
-
-fn verify_decapod_confirmed_decision_event(
-    event: &SourceEvent,
-    is_decapod: bool,
-    target_id: Option<&str>,
-) -> Result<(String, String), String> {
-    if !is_decapod {
-        return Err("source is not authoritative Decapod".to_string());
-    }
-    let Some(decision_id) = target_id else {
-        return Err("missing exact decision_id".to_string());
-    };
-    let Some(receipt_id) = event
-        .payload_string("receipt_id")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    else {
-        return Err("missing canonical receipt_id".to_string());
-    };
-
-    // Exact confirmation check — NEVER substring `.contains("confirmed")`.
-    let status_fields = [
-        event.payload_string("receipt_status"),
-        event.payload_string("confirmation_status"),
-        event.payload_string("decision_status"),
-        event.payload_string("status"),
-    ];
-    let mut exact_status_confirmed = false;
-    for field in status_fields.into_iter().flatten() {
-        let trimmed = field.trim();
-        if trimmed == "decapod_confirmed" {
-            exact_status_confirmed = true;
-        } else {
-            return Err(format!(
-                "decision receipt status '{trimmed}' is not exact 'decapod_confirmed'"
-            ));
-        }
-    }
-
-    let bool_confirmed = event.payload_bool("decapod_confirmed");
-    if bool_confirmed == Some(false) {
-        return Err("decapod_confirmed flag is false".to_string());
-    }
-    if !(exact_status_confirmed || bool_confirmed == Some(true)) {
-        return Err("missing exact decapod_confirmed confirmation".to_string());
-    }
-
-    Ok((receipt_id, decision_id.to_string()))
-}
-
-fn handle_validation_receipt(
-    projection: &mut IntentProjection,
-    event: &SourceEvent,
-    is_decapod: bool,
-) {
-    let receipt_id = event
-        .payload_string("receipt_id")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let verified = event.payload_bool("verified").unwrap_or(false);
-    let publication_ready = event.payload_bool("publication_ready").unwrap_or(false);
-    let candidate_sha = event
-        .payload_string("candidate_sha")
-        .or_else(|| event.payload_string("commit_sha"))
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let head_sha = event
-        .payload_string("head_sha")
-        .or_else(|| projection.commit_sha.clone());
-    let receipt_sha256 = event.payload_string("receipt_sha256");
-
-    let receipt = CanonicalValidationReceipt {
-        receipt_id: receipt_id.clone(),
-        verified,
-        publication_ready,
-        candidate_sha: candidate_sha.clone(),
-        head_sha: head_sha.clone(),
-        receipt_sha256,
-        observed_at: Some(event.source_timestamp.clone()),
-        source: Some(event.source_type.clone()),
-    };
-
-    if !is_decapod {
-        projection.pr_ready = false;
-        projection.diagnostics.push(format!(
-            "non-Decapod validation.receipt {} cannot authorize pr_ready",
-            event.event_id
-        ));
-        add_activity(
-            projection,
-            event,
-            "Unverified validation receipt observed (non-Decapod)",
-            true,
-        );
-        return;
-    }
-
-    if let Some(ref cur_head) = projection.commit_sha
-        && !candidate_sha.is_empty()
-        && candidate_sha != *cur_head
-    {
-        projection.proof_stale_vs_head = true;
-        projection.proof_state = AuthoritativeProofState::Historical;
-        projection.pr_ready = false;
-        projection.validation_receipt = Some(receipt);
-        projection.diagnostics.push(format!(
-            "canonical validation receipt {receipt_id} candidate_sha ({candidate_sha}) != head_sha ({cur_head}); marked historical"
-        ));
-        add_activity(
-            projection,
-            event,
-            "Validation receipt stale against HEAD (historical)",
-            true,
-        );
-        return;
-    }
-
-    if receipt.is_authoritatively_pr_ready(projection.commit_sha.as_deref()) {
-        projection.proof_stale_vs_head = false;
-        projection.custody.validation = Evidence {
-            state: EvidenceState::Passed,
-            reference: Some(receipt_id.clone()),
-            commit_sha: Some(candidate_sha.clone()),
-            details: Vec::new(),
-            source: Some(SourceType::Decapod),
-            observed_at: Some(event.source_timestamp.clone()),
-        };
-        projection.custody.proof = Evidence {
-            state: EvidenceState::Passed,
-            reference: Some(receipt_id.clone()),
-            commit_sha: Some(candidate_sha),
-            details: Vec::new(),
-            source: Some(SourceType::Decapod),
-            observed_at: Some(event.source_timestamp.clone()),
-        };
-        if projection.authority != AuthorityState::Conflicting {
-            projection.authority = AuthorityState::Confirmed;
-        }
-        projection.proof_state = AuthoritativeProofState::VerifiedCurrent;
-        projection.validation_receipt = Some(receipt);
-        projection.pr_ready = true;
-        add_activity(
-            projection,
-            event,
-            &format!("Canonical validation receipt verified ({receipt_id})"),
-            true,
-        );
-    } else {
-        projection.pr_ready = false;
-        projection.validation_receipt = Some(receipt);
-        projection.diagnostics.push(format!(
-            "validation receipt {receipt_id} did not satisfy verified && publication_ready && candidate_sha == head_sha"
-        ));
-        add_activity(
-            projection,
-            event,
-            "Validation receipt incomplete for pr_ready",
-            true,
-        );
-    }
-}
-
 fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent) {
     let raw_disp = event
         .payload_string("disposition")
@@ -3077,8 +3710,22 @@ fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent)
         | ProviderErrorDisposition::CapabilityMismatch
         | ProviderErrorDisposition::QuotaExhausted
         | ProviderErrorDisposition::UncertainEffect => {
-            projection.status = IntentStatus::Blocked;
-            projection.attention = Attention::Blocked;
+            upsert_external_blocker(
+                projection,
+                ExternalBlockerRecord {
+                    blocker_id: format!("provider:{}", disposition.as_str()),
+                    canonical_blocker_id: None,
+                    kind: disposition.as_str().to_string(),
+                    prerequisite: disposition.label().to_string(),
+                    reason: message.clone(),
+                    external_url: None,
+                    observed_at: event.source_timestamp.clone(),
+                    resolved: false,
+                    source: event.source_type.clone(),
+                },
+            );
+            projection.status = IntentStatus::ExternalBlocker;
+            projection.attention = Attention::ExternalBlocker;
         }
         ProviderErrorDisposition::RateLimited
         | ProviderErrorDisposition::Timeout
@@ -3104,7 +3751,10 @@ fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent)
 fn handle_validation_started(projection: &mut IntentProjection, event: &SourceEvent) {
     let validation_id = extract_validation_id(event);
     let commit_sha = event
-        .payload_string("commit_sha")
+        .candidate_sha
+        .clone()
+        .or_else(|| event.payload_string("candidate_sha"))
+        .or_else(|| event.payload_string("commit_sha"))
         .or_else(|| projection.commit_sha.clone());
 
     archive_validation_evidence(projection);
@@ -3126,13 +3776,17 @@ fn handle_validation_started(projection: &mut IntentProjection, event: &SourceEv
         observed_at: event.source_timestamp.clone(),
     });
 
-    if projection.status == IntentStatus::Failed
-        && projection.attention == Attention::ValidationFailure
-    {
-        projection.status = IntentStatus::Working;
-        projection.attention = Attention::None;
+    projection.automated_remediation_active = false;
+    if !matches!(projection.status, IntentStatus::Conflicting) {
+        projection.status = IntentStatus::AuthoritativePendingProof;
+        if matches!(
+            projection.attention,
+            Attention::ValidationFailure | Attention::ProofFailure
+        ) {
+            projection.attention = Attention::None;
+        }
     }
-    add_activity(projection, event, "Validation started", true);
+    add_activity(projection, event, "Authoritative validation started", true);
 }
 
 fn handle_validation_result(
@@ -3436,21 +4090,26 @@ fn handle_ready_event(projection: &mut IntentProjection, event: &SourceEvent, is
 
     if decapod_evidence_complete
         && projection.authority == AuthorityState::Confirmed
-        && !projection.has_open_decision()
+        && !projection.has_unresolved_external_blocker()
     {
         projection.status = IntentStatus::ReadyForReview;
         projection.attention = Attention::None;
-        add_activity(projection, event, "Ready for review", true);
-    } else if projection.has_open_decision() {
-        projection.status = IntentStatus::WaitingApproval;
-        projection.attention = Attention::Approval;
-        projection
-            .diagnostics
-            .push("local ready observation cannot bypass open human approval decision".to_string());
         add_activity(
             projection,
             event,
-            "Ready observed; approval still required",
+            "Verified (awaiting delivery receipt)",
+            true,
+        );
+    } else if projection.has_unresolved_external_blocker() {
+        projection.status = IntentStatus::ExternalBlocker;
+        projection.attention = Attention::ExternalBlocker;
+        projection
+            .diagnostics
+            .push("local ready observation cannot bypass unresolved external blocker".to_string());
+        add_activity(
+            projection,
+            event,
+            "Ready observed; external prerequisite unresolved",
             true,
         );
     } else {
@@ -3553,7 +4212,10 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
         projection.branch = Some(branch);
     }
     if let Some(commit_sha) = event
-        .payload_string("commit_sha")
+        .candidate_sha
+        .clone()
+        .or_else(|| event.payload_string("candidate_sha"))
+        .or_else(|| event.payload_string("commit_sha"))
         .or_else(|| event.payload_string("head_sha"))
     {
         // If head moved past an earlier verified proof commit or canonical receipt,
@@ -3615,49 +4277,45 @@ fn add_touched_file(projection: &mut IntentProjection, path: String) {
     }
 }
 
-fn push_approval(projection: &mut IntentProjection, approval: ApprovalReference) {
-    if !projection
-        .custody
-        .approvals
-        .iter()
-        .any(|existing| existing.id == approval.id)
-    {
-        projection.custody.approvals.push(approval);
-    }
+fn is_external_blocker_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "external"
+            | "external_blocker"
+            | "external_prerequisite"
+            | "credentials"
+            | "auth_required"
+            | "access_denied"
+            | "missing_dependency"
+            | "upstream_unavailable"
+            | "quota"
+            | "quota_exhausted"
+            | "environment_prerequisite"
+    )
 }
 
-fn extract_decision_options(value: Option<&Value>) -> Vec<String> {
-    let Some(items) = value.and_then(Value::as_array) else {
-        return Vec::new();
-    };
-    items
-        .iter()
-        .filter_map(|item| {
-            item.as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .or_else(|| {
-                    item.get("id")
-                        .or_else(|| item.get("label"))
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                })
-        })
-        .collect()
+fn is_denied_operation_kind(kind: &str) -> bool {
+    matches!(
+        kind,
+        "denied"
+            | "denied_or_invalid_operation"
+            | "policy_denied"
+            | "invalid_operation"
+            | "contract_weakening"
+            | "forbidden"
+            | "unauthorized"
+    )
 }
 
-fn upsert_pending_decision(projection: &mut IntentProjection, decision: PendingDecision) {
+fn upsert_external_blocker(projection: &mut IntentProjection, blocker: ExternalBlockerRecord) {
     if let Some(existing) = projection
-        .pending_decisions
+        .external_blockers
         .iter_mut()
-        .find(|item| item.decision_id == decision.decision_id)
+        .find(|item| item.blocker_id == blocker.blocker_id)
     {
-        *existing = decision;
+        *existing = blocker;
     } else {
-        projection.pending_decisions.push(decision);
+        projection.external_blockers.push(blocker);
     }
 }
 
@@ -3747,7 +4405,12 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
             && projection.custody.validation.source != Some(SourceType::Decapod))
     {
         projection.proof_state = AuthoritativeProofState::ClaimedUnverified;
-    } else if projection.status == IntentStatus::Blocked {
+    } else if matches!(
+        projection.status,
+        IntentStatus::Blocked
+            | IntentStatus::ExternalBlocker
+            | IntentStatus::DeniedOrInvalidOperation
+    ) {
         projection.proof_state = AuthoritativeProofState::Blocked;
     } else if projection.proof_state == AuthoritativeProofState::VerifiedCurrent {
         // Never allow verified_current without current Decapod validation + proof.
@@ -3757,11 +4420,15 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
     if matches!(projection.freshness, SourceFreshness::Stale { .. }) {
         projection.status = IntentStatus::Stale;
         projection.attention = Attention::StaleSource;
+        projection.pr_ready = false;
+        projection.operational_state = derive_operational_state(projection);
         return;
     }
     if matches!(projection.freshness, SourceFreshness::Unavailable { .. }) {
         projection.status = IntentStatus::Unavailable;
         projection.attention = Attention::AuthorityUnavailable;
+        projection.pr_ready = false;
+        projection.operational_state = derive_operational_state(projection);
         return;
     }
     if projection.custody.validation.state == EvidenceState::Conflicting
@@ -3770,16 +4437,22 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
         projection.status = IntentStatus::Conflicting;
         projection.attention = Attention::SourceConflict;
         projection.authority = AuthorityState::Conflicting;
+        projection.pr_ready = false;
+        projection.operational_state = derive_operational_state(projection);
         return;
     }
     if projection.custody.validation.state == EvidenceState::Failed {
         projection.status = IntentStatus::Failed;
         projection.attention = Attention::ValidationFailure;
+        projection.pr_ready = false;
+        projection.operational_state = derive_operational_state(projection);
         return;
     }
     if projection.custody.proof.state == EvidenceState::Failed {
         projection.status = IntentStatus::Failed;
         projection.attention = Attention::ProofFailure;
+        projection.pr_ready = false;
+        projection.operational_state = derive_operational_state(projection);
         return;
     }
 
@@ -3787,28 +4460,35 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
         && projection.custody.validation.source == Some(SourceType::Decapod);
     let decapod_proof = projection.custody.proof.state == EvidenceState::Passed
         && projection.custody.proof.source == Some(SourceType::Decapod);
-    let canonical_pr_ready = projection
-        .validation_receipt
-        .as_ref()
-        .is_some_and(|rcpt| rcpt.is_authoritatively_pr_ready(projection.commit_sha.as_deref()));
+    let canonical_delivery = projection.validation_receipt.as_ref().is_some_and(|rcpt| {
+        rcpt.is_authoritative_delivery(
+            projection.repo_id.as_deref(),
+            projection.custody.decapod_session_id.as_deref(),
+            Some(projection.intent_id.as_str()),
+            projection.commit_sha.as_deref(),
+            projection.accepted_rev.as_deref(),
+        )
+    });
 
     if decapod_validation
         && decapod_proof
         && projection.proof_state == AuthoritativeProofState::VerifiedCurrent
         && !projection.proof_stale_vs_head
         && projection.authority == AuthorityState::Confirmed
-        && !projection.has_open_decision()
+        && !projection.has_unresolved_external_blocker()
         && !matches!(
             projection.status,
             IntentStatus::HandedOff
                 | IntentStatus::Interrupted
                 | IntentStatus::Blocked
+                | IntentStatus::ExternalBlocker
+                | IntentStatus::DeniedOrInvalidOperation
                 | IntentStatus::Completed
         )
     {
-        if canonical_pr_ready {
+        if canonical_delivery {
             projection.pr_ready = true;
-            projection.status = IntentStatus::PrReady;
+            projection.status = IntentStatus::VerifiedDelivery;
         } else {
             projection.pr_ready = false;
             projection.status = IntentStatus::ReadyForReview;
@@ -3818,18 +4498,18 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
         projection.pr_ready = false;
         if matches!(
             projection.status,
-            IntentStatus::ReadyForReview | IntentStatus::PrReady
+            IntentStatus::ReadyForReview | IntentStatus::VerifiedDelivery
         ) && (projection.proof_state != AuthoritativeProofState::VerifiedCurrent
-            || projection.has_open_decision())
+            || projection.has_unresolved_external_blocker())
         {
-            // Historical, incomplete proof, or open/revoked decision demotes readiness.
-            projection.status = if projection.has_open_decision() {
-                IntentStatus::WaitingApproval
+            // Historical, incomplete proof, or unresolved external blocker demotes readiness.
+            projection.status = if projection.has_unresolved_external_blocker() {
+                IntentStatus::ExternalBlocker
             } else {
                 IntentStatus::WaitingForEvidence
             };
-            projection.attention = if projection.has_open_decision() {
-                Attention::Approval
+            projection.attention = if projection.has_unresolved_external_blocker() {
+                Attention::ExternalBlocker
             } else if projection.proof_state == AuthoritativeProofState::Historical {
                 Attention::StaleSource
             } else {
@@ -3837,6 +4517,43 @@ fn refresh_derived_state(projection: &mut IntentProjection) {
             };
         }
     }
+
+    projection.operational_state = derive_operational_state(projection);
+}
+
+fn derive_operational_state(projection: &IntentProjection) -> OperationalState {
+    if projection.is_verified_delivery() && projection.status == IntentStatus::VerifiedDelivery {
+        return OperationalState::VerifiedDelivery;
+    }
+    if projection.status == IntentStatus::Completed {
+        return OperationalState::ReadOnlyCompleted;
+    }
+    if projection.status == IntentStatus::Interrupted {
+        return OperationalState::PausedOrCancelled;
+    }
+    if projection.status == IntentStatus::DeniedOrInvalidOperation
+        || projection.attention == Attention::DeniedOrInvalidOperation
+    {
+        return OperationalState::DeniedOrInvalidOperation;
+    }
+    if projection.status == IntentStatus::ExternalBlocker
+        || projection.attention == Attention::ExternalBlocker
+        || projection.has_unresolved_external_blocker()
+    {
+        return OperationalState::ExternalBlocker;
+    }
+    if projection.status == IntentStatus::AuthoritativePendingProof
+        || projection.custody.proof.state == EvidenceState::Pending
+        || projection.custody.validation.state == EvidenceState::Pending
+    {
+        return OperationalState::AuthoritativePendingProof;
+    }
+    if projection.status == IntentStatus::AutonomousRepair
+        || projection.automated_remediation_active
+    {
+        return OperationalState::AutonomousRepair;
+    }
+    OperationalState::Observing
 }
 
 #[cfg(test)]
@@ -4014,17 +4731,13 @@ mod tests {
     }
 
     #[test]
-    fn action_denied_and_interrupt_resume_and_decisions_are_tracked() {
+    fn action_denied_and_legacy_approval_do_not_create_waiting_for_human_gate() {
         let events = vec![
             timed_event("1", "run.started", "2026-12-05T10:00:01Z", SourceType::Pincher)
                 .with_transport("jsonl")
                 .with_payload(json!({"branch": "agent/a", "commit_sha": "deadbeef"})),
             timed_event("2", "action.denied", "2026-12-05T10:00:02Z", SourceType::Decapod)
                 .with_payload(json!({"tool": "git_push", "reason": "validation required", "policy_ref": "gate.validation"})),
-            timed_event("3", "approval.requested", "2026-12-05T10:00:03Z", SourceType::Pincher)
-                .with_payload(json!({"decision_id": "dec-1", "decision_kind": "release", "options": ["approve", "deny"], "reason": "Protected branch"})),
-            timed_event("4", "approval.granted", "2026-12-05T10:00:04Z", SourceType::Pincher)
-                .with_payload(json!({"decision_id": "dec-1", "comment": "local click"})),
         ];
         let state = Reducer::new().reduce(events);
         let intent = state.projection("intent/test").expect("projection");
@@ -4033,10 +4746,37 @@ mod tests {
         assert_eq!(intent.commit_sha.as_deref(), Some("deadbeef"));
         assert_eq!(intent.denied_actions.len(), 1);
         assert_eq!(intent.denied_actions[0].tool.as_deref(), Some("git_push"));
-        assert_eq!(intent.pending_decisions.len(), 1);
-        // Local Pincher approval.granted must NOT clear Attention::Approval!
-        assert_eq!(intent.attention, Attention::Approval);
-        assert!(intent.has_open_decision());
+        assert_eq!(intent.status, IntentStatus::DeniedOrInvalidOperation);
+        assert_eq!(
+            intent.operational_state,
+            OperationalState::DeniedOrInvalidOperation
+        );
+        assert_eq!(intent.attention, Attention::DeniedOrInvalidOperation);
+
+        // Legacy approval.requested for contract transition projects as autonomous_repair (no human gate).
+        let legacy = vec![
+            timed_event(
+                "3",
+                "approval.requested",
+                "2026-12-05T10:00:03Z",
+                SourceType::Pincher,
+            )
+            .with_payload(json!({
+                "decision_id": "dec-1",
+                "decision_kind": "repository_contract_transition",
+                "scope": "repo.pr-readiness.v1",
+                "consent_channel": "local_webauthn",
+                "reason": "Additive proof check"
+            })),
+        ];
+        let legacy_state = Reducer::new().reduce(legacy);
+        let legacy_intent = legacy_state.projection("intent/test").expect("legacy");
+        assert_eq!(
+            legacy_intent.operational_state,
+            OperationalState::AutonomousRepair
+        );
+        assert_eq!(legacy_intent.attention, Attention::None);
+        assert_eq!(legacy_intent.contract_transitions.len(), 1);
     }
 
     #[test]

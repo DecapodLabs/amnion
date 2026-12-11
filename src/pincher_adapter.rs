@@ -24,6 +24,8 @@ pub struct PincherSourceConfig {
     pub pincher_url: Option<String>,
     pub auth_token: Option<String>,
     pub pincher_bin: Option<PathBuf>,
+    pub expected_repo_id: Option<String>,
+    pub strict_repo_scope: bool,
     pub stale_after_seconds: u64,
     pub http_timeout_ms: u64,
 }
@@ -36,6 +38,8 @@ impl PincherSourceConfig {
             pincher_url: None,
             auth_token: std::env::var("PINCHER_AUTH_TOKEN").ok(),
             pincher_bin: None,
+            expected_repo_id: None,
+            strict_repo_scope: false,
             stale_after_seconds: DEFAULT_STALE_AFTER_SECONDS,
             http_timeout_ms: DEFAULT_HTTP_TIMEOUT_MS,
         }
@@ -58,6 +62,16 @@ impl PincherSourceConfig {
 
     pub fn with_pincher_bin(mut self, bin: impl Into<PathBuf>) -> Self {
         self.pincher_bin = Some(bin.into());
+        self
+    }
+
+    pub fn with_expected_repo_id(mut self, repo_id: impl Into<String>) -> Self {
+        self.expected_repo_id = Some(repo_id.into());
+        self
+    }
+
+    pub fn with_strict_repo_scope(mut self, strict: bool) -> Self {
+        self.strict_repo_scope = strict;
         self
     }
 
@@ -118,7 +132,10 @@ impl PincherSourceAdapter {
     }
 
     pub fn repo_id(&self) -> String {
-        canonical_repo_id(&self.config.repo)
+        self.config
+            .expected_repo_id
+            .clone()
+            .unwrap_or_else(|| canonical_repo_id(&self.config.repo))
     }
 
     pub fn transport_label(&self) -> String {
@@ -148,12 +165,24 @@ impl PincherSourceAdapter {
         };
 
         match outcome {
-            Ok(mut events) => {
+            Ok(raw_events) => {
                 let default_repo_id = self.repo_id();
-                for event in &mut events {
+                let mut events = Vec::with_capacity(raw_events.len());
+                for mut event in raw_events {
+                    if let Some(ref explicit_repo) = event.repo_id
+                        && self.config.strict_repo_scope
+                        && explicit_repo != &default_repo_id
+                    {
+                        diagnostics.push(format!(
+                            "wrong-repo Pincher event {} rejected: expected {}, got {}",
+                            event.event_id, default_repo_id, explicit_repo
+                        ));
+                        continue;
+                    }
                     if event.repo_id.is_none() {
                         event.repo_id = Some(default_repo_id.clone());
                     }
+                    events.push(event);
                 }
                 self.last_error = None;
                 let freshness = self.compute_freshness(now_unix, !events.is_empty());
@@ -852,87 +881,6 @@ pub struct InitRepoResponse {
     pub extra: BTreeMap<String, Value>,
 }
 
-/// Request payload forwarded to Pincher `POST /v1/runs/{run_id}/decisions`.
-///
-/// Aligns with Decapod #2294 and Pincher PR #23: carries optional
-/// `policy_receipt_envelope` (omitted when `None`) for independently
-/// authenticated local WebAuthn v2 or Ed25519 v1 policy transition receipts,
-/// and optional `external_decision_id` for verified Cloud Portal decisions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DecisionSubmissionRequest {
-    pub repo: String,
-    pub decision_id: String,
-    pub action: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub comment: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub subject_rev: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub work_unit_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub custody_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub external_decision_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy_receipt_envelope: Option<String>,
-}
-
-impl DecisionSubmissionRequest {
-    pub fn new(
-        repo: impl Into<String>,
-        decision_id: impl Into<String>,
-        action: impl Into<String>,
-    ) -> Self {
-        Self {
-            repo: repo.into(),
-            decision_id: decision_id.into(),
-            action: action.into(),
-            comment: None,
-            request_id: None,
-            subject_rev: None,
-            intent_id: None,
-            session_id: None,
-            work_unit_id: None,
-            actor: None,
-            custody_id: None,
-            external_decision_id: None,
-            policy_receipt_envelope: None,
-        }
-    }
-
-    pub fn with_comment(mut self, comment: Option<&str>) -> Self {
-        self.comment = comment
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        self
-    }
-
-    pub fn with_external_decision_id(mut self, external_decision_id: Option<&str>) -> Self {
-        self.external_decision_id = external_decision_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        self
-    }
-
-    pub fn with_policy_receipt_envelope(mut self, policy_receipt_envelope: Option<&str>) -> Self {
-        self.policy_receipt_envelope = policy_receipt_envelope
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        self
-    }
-}
-
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PincherClientError {
     #[error("Pincher HTTP endpoint is not configured")]
@@ -1074,33 +1022,6 @@ impl PincherClient {
             "path": raw_path,
             "create_git_if_missing": create_git_if_missing,
         });
-        let text = self.post_json(&url, &body)?;
-        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
-    }
-
-    /// Pass-through decision submission (`POST /v1/runs/{run_id}/decisions`).
-    ///
-    /// Serializes `DecisionSubmissionRequest` verbatim (omitting
-    /// `policy_receipt_envelope` when `None`) and preserves fail-closed
-    /// `LOCAL_AUTHORITY_RECEIPT_REQUIRED` / `CLOUD_AUTHORITY_UNVERIFIED`
-    /// error codes on HTTP rejection.
-    pub fn submit_decision(
-        &self,
-        run_id: &str,
-        request: &DecisionSubmissionRequest,
-    ) -> Result<Value, PincherClientError> {
-        if self.base_url.trim().is_empty() {
-            return Err(PincherClientError::NotConfigured);
-        }
-        let trimmed_run = run_id.trim();
-        if trimmed_run.is_empty() {
-            return Err(PincherClientError::InvalidInput(
-                "run_id must be non-empty".to_string(),
-            ));
-        }
-        let url = format!("{}/v1/runs/{trimmed_run}/decisions", self.base_url);
-        let body = serde_json::to_value(request)
-            .map_err(|err| PincherClientError::InvalidInput(err.to_string()))?;
         let text = self.post_json(&url, &body)?;
         serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
     }
@@ -1295,41 +1216,45 @@ mod tests {
     }
 
     #[test]
-    fn decision_submission_dto_omits_none_policy_receipt_envelope_and_serializes_some() {
-        let without_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
-            .with_comment(Some("verified"))
-            .with_policy_receipt_envelope(None);
-        let json_without = serde_json::to_value(&without_receipt).expect("serialize without");
-        assert!(
-            json_without.get("policy_receipt_envelope").is_none(),
-            "policy_receipt_envelope must be omitted when None"
-        );
-        assert_eq!(json_without["decision_id"], "dec-1");
-        assert_eq!(json_without["action"], "approve");
-        assert_eq!(json_without["comment"], "verified");
+    fn strict_repo_scope_rejects_wrong_repo_events_fail_closed() {
+        let dir = tempdir().expect("tempdir");
+        let file_path = dir.path().join("run-scope.jsonl");
+        let mut f = File::create(&file_path).expect("create jsonl");
+        writeln!(
+            f,
+            r#"{{"schema_version":"pincher.host.v1","event_id":"ok-1","event_type":"intent.created","source_timestamp":"2026-12-11T10:00:00Z","source_type":"pincher","sequence":1,"repo_id":"repo:expected","intent_id":"i1","payload":{{"title":"Expected repo"}}}}"#
+        )
+        .expect("write matching repo");
+        writeln!(
+            f,
+            r#"{{"schema_version":"pincher.host.v1","event_id":"bad-1","event_type":"validation.receipt","source_timestamp":"2026-12-11T10:00:01Z","source_type":"decapod","sequence":2,"repo_id":"repo:foreign","intent_id":"i1","payload":{{"receipt_id":"rcpt-foreign","verified":true,"publication_ready":true}}}}"#
+        )
+        .expect("write foreign repo");
+        f.flush().expect("flush");
 
-        let blank_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
-            .with_policy_receipt_envelope(Some("   "));
-        let json_blank = serde_json::to_value(&blank_receipt).expect("serialize blank");
+        let config = PincherSourceConfig::for_repo(dir.path())
+            .with_events_dir(dir.path())
+            .with_expected_repo_id("repo:expected")
+            .with_strict_repo_scope(true);
+        let mut adapter = PincherSourceAdapter::new(config);
+        let ts = parse_iso8601_unix_seconds("2026-12-11T10:00:05Z").unwrap() as u64;
+        let res = adapter.poll_at(ts);
+        assert_eq!(res.events.len(), 1);
+        assert_eq!(res.events[0].event_id, "ok-1");
         assert!(
-            json_blank.get("policy_receipt_envelope").is_none(),
-            "whitespace-only policy_receipt_envelope must normalize to None and be omitted"
+            res.diagnostics
+                .iter()
+                .any(|d| d.contains("wrong-repo Pincher event bad-1 rejected"))
         );
-
-        let envelope = r#"{"schema_version":2,"kind":"webauthn","signature":"abc"}"#;
-        let with_receipt = DecisionSubmissionRequest::new("/tmp/repo", "dec-1", "approve")
-            .with_policy_receipt_envelope(Some(envelope));
-        let json_with = serde_json::to_value(&with_receipt).expect("serialize with");
-        assert_eq!(json_with["policy_receipt_envelope"], envelope);
     }
 
     #[test]
-    fn classify_http_error_preserves_fail_closed_authority_error_codes() {
-        let local_err = classify_http_error(
+    fn classify_http_error_preserves_typed_error_codes_and_dispositions() {
+        let auth_err = classify_http_error(
             403,
-            r#"{"code":"LOCAL_AUTHORITY_RECEIPT_REQUIRED","error":"missing signed receipt","status":403}"#,
+            r#"{"code":"OPERATION_DENIED","error":"kernel rejected operation","status":403}"#,
         );
-        match local_err {
+        match auth_err {
             PincherClientError::HttpStatus {
                 status,
                 disposition,
@@ -1337,22 +1262,8 @@ mod tests {
             } => {
                 assert_eq!(status, 403);
                 assert_eq!(disposition, Some(ProviderErrorDisposition::AuthRequired));
-                assert!(message.contains("LOCAL_AUTHORITY_RECEIPT_REQUIRED"));
-                assert!(message.contains("missing signed receipt"));
-            }
-            other => panic!("unexpected error variant: {other:?}"),
-        }
-
-        let cloud_err = classify_http_error(
-            403,
-            r#"{"code":"CLOUD_AUTHORITY_UNVERIFIED","error":"CLOUD_AUTHORITY_UNVERIFIED: no verified Cloud decision","status":403}"#,
-        );
-        match cloud_err {
-            PincherClientError::HttpStatus {
-                status, message, ..
-            } => {
-                assert_eq!(status, 403);
-                assert!(message.contains("CLOUD_AUTHORITY_UNVERIFIED"));
+                assert!(message.contains("OPERATION_DENIED"));
+                assert!(message.contains("kernel rejected operation"));
             }
             other => panic!("unexpected error variant: {other:?}"),
         }

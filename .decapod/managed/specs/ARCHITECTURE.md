@@ -1,11 +1,11 @@
 # Architecture
 
 ## Direction
-Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.2, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.184.0` baseline.
+Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.2, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.185.0` session-native baseline.
 
 ## Current Facts
-- Single-crate Cargo package (`Cargo.toml`, version `0.3.2`, `rust-version = "1.90"`), shipping PR `#14` Decapod `#2294` policy receipt routing and consent-channel projection with zero dependency changes from `v0.3.1`.
-- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI, enriches read-only from Decapod, binds contextual requests with `selection.context.v1`, aggregates a bounded portfolio `AttentionInbox`, and verifies canonical `ActionReceiptAck` receipts in `ReceiptAckLedger`.
+- Single-crate Cargo package (`Cargo.toml`, version `0.3.2`, `rust-version = "1.90"`), implementing `#16` session-native autonomous observation and delegation without mandatory human approval routing.
+- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI (with optional fail-closed `strict_repo_scope`), enriches read-only from Decapod (`observe.workspace`, `observe.timeline`, `state.resolve`), projects all five distinct `OperationalState` values and exact `ProvenanceSummary`, binds contextual requests with `selection.context.v1`, aggregates a bounded portfolio `AttentionInbox`, and verifies canonical `ActionReceiptAck` and `CanonicalValidationReceipt` records fail-closed.
 
 ## Topology
 ```mermaid
@@ -15,16 +15,16 @@ flowchart LR
   PA --> R[Deterministic Reducer<br/>src/projection.rs]
   DE --> R
   R --> A[App State & UI<br/>src/app.rs, src/ui.rs]
-  A -->|ActionRequest| AR[PincherActionRouter<br/>src/actions.rs]
+  A -->|Optional Session Controls| AR[PincherActionRouter<br/>src/actions.rs]
   AR -->|ActionReceipt| P
 ```
 
 ## Execution Path
 1. `src/main.rs` parses CLI flags (`--repo`, `--pincher-bin`, `--pincher-url`, `--events-dir`, `--decapod-bin`, `--fixture`, `--monochrome`, `--json`, `--version`).
-2. `src/pincher_adapter.rs` loads and incrementally tails `pincher.host.v1` events with sequence-cursor deduplication and explicit freshness states.
-3. `src/decapod_enrichment.rs` queries read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` fallback to attach authoritative `SourceType::Decapod` evidence.
-4. `src/projection.rs` (`Reducer` / `ProjectionEngine`) reduces all events deterministically into `ProjectionState` and `IntentProjection`, extracts `PendingDecision` authorization channel metadata (`consent_channel`, `consent_url`, `cloud_request_id`, `scope`, `authority_required`) from both flat and Pincher-nested `payload.decision` envelopes (`approval.requested` / `decision.requested`), parses Pincher/Decapod receipt payloads (`action.receipt.ack`, `decision.receipt`, `approval.granted`/`denied`, `handoff.accepted`/`rejected`), verifies them against `ProjectionState.ack_ledger`, and never allows non-Decapod events to assert authoritative readiness or bypass open approval gates.
-5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection), dispatch keyboard-confirmed human decisions (`ConfirmDecision` with optional `policy_receipt_envelope`, `ConfirmCancel`, `ConfirmPause`, `ConfirmHandoff`, `ResumeRun`) through `src/actions.rs` (`ActionRouter::decide_with_policy_receipt`, `GuardedActionRouter`, `PincherActionRouter`) and `DecisionSubmissionRequest` (`src/pincher_adapter.rs`) with full `ActionCorrelation`, keep `ConfirmDecision` open with explicit fail-closed guidance on `LOCAL_AUTHORITY_RECEIPT_REQUIRED` / `CLOUD_AUTHORITY_UNVERIFIED` rejections, register `PendingActionRequest` entries into `ack_ledger` via `App::handle_key_with_router_and_reducer`, and periodically expire timed-out waits (`expire_timed_out_actions`) in `src/main.rs` without ever optimistically mutating projected governance state.
+2. `src/pincher_adapter.rs` loads and incrementally tails `pincher.host.v1` events with sequence-cursor deduplication, optional `expected_repo_id` / `strict_repo_scope` filtering, and explicit freshness states.
+3. `src/decapod_enrichment.rs` queries read-only Decapod CLI RPC (`observe.workspace`, `observe.timeline`, `state.resolve`) or `.decapod/governance.json` fallback to attach authoritative `SourceType::Decapod` evidence, stamping `repo_id`, `session_id`, `accepted_rev`, and `candidate_sha` provenance, handling revoked receipts (`validation.revoked`), and classifying `state.resolve` blockers truthfully into `external.blocker`, `operation.denied`, or `remediation.started`.
+4. `src/projection.rs` (`Reducer` / `ProjectionEngine`, including `Reducer::for_repo`) reduces all events deterministically into `ProjectionState` and `IntentProjection`, derives `OperationalState` (`AutonomousRepair`, `AuthoritativePendingProof`, `DeniedOrInvalidOperation`, `ExternalBlocker`, `VerifiedDelivery`, plus `Observing`, `ReadOnlyCompleted`, `PausedOrCancelled`), tracks `ContractEvolutionEvent` and `ExternalBlockerRecord`, verifies `CanonicalValidationReceipt` against exact `(repo_id, session_id, intent_id, candidate_sha, accepted_rev)` provenance plus replay/duplicate/late/revoked guards, and verifies optional session control acks (`Cancel`, `Pause`, `Resume`, `HandoffAccept`, `HandoffReject`) in `ReceiptAckLedger`. Non-Decapod events can never assert `VerifiedDelivery`, and legacy `approval.requested` events never create mandatory human approval gates.
+5. `src/app.rs` & `src/ui.rs` render the calm TUI (or emit `--json` projection) showing `OperationalState` badges, exact `Provenance:` tuples, external prerequisites, denied operations, contract evolution, and verified delivery receipts; dispatch optional session controls (`ReplyMessage`, `ConfirmCancel`, `ConfirmPause`, `ConfirmHandoff`, `ResumeRun`, `ComposeIntent`, `ContextualPrompt`) through `src/actions.rs` (`GuardedActionRouter`, `PincherActionRouter`) with full `ActionCorrelation`; register `PendingActionRequest` entries into `ack_ledger` without optimistic local mutation; and periodically expire timed-out waits (`expire_timed_out_actions`) in `src/main.rs`.
 
 ## Concurrency and Runtime Model
 - Single-process synchronous foreground event loop (250ms poll tick in TUI mode; one-shot exit in `--json` mode). Zero background daemons or orphaned child processes on quit.
@@ -65,7 +65,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `0b5bfad59f9e76b556e1a88548ba6a9f645e4e6049a5bc468426d1191cad85d9`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (3 files)
+- Repository signal fingerprint: `be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (4 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

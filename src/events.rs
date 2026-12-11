@@ -79,7 +79,7 @@ impl ProviderErrorDisposition {
         }
     }
 
-    pub fn requires_human_intervention(self) -> bool {
+    pub fn is_external_prerequisite(self) -> bool {
         matches!(
             self,
             Self::AuthRequired
@@ -210,6 +210,8 @@ pub enum SelectionEntityKind {
     Obligation,
     Component,
     Evidence,
+    ExternalBlocker,
+    DeliveryReceipt,
     Decision,
     Proof,
     Run,
@@ -225,6 +227,8 @@ impl SelectionEntityKind {
             Self::Obligation => "obligation",
             Self::Component => "component",
             Self::Evidence => "evidence",
+            Self::ExternalBlocker => "external_blocker",
+            Self::DeliveryReceipt => "delivery_receipt",
             Self::Decision => "decision",
             Self::Proof => "proof",
             Self::Run => "run",
@@ -626,6 +630,10 @@ pub struct SourceEvent {
     pub repo_id: Option<String>,
     #[serde(default)]
     pub accepted_rev: Option<String>,
+    #[serde(default, alias = "commit_sha")]
+    pub candidate_sha: Option<String>,
+    #[serde(default)]
+    pub receipt_id: Option<String>,
     #[serde(default)]
     pub workspace_branch: Option<String>,
     #[serde(default)]
@@ -670,6 +678,8 @@ impl SourceEvent {
             work_unit_id: None,
             repo_id: None,
             accepted_rev: None,
+            candidate_sha: None,
+            receipt_id: None,
             workspace_branch: None,
             selection_context: None,
             payload: Value::Object(serde_json::Map::new()),
@@ -753,6 +763,16 @@ impl SourceEvent {
 
     pub fn with_accepted_rev(mut self, rev: impl Into<String>) -> Self {
         self.accepted_rev = Some(rev.into());
+        self
+    }
+
+    pub fn with_candidate_sha(mut self, sha: impl Into<String>) -> Self {
+        self.candidate_sha = Some(sha.into());
+        self
+    }
+
+    pub fn with_receipt_id(mut self, receipt_id: impl Into<String>) -> Self {
+        self.receipt_id = Some(receipt_id.into());
         self
     }
 

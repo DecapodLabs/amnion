@@ -1,4 +1,4 @@
-use amnion::actions::{ActionReceipt, ActionRouter, DecisionAction, ReceiptState};
+use amnion::actions::{ActionReceipt, ActionRouter, ReceiptState};
 use amnion::app::{App, DetailTab, UiPreferences};
 use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodSourceMode,
@@ -340,28 +340,6 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
                 authoritative: false,
             }
         }
-        fn decide(
-            &self,
-            _repo: &Path,
-            run_id: &str,
-            decision_id: &str,
-            action: DecisionAction,
-            _comment: Option<&str>,
-        ) -> ActionReceipt {
-            ActionReceipt {
-                request_id: "r2".into(),
-                action_kind: format!("decide.{}", action.as_str()),
-                intent_id: None,
-                run_id: Some(run_id.into()),
-                session_id: None,
-                work_unit_id: None,
-                decision_id: Some(decision_id.into()),
-                state: ReceiptState::Acknowledged,
-                message: "routed".into(),
-                timestamp: now_iso8601(),
-                authoritative: false,
-            }
-        }
         fn send_message(&self, _repo: &Path, run_id: &str, _message: &str) -> ActionReceipt {
             ActionReceipt {
                 request_id: "r3".into(),
@@ -409,8 +387,8 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
         }
     }
 
-    // 1. Human switches to GovernedChange and approves via UI -> receipt acknowledged, projection MUST remain WaitingApproval!
-    let state = Reducer::new().reduce(fixtures::events_for(FixtureScenario::AwaitingApproval));
+    // 1. Human switches to GovernedChange and pauses via UI -> receipt acknowledged, projection MUST remain AutonomousRepair!
+    let state = Reducer::new().reduce(fixtures::events_for(FixtureScenario::AutonomousRepair));
     let mut app = App::new(state.projections());
     let router = MockRouter;
     app.handle_key_with_router(
@@ -419,7 +397,7 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
         Path::new("."),
     );
     app.handle_key_with_router(
-        KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
+        KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE),
         &router,
         Path::new("."),
     );
@@ -429,8 +407,8 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
         Path::new("."),
     );
     let proj = app.selected_projection().expect("proj");
-    assert_eq!(proj.status, IntentStatus::WaitingApproval);
-    assert_eq!(proj.attention, Attention::Approval);
+    assert_eq!(proj.status, IntentStatus::AutonomousRepair);
+    assert_eq!(proj.attention, Attention::None);
     assert_eq!(app.action_receipts.len(), 1);
     assert!(!app.action_receipts[0].authoritative);
 
@@ -471,7 +449,11 @@ fn prohibited_optimistic_transitions_cannot_flip_approval_or_ready() {
 fn narrow_width_and_monochrome_render_all_required_states_with_text_cues() {
     let required_scenarios = [
         FixtureScenario::ActiveHealthy,
-        FixtureScenario::AwaitingApproval,
+        FixtureScenario::AutonomousRepair,
+        FixtureScenario::AuthoritativePendingProof,
+        FixtureScenario::DeniedOrInvalidOperation,
+        FixtureScenario::ExternalBlocker,
+        FixtureScenario::VerifiedDelivery,
         FixtureScenario::Blocked,
         FixtureScenario::Failed,
         FixtureScenario::Stale,
@@ -602,8 +584,8 @@ case "$cmd" in
   run)
     printf '{"request_id":"req-cli-submit","intent_id":"intent/new","message":"accepted by pincher"}'
     ;;
-  decide)
-    printf '{"request_id":"req-cli-dec","message":"decision recorded"}'
+  pause)
+    printf '{"request_id":"req-cli-pause","message":"pause recorded"}'
     ;;
   cancel)
     printf 'not allowed' >&2
@@ -638,15 +620,10 @@ esac
     assert_eq!(submit_receipt.request_id, "req-cli-submit");
     assert!(!submit_receipt.authoritative);
 
-    let decide_receipt = router.decide(
-        dir.path(),
-        "run-cli-1",
-        "dec-1",
-        DecisionAction::Approve,
-        Some("lgtm"),
-    );
-    assert_eq!(decide_receipt.state, ReceiptState::Acknowledged);
-    assert!(!decide_receipt.authoritative);
+    let pause_receipt = router.pause_run(dir.path(), "run-cli-1");
+    assert_eq!(pause_receipt.state, ReceiptState::Acknowledged);
+    assert_eq!(pause_receipt.request_id, "req-cli-pause");
+    assert!(!pause_receipt.authoritative);
 
     let cancel_receipt = router.cancel_run(dir.path(), "run-cli-1");
     assert_eq!(cancel_receipt.state, ReceiptState::Rejected);
@@ -725,6 +702,7 @@ fn decapod_enrichment_promotes_pr_ready_only_with_exact_verified_publication_rea
     let r2 = synthesize_from_rpc_outputs(Some(&ws_pub), None, None, &[], "2026-12-06T05:01:00Z");
     let s2 = Reducer::new().reduce(r2.events);
     let p2 = s2.projection("intent/enrich-pr-ok").unwrap();
+    assert!(p2.is_verified_delivery());
     assert!(p2.is_pr_ready());
-    assert_eq!(p2.status, IntentStatus::PrReady);
+    assert_eq!(p2.status, IntentStatus::VerifiedDelivery);
 }
