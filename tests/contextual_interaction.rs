@@ -1,6 +1,6 @@
 use amnion::actions::{
     ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
-    ActionRouter, ContextualRequest, DecisionAction, GuardedActionRouter, PendingAckLifecycle,
+    ActionRouter, ContextualRequest, GuardedActionRouter, PendingAckLifecycle,
     PendingActionRequest, PincherActionRouter, ReceiptAckOutcome, ReceiptAckRejection,
     ReceiptState,
 };
@@ -14,7 +14,7 @@ use amnion::events::{
 use amnion::pincher_adapter::{PincherClient, PincherClientError, ProviderUpdateRequest};
 use amnion::projection::{
     Attention, AttentionCategory, AttentionInbox, AttentionKind, AttentionNotificationPolicy,
-    AuthoritativeProofState, DecisionState, IntentStatus, Reducer, RunProjection,
+    AuthoritativeProofState, IntentStatus, OperationalState, Reducer, RunProjection,
 };
 use amnion::ui;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -52,30 +52,6 @@ impl ActionRouter for CountingRouter {
             decision_id: None,
             state: ReceiptState::Acknowledged,
             message: "submitted".to_string(),
-            timestamp: now_iso8601(),
-            authoritative: false,
-        }
-    }
-
-    fn decide(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-    ) -> ActionReceipt {
-        self.mutations.fetch_add(1, Ordering::SeqCst);
-        ActionReceipt {
-            request_id: "req-mut-2".to_string(),
-            action_kind: format!("decide.{}", action.as_str()),
-            intent_id: None,
-            run_id: Some(run_id.to_string()),
-            session_id: None,
-            work_unit_id: None,
-            decision_id: Some(decision_id.to_string()),
-            state: ReceiptState::Acknowledged,
-            message: "decided".to_string(),
             timestamp: now_iso8601(),
             authoritative: false,
         }
@@ -377,15 +353,7 @@ fn read_only_mode_blocks_all_mutating_actions_and_routes_explain_safely() {
         ReceiptState::Rejected
     );
     assert_eq!(
-        guarded_ro
-            .decide(
-                Path::new("."),
-                "run-1",
-                "dec-1",
-                DecisionAction::Approve,
-                None
-            )
-            .state,
+        guarded_ro.pause_run(Path::new("."), "run-1").state,
         ReceiptState::Rejected
     );
     assert_eq!(
@@ -484,10 +452,10 @@ fn pincher_cli_routes_read_only_explain_and_governed_change_with_selection_conte
 }
 
 #[test]
-fn portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories() {
+fn portfolio_inbox_deduplicates_canonical_items_and_separates_session_native_categories() {
     let mut reducer = Reducer::new();
     reducer.apply_batch(vec![
-        // Repo A: Human decision with shared canonical_decision_id (observed by Pincher).
+        // Repo A: External blocker with shared canonical_blocker_id (observed by Pincher).
         SourceEvent::new(
             "a-1",
             "intent.created",
@@ -499,18 +467,20 @@ fn portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories() {
         .with_payload(json!({"title": "Release Alpha"})),
         SourceEvent::new(
             "a-2",
-            "approval.requested",
+            "external.blocker",
             "2026-12-05T13:00:05Z",
             SourceType::Pincher,
             "intent/a",
         )
         .with_repo_id("repo:alpha")
         .with_payload(json!({
-            "decision_id": "dec-alpha-1",
-            "canonical_decision_id": "canon:release-gate-42",
-            "reason": "Protected release promotion"
+            "blocker_id": "ext-alpha-1",
+            "canonical_blocker_id": "canon:ext-registry-42",
+            "kind": "credentials",
+            "prerequisite": "Configure external registry token",
+            "reason": "Registry returned 401"
         })),
-        // Repo B: Duplicate observation of the SAME canonical_decision_id from Decapod!
+        // Repo B: Duplicate observation of the SAME canonical_blocker_id from Decapod!
         SourceEvent::new(
             "b-1",
             "intent.created",
@@ -522,18 +492,20 @@ fn portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories() {
         .with_payload(json!({"title": "Release Beta"})),
         SourceEvent::new(
             "b-2",
-            "approval.requested",
+            "external.blocker",
             "2026-12-05T13:00:10Z",
             SourceType::Decapod,
             "intent/b",
         )
         .with_repo_id("repo:beta")
         .with_payload(json!({
-            "decision_id": "dec-beta-1",
-            "canonical_decision_id": "canon:release-gate-42",
-            "reason": "Protected release promotion"
+            "blocker_id": "ext-beta-1",
+            "canonical_blocker_id": "canon:ext-registry-42",
+            "kind": "credentials",
+            "prerequisite": "Configure external registry token",
+            "reason": "Registry returned 401"
         })),
-        // Repo C: Automated remediation in progress (NOT HumanDecisionRequired!).
+        // Repo C: Autonomous repair in progress (NO mandatory human approval!).
         SourceEvent::new(
             "c-1",
             "intent.created",
@@ -596,29 +568,29 @@ fn portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories() {
 
     let inbox = reducer.state().attention_inbox();
     assert_eq!(inbox.repo_count, 6);
-    assert_eq!(inbox.human_decision_count, 1); // deduplicated from 2 observations!
-    assert_eq!(inbox.automated_remediation_count, 1);
+    assert_eq!(inbox.external_blocker_count, 1); // deduplicated from 2 observations!
+    assert_eq!(inbox.autonomous_repair_count, 1);
     assert_eq!(inbox.stale_evidence_count, 1);
     assert_eq!(inbox.unavailable_source_count, 1);
     assert_eq!(inbox.advisory_count, 1);
 
-    let human = inbox
+    let ext = inbox
         .items
         .iter()
-        .find(|i| i.canonical_decision_id == "canon:release-gate-42")
-        .expect("deduped canonical decision");
-    assert_eq!(human.category, AttentionCategory::HumanDecisionRequired);
-    assert!(human.actionable_by_human);
-    assert_eq!(human.observation_count, 2);
-    assert!(human.source_types.contains(&SourceType::Pincher));
-    assert!(human.source_types.contains(&SourceType::Decapod));
+        .find(|i| i.canonical_decision_id == "canon:ext-registry-42")
+        .expect("deduped canonical external blocker");
+    assert_eq!(ext.category, AttentionCategory::ExternalBlocker);
+    assert!(ext.requires_external_action);
+    assert_eq!(ext.observation_count, 2);
+    assert!(ext.source_types.contains(&SourceType::Pincher));
+    assert!(ext.source_types.contains(&SourceType::Decapod));
 
     let auto = inbox
         .items
         .iter()
-        .find(|i| i.category == AttentionCategory::AutomatedRemediation)
-        .expect("automated remediation");
-    assert!(!auto.actionable_by_human);
+        .find(|i| i.category == AttentionCategory::AutonomousRepair)
+        .expect("autonomous repair");
+    assert!(!auto.requires_external_action);
 
     // Ensure ZERO fabricated priority scores, progress percentages, or aggregate success metrics.
     let serialized = serde_json::to_string(&inbox).expect("serialize inbox");
@@ -629,22 +601,23 @@ fn portfolio_inbox_deduplicates_canonical_decisions_and_separates_categories() {
         );
     }
 
-    // Bounded cap verification (> 128 distinct canonical decisions truncates safely).
+    // Bounded cap verification (> 128 distinct canonical blockers truncates safely).
     let mut big_reducer = Reducer::new();
     for idx in 0..140 {
         big_reducer.apply(
             SourceEvent::new(
                 format!("big-{idx}"),
-                "approval.requested",
+                "external.blocker",
                 "2026-12-05T13:10:00Z",
                 SourceType::Pincher,
                 format!("intent/big-{idx}"),
             )
             .with_repo_id(format!("repo:r{idx}"))
             .with_payload(json!({
-                "decision_id": format!("dec-{idx}"),
-                "canonical_decision_id": format!("canon-{idx:03}"),
-                "reason": "gate"
+                "blocker_id": format!("ext-{idx}"),
+                "canonical_blocker_id": format!("canon-{idx:03}"),
+                "prerequisite": "External setup",
+                "reason": "missing external credential"
             })),
         );
     }
@@ -667,10 +640,10 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         )
         .with_repo_id("repo:amnion")
         .with_run("run-ack-1")
-        .with_payload(json!({"title": "Gate approval", "commit_sha": "aaa111"})),
+        .with_payload(json!({"title": "Optional handoff control", "commit_sha": "aaa111"})),
         SourceEvent::new(
             "ev-2",
-            "approval.requested",
+            "handoff.requested",
             "2026-12-05T14:00:05Z",
             SourceType::Pincher,
             "intent/ack-1",
@@ -678,9 +651,8 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         .with_repo_id("repo:amnion")
         .with_run("run-ack-1")
         .with_payload(json!({
-            "decision_id": "dec-ack-1",
-            "canonical_decision_id": "canon-ack-1",
-            "reason": "Promote v0.3.0"
+            "handoff_id": "hoff-ack-1",
+            "reason": "Optional engineering handoff"
         })),
     ]);
 
@@ -689,14 +661,14 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         actor: "human:alex".to_string(),
         repo_id: "repo:amnion".to_string(),
         subject_rev: "aaa111".to_string(),
-        operation: ActionOperation::Approve,
-        scope: "decision:dec-ack-1".to_string(),
+        operation: ActionOperation::HandoffAccept,
+        scope: "handoff:hoff-ack-1".to_string(),
         custody_id: "custody-1".to_string(),
         intent_id: "intent/ack-1".to_string(),
         run_id: Some("run-ack-1".to_string()),
         session_id: None,
         work_unit_id: None,
-        decision_id: Some("dec-ack-1".to_string()),
+        decision_id: Some("hoff-ack-1".to_string()),
         requested_at: "2026-12-05T14:00:06Z".to_string(),
         timeout_ms: None,
         retry_of_request_id: None,
@@ -712,11 +684,15 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         ReceiptAckOutcome::Rejected(ReceiptAckRejection::UnauthorizedSource(SourceType::Pincher))
     );
     assert!(
-        reducer
+        !reducer
             .state()
             .projection("intent/ack-1")
             .unwrap()
-            .has_open_decision()
+            .custody
+            .handoff
+            .as_ref()
+            .unwrap()
+            .authoritative
     );
 
     // 2. Cross-repo, subject_rev, actor, operation, scope, custody mismatches MUST all be rejected.
@@ -752,7 +728,7 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
     ));
 
     let mut wrong_op_req = pending.clone();
-    wrong_op_req.operation = ActionOperation::Deny;
+    wrong_op_req.operation = ActionOperation::HandoffReject;
     assert!(matches!(
         reducer.apply_action_receipt_ack(make_canonical_ack(
             "rcpt-wrong-op",
@@ -763,7 +739,7 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
     ));
 
     let mut wrong_scope_req = pending.clone();
-    wrong_scope_req.scope = "decision:other".to_string();
+    wrong_scope_req.scope = "handoff:other".to_string();
     assert!(matches!(
         reducer.apply_action_receipt_ack(make_canonical_ack(
             "rcpt-wrong-scope",
@@ -800,23 +776,20 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         ReceiptAckOutcome::Rejected(ReceiptAckRejection::DigestMismatch)
     );
 
-    // 5. Exact authorized canonical Decapod receipt transitions decision to Granted!
+    // 5. Exact authorized canonical Decapod receipt transitions handoff to authoritative accepted!
     let valid_ack = make_canonical_ack("rcpt-valid-1", &pending, ActionAckStatus::Accepted);
     assert_eq!(
         reducer.apply_action_receipt_ack(valid_ack.clone()),
         ReceiptAckOutcome::Acknowledged {
             request_id: "req-100".to_string(),
             receipt_id: "rcpt-valid-1".to_string(),
-            operation: ActionOperation::Approve,
+            operation: ActionOperation::HandoffAccept,
         }
     );
     let proj = reducer.state().projection("intent/ack-1").unwrap();
-    assert!(!proj.has_open_decision());
-    assert_eq!(proj.pending_decisions[0].state, DecisionState::Granted);
-    assert_eq!(
-        proj.pending_decisions[0].ack_receipt_id.as_deref(),
-        Some("rcpt-valid-1")
-    );
+    let hoff = proj.custody.handoff.as_ref().unwrap();
+    assert_eq!(hoff.state, "accepted");
+    assert!(hoff.authoritative);
 
     // 6. Duplicate receipt for same request_id is rejected idempotently.
     assert_eq!(
@@ -849,23 +822,21 @@ fn receipt_backed_ack_handles_exact_ack_replay_duplicate_late_cross_repo_revocat
         ))
     );
 
-    // 9. Revocation receipt re-opens the granted decision and restores human attention!
+    // 9. Revocation receipt revokes the accepted handoff!
     let revoke_ack = make_canonical_ack("rcpt-revoke-1", &pending, ActionAckStatus::Revoked);
     assert_eq!(
         reducer.apply_action_receipt_ack(revoke_ack),
         ReceiptAckOutcome::Revoked {
             request_id: "req-100".to_string(),
             receipt_id: "rcpt-revoke-1".to_string(),
-            operation: ActionOperation::Approve,
+            operation: ActionOperation::HandoffAccept,
         }
     );
     let revoked_proj = reducer.state().projection("intent/ack-1").unwrap();
-    assert_eq!(
-        revoked_proj.pending_decisions[0].state,
-        DecisionState::Revoked
-    );
-    assert!(revoked_proj.has_open_decision());
-    assert_eq!(revoked_proj.attention, Attention::Approval);
+    let revoked_hoff = revoked_proj.custody.handoff.as_ref().unwrap();
+    assert_eq!(revoked_hoff.state, "revoked");
+    assert!(!revoked_hoff.authoritative);
+    assert_eq!(revoked_proj.attention, Attention::HandoffDecision);
 
     // 10. Interruption invalidates pending request so late Accepted receipt cannot acknowledge it!
     reducer.apply(
@@ -1063,16 +1034,17 @@ fn narrow_width_80_col_monochrome_tui_renders_selection_mode_inbox_and_proof_bad
         .with_payload(json!({"proof_id": "prf-old", "commit_sha": "old999"})),
         SourceEvent::new(
             "u-3",
-            "approval.requested",
+            "external.blocker",
             "2026-12-05T14:00:06Z",
             SourceType::Pincher,
             "intent/ui-hist",
         )
         .with_repo_id("repo:amnion")
         .with_payload(json!({
-            "decision_id": "dec-ui-1",
-            "canonical_decision_id": "canon-ui-1",
-            "reason": "Approve v0.3.0"
+            "blocker_id": "ext-ui-1",
+            "canonical_blocker_id": "canon-ui-1",
+            "prerequisite": "External registry credentials",
+            "reason": "Registry token missing"
         })),
     ]);
 
@@ -1107,7 +1079,7 @@ fn narrow_width_80_col_monochrome_tui_renders_selection_mode_inbox_and_proof_bad
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(inbox_text.contains("[HUMAN]"));
+    assert!(inbox_text.contains("[EXT:BLK]"));
     assert!(inbox_text.contains("[STALE]"));
     assert!(inbox_text.contains("canon-ui-1"));
 
@@ -1139,9 +1111,11 @@ fn cli_json_output_is_backwards_compatible_and_includes_inbox_and_selection_cont
     assert!(!doc["projections"].as_array().unwrap().is_empty());
     assert!(doc["diagnostics"].is_array());
 
-    // New v0.3.0 fields present and valid.
+    // New session-native inbox and selection context fields present and valid.
     assert!(doc["inbox"]["items"].is_array());
-    assert!(doc["inbox"]["human_decision_count"].as_u64().unwrap() >= 1);
+    assert!(doc["inbox"]["external_blocker_count"].as_u64().unwrap() >= 1);
+    assert!(doc["inbox"]["denied_operation_count"].as_u64().unwrap() >= 1);
+    assert!(doc["inbox"]["autonomous_repair_count"].as_u64().unwrap() >= 1);
     assert_eq!(
         doc["selection_context"]["schema_version"],
         SELECTION_CONTEXT_SCHEMA_V1
@@ -1212,7 +1186,7 @@ fn contextual_prompt_modal_edits_scope_and_dispatches_read_only_without_mutation
 }
 
 #[test]
-fn canonical_deny_and_cancel_receipts_transition_decision_and_run_state() {
+fn canonical_pause_and_cancel_receipts_transition_run_state() {
     let mut reducer = Reducer::new();
     reducer.apply_batch(vec![
         SourceEvent::new(
@@ -1224,50 +1198,52 @@ fn canonical_deny_and_cancel_receipts_transition_decision_and_run_state() {
         )
         .with_repo_id("repo:amnion")
         .with_run("run-dc")
-        .with_payload(json!({"title": "Deny and cancel", "commit_sha": "ccc333"})),
+        .with_payload(json!({"title": "Pause and cancel", "commit_sha": "ccc333"})),
         SourceEvent::new(
             "dc-2",
-            "approval.requested",
+            "run.started",
             "2026-12-05T14:00:05Z",
             SourceType::Pincher,
             "intent/dc",
         )
         .with_repo_id("repo:amnion")
-        .with_run("run-dc")
-        .with_payload(json!({"decision_id": "dec-dc", "reason": "Check deny"})),
+        .with_run("run-dc"),
     ]);
 
-    let deny_req = PendingActionRequest {
-        request_id: "req-deny-1".to_string(),
+    let pause_req = PendingActionRequest {
+        request_id: "req-pause-1".to_string(),
         actor: "human:alex".to_string(),
         repo_id: "repo:amnion".to_string(),
         subject_rev: "ccc333".to_string(),
-        operation: ActionOperation::Deny,
-        scope: "decision:dec-dc".to_string(),
+        operation: ActionOperation::Pause,
+        scope: "run:run-dc".to_string(),
         custody_id: "custody-dc".to_string(),
         intent_id: "intent/dc".to_string(),
         run_id: Some("run-dc".to_string()),
         session_id: None,
         work_unit_id: None,
-        decision_id: Some("dec-dc".to_string()),
+        decision_id: None,
         requested_at: "2026-12-05T14:00:06Z".to_string(),
         timeout_ms: None,
         retry_of_request_id: None,
         state: PendingAckLifecycle::Pending,
     };
-    reducer.register_pending_action(deny_req.clone());
-    let deny_ack = make_canonical_ack("rcpt-deny-1", &deny_req, ActionAckStatus::Accepted);
+    reducer.register_pending_action(pause_req.clone());
+    let pause_ack = make_canonical_ack("rcpt-pause-1", &pause_req, ActionAckStatus::Accepted);
     assert_eq!(
-        reducer.apply_action_receipt_ack(deny_ack),
+        reducer.apply_action_receipt_ack(pause_ack),
         ReceiptAckOutcome::Acknowledged {
-            request_id: "req-deny-1".to_string(),
-            receipt_id: "rcpt-deny-1".to_string(),
-            operation: ActionOperation::Deny,
+            request_id: "req-pause-1".to_string(),
+            receipt_id: "rcpt-pause-1".to_string(),
+            operation: ActionOperation::Pause,
         }
     );
-    let after_deny = reducer.state().projection("intent/dc").unwrap();
-    assert_eq!(after_deny.pending_decisions[0].state, DecisionState::Denied);
-    assert_eq!(after_deny.status, IntentStatus::Blocked);
+    let after_pause = reducer.state().projection("intent/dc").unwrap();
+    assert_eq!(after_pause.status, IntentStatus::Interrupted);
+    assert_eq!(
+        after_pause.operational_state,
+        OperationalState::PausedOrCancelled
+    );
 
     let cancel_req = PendingActionRequest {
         request_id: "req-cancel-1".to_string(),
@@ -1648,7 +1624,7 @@ fn run_projection_and_session_summary_project_model_binding_and_typed_provider_e
         assert_eq!(err.disposition, *expected);
         assert!(!p.pr_ready);
         assert_ne!(p.status, IntentStatus::Working);
-        assert_ne!(p.status, IntentStatus::PrReady);
+        assert_ne!(p.status, IntentStatus::VerifiedDelivery);
     }
 
     // Run without model metadata never invents model or reasoning_effort defaults.
@@ -1671,7 +1647,7 @@ fn run_projection_and_session_summary_project_model_binding_and_typed_provider_e
 }
 
 #[test]
-fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
+fn strict_canonical_verified_delivery_and_session_native_contract_evolution() {
     let mut reducer = Reducer::new();
     reducer.apply_batch(vec![
         SourceEvent::new(
@@ -1682,8 +1658,11 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             "intent/strict",
         )
         .with_repo_id("repo:amnion")
+        .with_session("sess-strict-1")
+        .with_accepted_rev("base-rev-1")
         .with_run("run-strict-1")
         .with_payload(json!({"commit_sha": "sha-head-1"})),
+        // Legacy approval.requested on repository_contract_transition does NOT block on human!
         SourceEvent::new(
             "pr-2",
             "approval.requested",
@@ -1692,104 +1671,24 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             "intent/strict",
         )
         .with_repo_id("repo:amnion")
+        .with_session("sess-strict-1")
         .with_run("run-strict-1")
-        .with_payload(json!({"decision_id": "dec-strict-1", "reason": "Release gate"})),
+        .with_payload(json!({
+            "decision_id": "dec-strict-1",
+            "decision_kind": "repository_contract_transition",
+            "scope": "repo.pr-readiness.v1",
+            "reason": "Additive proof check"
+        })),
     ]);
 
-    // 1. Substring "confirmed" trap ("unconfirmed", "not_confirmed", "pincher_confirmed")
-    //    MUST NOT clear the pending human decision, even from SourceType::Decapod!
-    for bad_status in ["unconfirmed", "not_confirmed", "pincher_confirmed"] {
-        reducer.apply(
-            SourceEvent::new(
-                format!("bad-dec-{bad_status}"),
-                "approval.granted",
-                "2026-12-06T05:00:02Z",
-                SourceType::Decapod,
-                "intent/strict",
-            )
-            .with_payload(json!({
-                "decision_id": "dec-strict-1",
-                "receipt_id": "rcpt-bad-1",
-                "confirmation_status": bad_status
-            })),
-        );
-        let p = reducer.state().projection("intent/strict").unwrap();
-        assert!(
-            p.has_open_decision(),
-            "status '{bad_status}' must NEVER clear pending decision"
-        );
-        assert_eq!(p.attention, Attention::Approval);
-    }
-
-    // 2. Missing receipt_id or wrong decision_id MUST NOT clear pending decision!
-    reducer.apply(
-        SourceEvent::new(
-            "bad-dec-no-rcpt",
-            "approval.granted",
-            "2026-12-06T05:00:03Z",
-            SourceType::Decapod,
-            "intent/strict",
-        )
-        .with_payload(json!({
-            "decision_id": "dec-strict-1",
-            "decapod_confirmed": true
-        })),
-    );
-    assert!(
-        reducer
-            .state()
-            .projection("intent/strict")
-            .unwrap()
-            .has_open_decision()
-    );
-
-    reducer.apply(
-        SourceEvent::new(
-            "bad-dec-wrong-id",
-            "approval.granted",
-            "2026-12-06T05:00:04Z",
-            SourceType::Decapod,
-            "intent/strict",
-        )
-        .with_payload(json!({
-            "decision_id": "dec-other-999",
-            "receipt_id": "rcpt-wrong-id",
-            "confirmation_status": "decapod_confirmed"
-        })),
-    );
-    assert!(
-        reducer
-            .state()
-            .projection("intent/strict")
-            .unwrap()
-            .has_open_decision()
-    );
-
-    // 3. Exact canonical `decapod_confirmed` receipt with receipt_id + matching decision_id clears it!
-    reducer.apply(
-        SourceEvent::new(
-            "ok-dec-1",
-            "approval.granted",
-            "2026-12-06T05:00:05Z",
-            SourceType::Decapod,
-            "intent/strict",
-        )
-        .with_payload(json!({
-            "decision_id": "dec-strict-1",
-            "receipt_id": "rcpt-dec-ok-1",
-            "confirmation_status": "decapod_confirmed",
-            "decapod_confirmed": true
-        })),
-    );
-    let after_dec = reducer.state().projection("intent/strict").unwrap();
-    assert!(!after_dec.has_open_decision());
-    assert_eq!(after_dec.pending_decisions[0].state, DecisionState::Granted);
+    let after_contract = reducer.state().projection("intent/strict").unwrap();
     assert_eq!(
-        after_dec.pending_decisions[0].ack_receipt_id.as_deref(),
-        Some("rcpt-dec-ok-1")
+        after_contract.operational_state,
+        OperationalState::AutonomousRepair
     );
+    assert_eq!(after_contract.attention, Attention::None);
 
-    // 4. Unverified event flag `run.state.changed: pr_ready` MUST NOT set pr_ready!
+    // 1. Unverified event flag `run.state.changed: verified_delivery` MUST NOT set verified_delivery!
     reducer.apply(
         SourceEvent::new(
             "fake-pr-ready",
@@ -1798,17 +1697,18 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             SourceType::Pincher,
             "intent/strict",
         )
-        .with_payload(json!({"state": "pr_ready", "pr_ready": true})),
+        .with_repo_id("repo:amnion")
+        .with_payload(json!({"state": "verified_delivery", "pr_ready": true})),
     );
     assert!(
         !reducer
             .state()
             .projection("intent/strict")
             .unwrap()
-            .is_pr_ready()
+            .is_verified_delivery()
     );
 
-    // 5. Stale-SHA canonical ValidationReceipt (`candidate_sha != head_sha`) MUST NOT promote pr_ready!
+    // 2. Stale-SHA canonical ValidationReceipt (`candidate_sha != head_sha`) MUST NOT promote!
     reducer.apply(
         SourceEvent::new(
             "stale-rcpt",
@@ -1817,6 +1717,9 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             SourceType::Decapod,
             "intent/strict",
         )
+        .with_repo_id("repo:amnion")
+        .with_session("sess-strict-1")
+        .with_accepted_rev("base-rev-1")
         .with_payload(json!({
             "receipt_id": "vr-stale",
             "verified": true,
@@ -1826,10 +1729,10 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
         })),
     );
     let after_stale = reducer.state().projection("intent/strict").unwrap();
-    assert!(!after_stale.is_pr_ready());
+    assert!(!after_stale.is_verified_delivery());
     assert_eq!(after_stale.proof_state, AuthoritativeProofState::Historical);
 
-    // 6. Receipt with `publication_ready: false` MUST NOT promote pr_ready!
+    // 3. Receipt with `publication_ready: false` MUST NOT promote!
     reducer.apply(
         SourceEvent::new(
             "unpub-rcpt",
@@ -1838,6 +1741,9 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             SourceType::Decapod,
             "intent/strict",
         )
+        .with_repo_id("repo:amnion")
+        .with_session("sess-strict-1")
+        .with_accepted_rev("base-rev-1")
         .with_payload(json!({
             "receipt_id": "vr-unpub",
             "verified": true,
@@ -1850,10 +1756,10 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             .state()
             .projection("intent/strict")
             .unwrap()
-            .is_pr_ready()
+            .is_verified_delivery()
     );
 
-    // 7. Exact canonical Decapod ValidationReceipt (`verified && publication_ready && candidate_sha == head_sha`) promotes to PrReady!
+    // 4. Exact canonical Decapod ValidationReceipt (`verified && publication_ready && exact provenance`) promotes to VerifiedDelivery!
     reducer.apply(
         SourceEvent::new(
             "valid-rcpt",
@@ -1862,6 +1768,9 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             SourceType::Decapod,
             "intent/strict",
         )
+        .with_repo_id("repo:amnion")
+        .with_session("sess-strict-1")
+        .with_accepted_rev("base-rev-1")
         .with_payload(json!({
             "receipt_id": "vr-valid-1",
             "verified": true,
@@ -1869,11 +1778,16 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             "candidate_sha": "sha-head-1"
         })),
     );
-    let pr_ready = reducer.state().projection("intent/strict").unwrap();
-    assert!(pr_ready.is_pr_ready());
-    assert_eq!(pr_ready.status, IntentStatus::PrReady);
+    let verified = reducer.state().projection("intent/strict").unwrap();
+    assert!(verified.is_verified_delivery());
+    assert!(verified.is_pr_ready());
+    assert_eq!(verified.status, IntentStatus::VerifiedDelivery);
+    assert_eq!(
+        verified.operational_state,
+        OperationalState::VerifiedDelivery
+    );
 
-    // 8. Advancing HEAD past candidate_sha immediately demotes pr_ready -> false & Historical!
+    // 5. Advancing HEAD past candidate_sha immediately demotes verified_delivery -> false & Historical!
     reducer.apply(
         SourceEvent::new(
             "head-moved",
@@ -1882,14 +1796,15 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
             SourceType::Pincher,
             "intent/strict",
         )
+        .with_repo_id("repo:amnion")
         .with_payload(json!({"commit_sha": "sha-head-2"})),
     );
     let demoted = reducer.state().projection("intent/strict").unwrap();
-    assert!(!demoted.is_pr_ready());
-    assert_ne!(demoted.status, IntentStatus::PrReady);
+    assert!(!demoted.is_verified_delivery());
+    assert_ne!(demoted.status, IntentStatus::VerifiedDelivery);
     assert_eq!(demoted.proof_state, AuthoritativeProofState::Historical);
 
-    // 9. Read-only Explain/Investigate completion produces `Completed`, NEVER `pr_ready`!
+    // 6. Read-only Explain/Investigate completion produces `ReadOnlyCompleted`, NEVER `verified_delivery`!
     let ro_state = Reducer::new().reduce([
         SourceEvent::new(
             "ro-1",
@@ -1909,7 +1824,11 @@ fn strict_canonical_pr_ready_and_decapod_confirmed_decision_receipt_clearing() {
     ]);
     let ro_proj = ro_state.projection("intent/explain-only").unwrap();
     assert_eq!(ro_proj.status, IntentStatus::Completed);
-    assert!(!ro_proj.is_pr_ready());
+    assert_eq!(
+        ro_proj.operational_state,
+        OperationalState::ReadOnlyCompleted
+    );
+    assert!(!ro_proj.is_verified_delivery());
     assert!(!ro_proj.has_authoritative_ready_evidence());
 }
 
@@ -1956,7 +1875,7 @@ fn attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activi
         .with_repo_id("repo:calm")
         .with_run("run-calm")
         .with_payload(json!({"tool": "read_file"})),
-        // Actionable run with repeated denied_action + validation failure + human decision.
+        // Actionable run with repeated denied operation + validation failure + external blocker.
         SourceEvent::new(
             "act-1",
             "run.started",
@@ -1976,7 +1895,7 @@ fn attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activi
         .with_repo_id("repo:amnion")
         .with_run("run-act-1")
         .with_payload(json!({"tool": "git_push", "reason": "requires validation"})),
-        // Duplicate denied_action for same (repo:amnion, run-act-1, denied_action, git_push)!
+        // Duplicate denied operation for same (repo:amnion, run-act-1, denied_or_invalid_operation, git_push)!
         SourceEvent::new(
             "act-3",
             "action.denied",
@@ -1999,14 +1918,19 @@ fn attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activi
         .with_payload(json!({"validation_id": "val-1", "errors": ["clippy failed"]})),
         SourceEvent::new(
             "act-5",
-            "approval.requested",
+            "external.blocker",
             "2026-12-06T05:00:08Z",
             SourceType::Pincher,
             "intent/act",
         )
         .with_repo_id("repo:amnion")
         .with_run("run-act-1")
-        .with_payload(json!({"decision_id": "dec-9", "reason": "Need human sign-off"})),
+        .with_payload(json!({
+            "blocker_id": "ext-9",
+            "kind": "credentials",
+            "prerequisite": "External registry credentials",
+            "reason": "Missing upstream token"
+        })),
     ]);
 
     assert!(AttentionNotificationPolicy::is_ordinary_agent_activity(
@@ -2022,27 +1946,31 @@ fn attention_inbox_dedupes_by_repo_run_kind_decision_and_ignores_ordinary_activi
     assert!(!inbox.items.iter().any(|item| item.repo_id == "repo:calm"));
 
     // Exact dedupe keys (`repo_id:run_id:kind:decision_id`) and exact counts:
-    assert_eq!(inbox.denied_action_count, 1);
+    assert_eq!(inbox.external_blocker_count, 1);
+    assert_eq!(inbox.denied_operation_count, 2); // 1 deduped denied op + 1 validation failure
     assert_eq!(inbox.validation_failure_count, 1);
-    assert_eq!(inbox.human_decision_count, 3); // 1 decision + 1 validation failure + 1 deduped denied action
 
     let denied = inbox
         .items
         .iter()
-        .find(|i| i.kind == AttentionKind::DeniedAction)
-        .expect("denied action inbox item");
+        .find(|i| i.kind == AttentionKind::DeniedOrInvalidOperation)
+        .expect("denied operation inbox item");
     assert_eq!(
         denied.dedupe_key,
-        "repo:amnion:run-act-1:denied_action:git_push"
+        "repo:amnion:run-act-1:denied_or_invalid_operation:git_push"
     );
     assert_eq!(denied.observation_count, 2);
 
-    let dec = inbox
+    let ext = inbox
         .items
         .iter()
-        .find(|i| i.kind == AttentionKind::HumanDecision)
-        .expect("human decision inbox item");
-    assert_eq!(dec.dedupe_key, "repo:amnion:run-act-1:human_decision:dec-9");
+        .find(|i| i.kind == AttentionKind::ExternalBlocker)
+        .expect("external blocker inbox item");
+    assert_eq!(
+        ext.dedupe_key,
+        "repo:amnion:run-act-1:external_blocker:ext-9"
+    );
+    assert!(ext.requires_external_action);
 
     let val = inbox
         .items
