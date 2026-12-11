@@ -4,11 +4,14 @@ use serde_json::json;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FixtureScenario {
     ActiveHealthy,
-    AwaitingApproval,
+    AutonomousRepair,
+    AuthoritativePendingProof,
+    DeniedOrInvalidOperation,
+    ExternalBlocker,
+    VerifiedDelivery,
     Blocked,
     Interrupted,
     ValidationFailure,
-    ProofPending,
     AuthoritativelyReady,
     Failed,
     HandedOff,
@@ -18,14 +21,17 @@ pub enum FixtureScenario {
     ConflictingEvidence,
 }
 
-pub fn all_scenarios() -> [FixtureScenario; 13] {
+pub fn all_scenarios() -> [FixtureScenario; 16] {
     [
         FixtureScenario::ActiveHealthy,
-        FixtureScenario::AwaitingApproval,
+        FixtureScenario::AutonomousRepair,
+        FixtureScenario::AuthoritativePendingProof,
+        FixtureScenario::DeniedOrInvalidOperation,
+        FixtureScenario::ExternalBlocker,
+        FixtureScenario::VerifiedDelivery,
         FixtureScenario::Blocked,
         FixtureScenario::Interrupted,
         FixtureScenario::ValidationFailure,
-        FixtureScenario::ProofPending,
         FixtureScenario::AuthoritativelyReady,
         FixtureScenario::Failed,
         FixtureScenario::HandedOff,
@@ -39,11 +45,14 @@ pub fn all_scenarios() -> [FixtureScenario; 13] {
 pub fn title(scenario: FixtureScenario) -> &'static str {
     match scenario {
         FixtureScenario::ActiveHealthy => "Refactor workspace custody",
-        FixtureScenario::AwaitingApproval => "Approve release boundary",
+        FixtureScenario::AutonomousRepair => "Evolve proof contract autonomously",
+        FixtureScenario::AuthoritativePendingProof => "Collect authoritative delivery proof",
+        FixtureScenario::DeniedOrInvalidOperation => "Reject weakening contract mutation",
+        FixtureScenario::ExternalBlocker => "Provide external registry credential",
+        FixtureScenario::VerifiedDelivery => "Deliver verified session candidate",
         FixtureScenario::Blocked => "Resolve missing workspace",
         FixtureScenario::Interrupted => "Resume paused migration",
         FixtureScenario::ValidationFailure => "Repair failing validation",
-        FixtureScenario::ProofPending => "Collect promotion proof",
         FixtureScenario::AuthoritativelyReady => "Review completed migration",
         FixtureScenario::Failed => "Recover failed handoff",
         FixtureScenario::HandedOff => "Review engineering handoff",
@@ -59,8 +68,13 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
     let title = title(scenario);
     let mut events = vec![
         base("001", "intent.created", &intent, SourceType::Fixture)
+            .with_repo_id("repo:amnion-fixture")
+            .with_accepted_rev("base-rev-001")
             .with_payload(json!({"title": title, "prompt": title})),
         base("002", "work.started", &intent, SourceType::Pincher)
+            .with_repo_id("repo:amnion-fixture")
+            .with_accepted_rev("base-rev-001")
+            .with_candidate_sha("cand-sha-7f3e")
             .with_run("run-7f3e")
             .with_session("session-01J0-AMNION")
             .with_agent("agent-pincher-executor")
@@ -87,17 +101,82 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
                 ),
             );
         }
-        FixtureScenario::AwaitingApproval => {
+        FixtureScenario::AutonomousRepair => {
             events.push(
-                base("003", "approval.requested", &intent, SourceType::Pincher).with_payload(
-                    json!({
-                        "decision_id": "interlock-release-7",
-                        "approval_id": "interlock-release-7",
-                        "decision_kind": "release_boundary",
-                        "options": ["approve", "deny"],
-                        "reason": "Promotion changes the protected branch"
-                    }),
-                ),
+                base(
+                    "003",
+                    "contract.transition.admitted",
+                    &intent,
+                    SourceType::Decapod,
+                )
+                .with_repo_id("repo:amnion-fixture")
+                .with_session("session-01J0-AMNION")
+                .with_payload(json!({
+                    "transition_id": "tr-contract-01",
+                    "scope": "repo.pr-readiness.v1",
+                    "summary": "Kernel admitted additive proof check without human approval"
+                })),
+            );
+        }
+        FixtureScenario::AuthoritativePendingProof => {
+            events.push(
+                base("003", "proof.pending", &intent, SourceType::Pincher)
+                    .with_repo_id("repo:amnion-fixture")
+                    .with_session("session-01J0-AMNION")
+                    .with_candidate_sha("cand-sha-7f3e")
+                    .with_payload(
+                        json!({"proof_id": "proof-7f3e", "criteria": "cargo test + decapod validate"}),
+                    ),
+            );
+        }
+        FixtureScenario::DeniedOrInvalidOperation => {
+            events.push(
+                base(
+                    "003",
+                    "contract.transition.denied",
+                    &intent,
+                    SourceType::Decapod,
+                )
+                .with_repo_id("repo:amnion-fixture")
+                .with_session("session-01J0-AMNION")
+                .with_payload(json!({
+                    "transition_id": "tr-weaken-01",
+                    "scope": "repo.pr-readiness.v1",
+                    "reason": "Kernel rejected non-monotonic contract weakening"
+                })),
+            );
+        }
+        FixtureScenario::ExternalBlocker => {
+            events.push(
+                base("003", "external.blocker", &intent, SourceType::Pincher)
+                    .with_repo_id("repo:amnion-fixture")
+                    .with_session("session-01J0-AMNION")
+                    .with_payload(json!({
+                        "blocker_id": "ext-cred-7",
+                        "kind": "credentials",
+                        "prerequisite": "Configure external registry token",
+                        "reason": "Upstream package registry returned 401 unauthorized"
+                    })),
+            );
+        }
+        FixtureScenario::VerifiedDelivery => {
+            events.push(
+                base("003", "validation.receipt", &intent, SourceType::Decapod)
+                    .with_repo_id("repo:amnion-fixture")
+                    .with_session("session-01J0-AMNION")
+                    .with_accepted_rev("base-rev-001")
+                    .with_candidate_sha("cand-sha-7f3e")
+                    .with_receipt_id("rcpt-verified-7f3e")
+                    .with_payload(json!({
+                        "receipt_id": "rcpt-verified-7f3e",
+                        "verified": true,
+                        "publication_ready": true,
+                        "candidate_sha": "cand-sha-7f3e",
+                        "head_sha": "cand-sha-7f3e",
+                        "accepted_rev": "base-rev-001",
+                        "repo_id": "repo:amnion-fixture",
+                        "session_id": "session-01J0-AMNION"
+                    })),
             );
         }
         FixtureScenario::Blocked => {
@@ -123,13 +202,6 @@ pub fn events_for(scenario: FixtureScenario) -> Vec<SourceEvent> {
                         "gate": "projection-contract",
                         "errors": ["authoritative proof artifact is missing"]
                     }),
-                ),
-            );
-        }
-        FixtureScenario::ProofPending => {
-            events.push(
-                base("003", "proof.pending", &intent, SourceType::Pincher).with_payload(
-                    json!({"proof_id": "proof-7f3e", "criteria": "cargo test + decapod validate"}),
                 ),
             );
         }
@@ -214,7 +286,7 @@ fn base(id: &str, event_type: &str, intent: &str, source_type: SourceType) -> So
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projection::{Attention, IntentStatus, Reducer};
+    use crate::projection::{Attention, IntentStatus, OperationalState, Reducer};
 
     #[test]
     fn every_fixture_projects_without_panicking() {
@@ -225,18 +297,33 @@ mod tests {
     }
 
     #[test]
-    fn fixture_states_cover_attention_and_authority_boundaries() {
+    fn fixture_states_cover_all_five_operational_states_and_boundaries() {
         let state = Reducer::new().reduce(demo_events());
         let projections = state.projections();
         assert!(
             projections
                 .iter()
-                .any(|p| p.status == IntentStatus::ReadyForReview)
+                .any(|p| p.operational_state == OperationalState::AutonomousRepair)
         );
         assert!(
             projections
                 .iter()
-                .any(|p| p.attention == Attention::Approval)
+                .any(|p| p.operational_state == OperationalState::AuthoritativePendingProof)
+        );
+        assert!(
+            projections
+                .iter()
+                .any(|p| p.operational_state == OperationalState::DeniedOrInvalidOperation)
+        );
+        assert!(
+            projections
+                .iter()
+                .any(|p| p.operational_state == OperationalState::ExternalBlocker)
+        );
+        assert!(
+            projections
+                .iter()
+                .any(|p| p.operational_state == OperationalState::VerifiedDelivery)
         );
         assert!(
             projections
