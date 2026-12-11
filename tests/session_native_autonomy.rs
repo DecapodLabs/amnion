@@ -94,6 +94,10 @@ fn spawn_intent_submit_server(
     (format!("http://{addr}"), captured, handle)
 }
 
+fn shell_single_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
 fn write_mock_decapod_script(
     dir: &Path,
     observe_workspace_json: &str,
@@ -101,24 +105,17 @@ fn write_mock_decapod_script(
     state_resolve_json: &str,
 ) -> std::path::PathBuf {
     let script_path = dir.join("mock-decapod.sh");
-    let ws_file = dir.join("observe_workspace.json");
-    let tl_file = dir.join("observe_timeline.json");
-    let sr_file = dir.join("state_resolve.json");
-    fs::write(&ws_file, observe_workspace_json).expect("write ws json");
-    fs::write(&tl_file, observe_timeline_json).expect("write tl json");
-    fs::write(&sr_file, state_resolve_json).expect("write sr json");
-
     let script = format!(
         "#!/bin/sh\n\
          case \"$*\" in\n\
-           *observe.workspace*) cat '{}' ;;\n\
-           *observe.timeline*) cat '{}' ;;\n\
-           *state.resolve*) cat '{}' ;;\n\
-           *) echo '{{\"success\":false,\"error\":\"unsupported op\"}}'; exit 1 ;;\n\
+           *observe.workspace*) printf '%s\\n' {} ;;\n\
+           *observe.timeline*) printf '%s\\n' {} ;;\n\
+           *state.resolve*) printf '%s\\n' {} ;;\n\
+           *) printf '%s\\n' '{{\"success\":false,\"error\":\"unsupported op\"}}'; exit 1 ;;\n\
          esac\n",
-        ws_file.display(),
-        tl_file.display(),
-        sr_file.display(),
+        shell_single_quote(observe_workspace_json),
+        shell_single_quote(observe_timeline_json),
+        shell_single_quote(state_resolve_json),
     );
     fs::write(&script_path, script).expect("write mock decapod");
     let mut perms = fs::metadata(&script_path).expect("meta").permissions();
