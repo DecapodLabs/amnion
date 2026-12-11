@@ -2,7 +2,6 @@ use crate::events::{
     RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
     contains_sensitive_material, normalize_timestamp, now_iso8601, parse_iso8601_unix_seconds,
 };
-pub use crate::pincher_adapter::DecisionSubmissionRequest;
 use crate::pincher_adapter::{
     InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
     ProviderStatusSnapshot, ProviderUpdateRequest, sha256_hex,
@@ -18,8 +17,6 @@ use thiserror::Error;
 
 const MAX_ACK_HISTORY: usize = 128;
 pub const DEFAULT_ACTION_TIMEOUT_MS: u64 = 30_000;
-pub const ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED: &str = "LOCAL_AUTHORITY_RECEIPT_REQUIRED";
-pub const ERR_CLOUD_AUTHORITY_UNVERIFIED: &str = "CLOUD_AUTHORITY_UNVERIFIED";
 
 static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -45,25 +42,7 @@ impl ReceiptState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DecisionAction {
-    Approve,
-    Deny,
-    Respond,
-}
-
-impl DecisionAction {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Approve => "approve",
-            Self::Deny => "deny",
-            Self::Respond => "respond",
-        }
-    }
-}
-
-/// End-to-end correlation envelope carried across human-action dispatch,
+/// End-to-end correlation envelope carried across optional human control dispatch,
 /// transport receipts, pending ledger entries, and canonical acknowledgements.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionCorrelation {
@@ -146,35 +125,6 @@ impl ActionReceipt {
             self.work_unit_id = correlation.work_unit_id.clone();
         }
         self
-    }
-
-    /// Detects fail-closed Decapod #2294 / Pincher PR #23 authority error codes
-    /// returned when a bare TUI action lacks cryptographic WebAuthn or verified
-    /// Cloud Portal authorization.
-    pub fn authority_error_code(&self) -> Option<&'static str> {
-        if self.message.contains(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED) {
-            Some(ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED)
-        } else if self.message.contains(ERR_CLOUD_AUTHORITY_UNVERIFIED) {
-            Some(ERR_CLOUD_AUTHORITY_UNVERIFIED)
-        } else {
-            None
-        }
-    }
-
-    /// Returns explicit fail-closed guidance for unverified authority rejections
-    /// without ever claiming authorization was granted.
-    pub fn fail_closed_authority_guidance(&self) -> Option<String> {
-        match self.authority_error_code()? {
-            ERR_LOCAL_AUTHORITY_RECEIPT_REQUIRED => Some(
-                "LOCAL_AUTHORITY_RECEIPT_REQUIRED (fail-closed, not authorized): run `decapod govern policy request` for native local WebAuthn approval and attach the signed receipt envelope."
-                    .to_string(),
-            ),
-            ERR_CLOUD_AUTHORITY_UNVERIFIED => Some(
-                "CLOUD_AUTHORITY_UNVERIFIED (fail-closed, not authorized): complete independent approval in the Cloud Portal URL (`?governance_request=...`) before verifying."
-                    .to_string(),
-            ),
-            _ => None,
-        }
     }
 }
 
@@ -311,11 +261,6 @@ pub fn is_mutating_action(action_kind: &str) -> bool {
         action_kind,
         "submit_intent"
             | "governed_change"
-            | "decide.approve"
-            | "decide.deny"
-            | "decide.respond"
-            | "approve"
-            | "deny"
             | "cancel_run"
             | "cancel"
             | "pause_run"
@@ -333,8 +278,6 @@ pub fn is_mutating_action(action_kind: &str) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionOperation {
-    Approve,
-    Deny,
     Cancel,
     Pause,
     Resume,
@@ -345,8 +288,6 @@ pub enum ActionOperation {
 impl ActionOperation {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::Approve => "approve",
-            Self::Deny => "deny",
             Self::Cancel => "cancel",
             Self::Pause => "pause",
             Self::Resume => "resume",
@@ -357,8 +298,6 @@ impl ActionOperation {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Approve => "Approve",
-            Self::Deny => "Deny",
             Self::Cancel => "Cancel run",
             Self::Pause => "Pause run",
             Self::Resume => "Resume run",
@@ -369,8 +308,6 @@ impl ActionOperation {
 
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_lowercase().as_str() {
-            "approve" | "approved" | "grant" | "decide.approve" => Some(Self::Approve),
-            "deny" | "denied" | "reject" | "decide.deny" => Some(Self::Deny),
             "cancel" | "cancel_run" => Some(Self::Cancel),
             "pause" | "pause_run" => Some(Self::Pause),
             "resume" | "resume_run" => Some(Self::Resume),
@@ -1039,21 +976,17 @@ fn parse_timestamp_unix_ms(raw: &str) -> Option<i64> {
     Some(secs.saturating_mul(1_000).saturating_add(millis))
 }
 
-/// Receipt-backed human action router.
+/// Receipt-backed optional human control router.
 ///
-/// Implementations forward human intent/decisions to Pincher (via CLI or HTTP API)
-/// and return an explicit `ActionReceipt`. Callers must NEVER optimistically mutate
-/// authoritative governance projections based on a receipt alone.
+/// Implementations forward optional human intents, conversation messages, and
+/// lifecycle controls (`cancel`, `pause`, `resume`, `handoff`) to Pincher (via
+/// CLI or HTTP API) and return an explicit `ActionReceipt`. Under Decapod
+/// v0.185.0 session-native autonomy, ordinary governed transitions never route
+/// through mandatory human approval or passkey/consent endpoints. Callers must
+/// NEVER optimistically mutate authoritative governance projections based on a
+/// transport receipt alone.
 pub trait ActionRouter {
     fn submit_intent(&self, repo: &Path, prompt: &str) -> ActionReceipt;
-    fn decide(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-    ) -> ActionReceipt;
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt;
     fn cancel_run(&self, repo: &Path, run_id: &str) -> ActionReceipt;
     fn pause_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
@@ -1113,31 +1046,6 @@ pub trait ActionRouter {
             timestamp: now_iso8601(),
             authoritative: false,
         }
-    }
-    fn decide_correlated(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.decide(repo, run_id, decision_id, action, comment)
-            .with_correlation(correlation)
-    }
-    #[allow(clippy::too_many_arguments)]
-    fn decide_with_policy_receipt(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        _policy_receipt_envelope: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.decide_correlated(repo, run_id, decision_id, action, comment, correlation)
     }
     fn send_message_correlated(
         &self,
@@ -1279,73 +1187,6 @@ impl ActionRouter for GuardedActionRouter<'_> {
             return self.rejected_read_only("submit_intent", None, None, None, reason);
         }
         self.inner.submit_intent(repo, prompt)
-    }
-
-    fn decide(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-    ) -> ActionReceipt {
-        let kind = format!("decide.{}", action.as_str());
-        if let Err(reason) = enforce_request_mode(self.mode, &kind) {
-            return self.rejected_read_only(&kind, Some(run_id), Some(decision_id), None, reason);
-        }
-        self.inner
-            .decide(repo, run_id, decision_id, action, comment)
-    }
-
-    fn decide_correlated(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.decide_with_policy_receipt(
-            repo,
-            run_id,
-            decision_id,
-            action,
-            comment,
-            None,
-            correlation,
-        )
-    }
-
-    fn decide_with_policy_receipt(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        policy_receipt_envelope: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        let kind = format!("decide.{}", action.as_str());
-        if let Err(reason) = enforce_request_mode(self.mode, &kind) {
-            return self.rejected_read_only(
-                &kind,
-                Some(run_id),
-                Some(decision_id),
-                Some(correlation),
-                reason,
-            );
-        }
-        self.inner.decide_with_policy_receipt(
-            repo,
-            run_id,
-            decision_id,
-            action,
-            comment,
-            policy_receipt_envelope,
-            correlation,
-        )
     }
 
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
@@ -1591,57 +1432,6 @@ impl ReadOnlyActionRouter {
 impl ActionRouter for ReadOnlyActionRouter {
     fn submit_intent(&self, _repo: &Path, _prompt: &str) -> ActionReceipt {
         self.unavailable("submit_intent", None, None, None)
-    }
-
-    fn decide(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-    ) -> ActionReceipt {
-        self.unavailable(
-            &format!("decide.{}", action.as_str()),
-            Some(run_id),
-            Some(decision_id),
-            None,
-        )
-    }
-
-    fn decide_correlated(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.unavailable(
-            &format!("decide.{}", action.as_str()),
-            Some(run_id),
-            Some(decision_id),
-            Some(correlation),
-        )
-    }
-
-    fn decide_with_policy_receipt(
-        &self,
-        _repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        _comment: Option<&str>,
-        _policy_receipt_envelope: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.unavailable(
-            &format!("decide.{}", action.as_str()),
-            Some(run_id),
-            Some(decision_id),
-            Some(correlation),
-        )
     }
 
     fn send_message(&self, _repo: &Path, run_id: &str, _message: &str) -> ActionReceipt {
@@ -2214,118 +2004,6 @@ impl ActionRouter for PincherActionRouter {
         self.run_cli(&args, "submit_intent", None, None)
     }
 
-    fn decide(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-    ) -> ActionReceipt {
-        let corr = ActionCorrelation {
-            run_id: Some(run_id.to_string()),
-            ..ActionCorrelation::default()
-        };
-        self.decide_correlated(repo, run_id, decision_id, action, comment, &corr)
-    }
-
-    fn decide_correlated(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        self.decide_with_policy_receipt(
-            repo,
-            run_id,
-            decision_id,
-            action,
-            comment,
-            None,
-            correlation,
-        )
-    }
-
-    fn decide_with_policy_receipt(
-        &self,
-        repo: &Path,
-        run_id: &str,
-        decision_id: &str,
-        action: DecisionAction,
-        comment: Option<&str>,
-        policy_receipt_envelope: Option<&str>,
-        correlation: &ActionCorrelation,
-    ) -> ActionReceipt {
-        let action_kind = format!("decide.{}", action.as_str());
-        let mut corr = correlation.clone();
-        if corr.run_id.is_none() {
-            corr.run_id = Some(run_id.to_string());
-        }
-        let request_id = corr.request_id.clone().unwrap_or_else(next_request_id);
-        corr.request_id = Some(request_id.clone());
-
-        let normalized_receipt = policy_receipt_envelope
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-
-        if self.pincher_url.is_some() {
-            let mut dto = DecisionSubmissionRequest::new(
-                repo.to_string_lossy().into_owned(),
-                decision_id,
-                action.as_str(),
-            )
-            .with_comment(comment)
-            .with_policy_receipt_envelope(normalized_receipt.as_deref());
-            dto.request_id = Some(request_id);
-            dto.subject_rev = corr.subject_rev.clone();
-            dto.intent_id = corr.intent_id.clone();
-            dto.session_id = corr.session_id.clone();
-            dto.work_unit_id = corr.work_unit_id.clone();
-            dto.actor = corr.actor.clone();
-            dto.custody_id = corr.custody_id.clone();
-
-            let body = serde_json::to_value(&dto).unwrap_or_else(|_| {
-                json!({
-                    "repo": repo.to_string_lossy(),
-                    "decision_id": decision_id,
-                    "action": action.as_str(),
-                })
-            });
-            return self.post_http_correlated(
-                &format!("/v1/runs/{run_id}/decisions"),
-                body,
-                &action_kind,
-                Some(decision_id),
-                &corr,
-            );
-        }
-        let mut args = vec![
-            "decide".to_string(),
-            "--repo".to_string(),
-            repo.to_string_lossy().into_owned(),
-            "--run-id".to_string(),
-            run_id.to_string(),
-            "--decision-id".to_string(),
-            decision_id.to_string(),
-            "--action".to_string(),
-            action.as_str().to_string(),
-        ];
-        if let Some(c) = comment.filter(|s| !s.trim().is_empty()) {
-            args.push("--comment".to_string());
-            args.push(c.trim().to_string());
-        }
-        if let Some(envelope) = normalized_receipt {
-            args.push("--policy-receipt-envelope".to_string());
-            args.push(envelope);
-        }
-        args.push("--json".to_string());
-        self.run_cli_correlated(&args, &action_kind, Some(decision_id), &corr)
-    }
-
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
         let corr = ActionCorrelation {
             run_id: Some(run_id.to_string()),
@@ -2747,13 +2425,7 @@ mod tests {
     #[test]
     fn read_only_router_returns_explicit_unavailable_receipt() {
         let router = ReadOnlyActionRouter::fixture();
-        let receipt = router.decide(
-            Path::new("."),
-            "run-1",
-            "dec-1",
-            DecisionAction::Approve,
-            None,
-        );
+        let receipt = router.pause_run(Path::new("."), "run-1");
         assert_eq!(receipt.state, ReceiptState::Unavailable);
         assert!(!receipt.authoritative);
     }
