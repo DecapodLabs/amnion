@@ -52,6 +52,11 @@
       "id": "cp-28-final-governance",
       "summary": "Record spec reviews, supported claims, and trajectory evidence",
       "input_digest": "sha256:6bc70df2062090ba13bdea5cbdd2aab54ddd4e43971e283a977537c0f2f9d85d"
+    },
+    {
+      "id": "cp-39-refresh-reviews",
+      "summary": "Bind canonical spec reviews to refreshed repo fingerprint",
+      "input_digest": "sha256:8f4f55773977335753a6e2836b4c13b0d30ae094f85237d2e68a66a8e3160295"
     }
   ],
   "intents": {
@@ -99,33 +104,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated architecture topology and execution path for #16 session-native OperationalState projection, strict_repo_scope filtering, Decapod v0.185.0 provenance enrichment, and removal of mandatory approval routing.",
-          "reviewed_code_fingerprint": "d59f1e03688687cf3079b2e57418502c106cdc08796afc39170de2ec4ff45d1b",
-          "reviewed_diff_fingerprint": "36e3c549ffa8b83cbe0189f1b42f9fe341a12cf3ca522284e9d10ed1cbee16b1",
+          "reason": "Re-verified ARCHITECTURE.md against updated repo fingerprint after minimal-PATH test helper fix.",
+          "reviewed_code_fingerprint": "be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69",
+          "reviewed_diff_fingerprint": "c1a6a65a3b5cd755a780b29ba94a8053a100a4ecee5c9689270f4e1560793190",
           "spec_material_hash": "2e38a3ab5f0fdba6c6edae0d1d97996a6ea92e80786a72952d12669a7dc4c719"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated inbound/outbound contracts, ProvenanceSummary, CanonicalValidationReceipt, and keyboard accessibility badges to remove mandatory approval/WebAuthn DTOs and modals while retaining optional session controls.",
-          "reviewed_code_fingerprint": "d59f1e03688687cf3079b2e57418502c106cdc08796afc39170de2ec4ff45d1b",
-          "reviewed_diff_fingerprint": "36e3c549ffa8b83cbe0189f1b42f9fe341a12cf3ca522284e9d10ed1cbee16b1",
+          "reason": "Re-verified INTERFACES.md against updated repo fingerprint after minimal-PATH test helper fix.",
+          "reviewed_code_fingerprint": "be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69",
+          "reviewed_diff_fingerprint": "c1a6a65a3b5cd755a780b29ba94a8053a100a4ecee5c9689270f4e1560793190",
           "spec_material_hash": "a8f35f6cf4b13220bf91f38e1b1b7d4f15f394f3d85e737b65c43dcc86549a2d"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Updated operational monitoring and incident response for all five OperationalState values, exact provenance, restart determinism, and truthful external prerequisites.",
-          "reviewed_code_fingerprint": "d59f1e03688687cf3079b2e57418502c106cdc08796afc39170de2ec4ff45d1b",
-          "reviewed_diff_fingerprint": "36e3c549ffa8b83cbe0189f1b42f9fe341a12cf3ca522284e9d10ed1cbee16b1",
+          "reason": "Re-verified OPERATIONS.md against updated repo fingerprint after minimal-PATH test helper fix.",
+          "reviewed_code_fingerprint": "be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69",
+          "reviewed_diff_fingerprint": "c1a6a65a3b5cd755a780b29ba94a8053a100a4ecee5c9689270f4e1560793190",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated security threat model and authorization boundaries for fail-closed replay/duplicate/late/stale/revoked/wrong-repo/wrong-session rejection, strict ReadOnly scope, and zero invented approval authority.",
-          "reviewed_code_fingerprint": "d59f1e03688687cf3079b2e57418502c106cdc08796afc39170de2ec4ff45d1b",
-          "reviewed_diff_fingerprint": "36e3c549ffa8b83cbe0189f1b42f9fe341a12cf3ca522284e9d10ed1cbee16b1",
+          "reason": "Re-verified SECURITY.md against updated repo fingerprint after minimal-PATH test helper fix.",
+          "reviewed_code_fingerprint": "be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69",
+          "reviewed_diff_fingerprint": "c1a6a65a3b5cd755a780b29ba94a8053a100a4ecee5c9689270f4e1560793190",
           "spec_material_hash": "91f7dd559b324f497a92fc5b82ae73c03a08c6d345891b1fe831991aff4bdbf6"
         }
       ],
@@ -137,7 +142,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1796976601Z"
+      "updated_at": "1796977284Z"
     },
     "trajectory": {
       "active_boundaries": [
