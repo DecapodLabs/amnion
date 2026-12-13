@@ -41,6 +41,7 @@ flowchart LR
 ## Risks and Mitigations
 - **Stale or unreachable sources:** Mitigated by explicit `SourceFreshness::{Fresh, Stale, Unavailable}` surfacing and never fabricating healthy status.
 - **Terminal escape injection:** Mitigated by sanitizing all untrusted strings in `src/ui.rs`.
+- **Conflating observation publication with proof readiness (#19):** Mitigated by projecting `ObservationPublicationState` on its own field in `IntentProjection`/`SessionSummary` (`src/projection.rs`) and enforcing `readback_verified` anti-overclaim and monotonic out-of-order reconciliation without mutating `proof_state`, `pr_ready`, or `attention`.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -65,7 +66,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (4 files)
+- Repository signal fingerprint: `b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (5 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

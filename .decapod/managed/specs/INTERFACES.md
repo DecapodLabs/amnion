@@ -18,6 +18,12 @@
 - Malformed timestamps or missing event IDs fail closed (`EventParseError`) and increment diagnostics without panicking.
 - Unreachable Pincher/Decapod sources produce explicit `SourceFreshness::Unavailable` and `ActionReceiptState::Unavailable` states rather than blank or optimistic success.
 
+## Observation Publication Receipt Projection (#19)
+- Consumes `observation.publication.{pending,verified,unknown,failed,recovered}` events from `pincher.host.v1` into `ObservationPublicationState` (`src/events.rs`, `src/projection.rs`), exposed on `IntentProjection` and `SessionSummary`.
+- Strictly separates observation publication disposition (`ObservationPublicationDisposition`) and coverage (`ObservationCoverageStatus::{Complete, Partial, Stale, Unsupported, Unknown}`) from accepted source, task custody, and `AuthoritativeProofState`.
+- Anti-overclaim and replay determinism: any `verified`/`recovered` event with `readback_verified = false` downgrades to `PublishedUnverified`; verified receipts and distinct `evidence_refs` survive out-of-order and reload replay; autonomous recovery never triggers `Attention::ApprovalRequired`.
+- Summary and Proofs panels (`src/ui.rs`) display monochrome-safe badges (`[OBS:PEND]`, `[OBS:VER]`, `[OBS:REC]`, `[OBS:UNVER]`, `[OBS:UNK]`, `[OBS:FAIL]`), coverage, readback state, attempt counts, reason codes, and evidence references independently of authoritative proof readiness.
+
 <!-- decapod:declared-capabilities:start -->
 
 ## Declared Capability Surfaces
@@ -40,7 +46,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `be06c65ae7533cb186d863e12fd0c3445fd057fb8ce87f04c53cf87c7a2ffe69`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (4 files)
+- Repository signal fingerprint: `b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (5 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

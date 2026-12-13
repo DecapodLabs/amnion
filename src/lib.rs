@@ -29,6 +29,7 @@ pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
 };
 pub use events::{
+    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
     PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition, ProviderErrorEvent, RequestMode,
     RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError,
     SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
