@@ -106,6 +106,150 @@ pub struct ProviderErrorEvent {
     pub observed_at: String,
 }
 
+/// Canonical disposition for an authorized observation publication obligation (#19).
+///
+/// Kept strictly separate from accepted source, task completion, and proof readiness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationPublicationDisposition {
+    Pending,
+    InFlight,
+    PublishedUnverified,
+    Verified,
+    Unknown,
+    Failed,
+    Recovered,
+}
+
+impl ObservationPublicationDisposition {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::InFlight => "in_flight",
+            Self::PublishedUnverified => "published_unverified",
+            Self::Verified => "verified",
+            Self::Unknown => "unknown",
+            Self::Failed => "failed",
+            Self::Recovered => "recovered",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pending => "Observation publication pending",
+            Self::InFlight => "Observation publication in flight",
+            Self::PublishedUnverified => "Published (readback unverified)",
+            Self::Verified => "Observation publication verified",
+            Self::Unknown => "Observation publication unknown",
+            Self::Failed => "Observation publication failed",
+            Self::Recovered => "Observation publication recovered",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Pending => "[OBS:PEND]",
+            Self::InFlight => "[OBS:FLY]",
+            Self::PublishedUnverified => "[OBS:UNVER]",
+            Self::Verified => "[OBS:VER]",
+            Self::Unknown => "[OBS:UNK]",
+            Self::Failed => "[OBS:FAIL]",
+            Self::Recovered => "[OBS:REC]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "pending" | "required" => Some(Self::Pending),
+            "in_flight" | "running" => Some(Self::InFlight),
+            "published_unverified" | "unverified" => Some(Self::PublishedUnverified),
+            "verified" => Some(Self::Verified),
+            "unknown" => Some(Self::Unknown),
+            "failed" => Some(Self::Failed),
+            "recovered" => Some(Self::Recovered),
+            _ => None,
+        }
+    }
+
+    pub fn is_verified(self) -> bool {
+        matches!(self, Self::Verified | Self::Recovered)
+    }
+
+    pub fn precedence_rank(self) -> u8 {
+        match self {
+            Self::Unknown => 0,
+            Self::Pending => 1,
+            Self::InFlight => 2,
+            Self::Failed => 3,
+            Self::PublishedUnverified => 4,
+            Self::Verified => 5,
+            Self::Recovered => 6,
+        }
+    }
+}
+
+/// Truthful coverage status carried alongside observation publication receipts (#19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationCoverageStatus {
+    Complete,
+    Partial,
+    Stale,
+    Unsupported,
+    #[default]
+    Unknown,
+}
+
+impl ObservationCoverageStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Stale => "stale",
+            Self::Unsupported => "unsupported",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "complete" => Some(Self::Complete),
+            "partial" => Some(Self::Partial),
+            "stale" => Some(Self::Stale),
+            "unsupported" => Some(Self::Unsupported),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+/// Projected canonical receipt for an authorized observation publication obligation (#19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationPublicationState {
+    pub obligation_id: String,
+    #[serde(default)]
+    pub repo_id: Option<String>,
+    pub commit_sha: String,
+    #[serde(default)]
+    pub tree_sha: Option<String>,
+    #[serde(default)]
+    pub predecessor_sha: Option<String>,
+    pub disposition: ObservationPublicationDisposition,
+    #[serde(default)]
+    pub coverage: ObservationCoverageStatus,
+    pub readback_verified: bool,
+    #[serde(default)]
+    pub attempt_count: u32,
+    #[serde(default)]
+    pub max_attempts: u32,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub reason_code: Option<String>,
+    #[serde(default)]
+    pub observed_at: String,
+}
+
 /// Run-bound effective model configuration projected from Pincher/Decapod events.
 ///
 /// Amnion never invents model IDs or reasoning effort tiers; every field is a

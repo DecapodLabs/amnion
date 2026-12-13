@@ -550,6 +550,18 @@ fn build_summary_tab(
         Line::from(format!("Attention: {}", projection.attention.label())),
         Line::from(format!("Authority: {}", projection.authority.label())),
         Line::from(format!("Freshness: {}", projection.freshness.label())),
+        Line::from(match &projection.observation_publication {
+            Some(obs) => format!(
+                "Observation: {} {} (coverage={}, readback={}, attempts={}/{})",
+                obs.disposition.text_badge(),
+                obs.disposition.label(),
+                obs.coverage.as_str(),
+                obs.readback_verified,
+                obs.attempt_count,
+                obs.max_attempts.max(1),
+            ),
+            None => "Observation: none".to_string(),
+        }),
         Line::from(format!(
             "Todo: {}   Workspace: {}",
             sanitize(&todo),
@@ -1082,6 +1094,37 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
             "NO (requires Decapod validation + proof confirmation)"
         }
     )));
+
+    if let Some(ref obs) = projection.observation_publication {
+        lines.push(Line::from(""));
+        lines.push(Line::from(format!(
+            "Observation Publication (separate from proof): {} {}",
+            obs.disposition.text_badge(),
+            obs.disposition.label()
+        )));
+        lines.push(Line::from(format!(
+            "  Obligation: {}   Commit: {}   Coverage: {}   Readback: {}   Attempts: {}/{}",
+            sanitize(&obs.obligation_id),
+            sanitize(&obs.commit_sha),
+            obs.coverage.as_str(),
+            obs.readback_verified,
+            obs.attempt_count,
+            obs.max_attempts.max(1),
+        )));
+        if let Some(ref reason) = obs.reason_code {
+            lines.push(Line::from(format!("  Reason: {}", sanitize(reason))));
+        }
+        if !obs.evidence_refs.is_empty() {
+            lines.push(Line::from(format!(
+                "  Evidence Refs: {}",
+                obs.evidence_refs
+                    .iter()
+                    .map(|r| sanitize(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+    }
 
     if let Some(handoff) = &projection.custody.handoff {
         lines.push(Line::from(format!(

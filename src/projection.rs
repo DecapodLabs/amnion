@@ -3,6 +3,7 @@ use crate::actions::{
     ReceiptAckOutcome,
 };
 use crate::events::{
+    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
     ProviderErrorDisposition, ProviderErrorEvent, RequestMode, RunModelBinding, SelectionContext,
     SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness, SourceType,
     parse_iso8601_unix_seconds, timestamp_is_plausible,
@@ -1410,6 +1411,8 @@ pub struct SessionSummary {
     pub config_revision: Option<String>,
     #[serde(default)]
     pub last_provider_error: Option<ProviderErrorEvent>,
+    #[serde(default)]
+    pub observation_publication: Option<ObservationPublicationState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1433,6 +1436,8 @@ pub struct IntentProjection {
     pub pr_ready: bool,
     #[serde(default)]
     pub validation_receipt: Option<CanonicalValidationReceipt>,
+    #[serde(default)]
+    pub observation_publication: Option<ObservationPublicationState>,
     #[serde(default)]
     pub model_binding: RunModelBinding,
     #[serde(default)]
@@ -1482,6 +1487,7 @@ impl IntentProjection {
             proof_stale_vs_head: false,
             pr_ready: false,
             validation_receipt: None,
+            observation_publication: None,
             model_binding: RunModelBinding::default(),
             last_provider_error: None,
             provider_errors: Vec::new(),
@@ -1601,6 +1607,7 @@ impl IntentProjection {
             egress_scope: self.model_binding.egress_scope.clone(),
             config_revision: self.model_binding.config_revision.clone(),
             last_provider_error: self.last_provider_error.clone(),
+            observation_publication: self.observation_publication.clone(),
         }
     }
 
@@ -2493,6 +2500,13 @@ impl Reducer {
             }
             "proof.passed" | "proof.verified" | "proof.failed" => {
                 handle_proof_result(projection, &event, is_decapod);
+            }
+            "observation.publication.pending"
+            | "observation.publication.verified"
+            | "observation.publication.unknown"
+            | "observation.publication.failed"
+            | "observation.publication.recovered" => {
+                handle_observation_publication_event(projection, &event, event_type);
             }
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
@@ -3954,6 +3968,141 @@ fn handle_validation_result(
         "Validation failed"
     };
     add_activity(projection, event, text, true);
+}
+
+fn handle_observation_publication_event(
+    projection: &mut IntentProjection,
+    event: &SourceEvent,
+    event_type: &str,
+) {
+    let parsed_disposition = event
+        .payload_string("disposition")
+        .and_then(|raw| ObservationPublicationDisposition::parse(&raw))
+        .unwrap_or(match event_type {
+            "observation.publication.verified" => ObservationPublicationDisposition::Verified,
+            "observation.publication.recovered" => ObservationPublicationDisposition::Recovered,
+            "observation.publication.failed" => ObservationPublicationDisposition::Failed,
+            "observation.publication.unknown" => ObservationPublicationDisposition::Unknown,
+            _ => ObservationPublicationDisposition::Pending,
+        });
+
+    let readback_verified = event
+        .payload
+        .get("readback_verified")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    // Anti-overclaim invariant (#19): never project Verified or Recovered without
+    // independent persisted readback confirmation.
+    let effective_disposition = if parsed_disposition.is_verified() && !readback_verified {
+        ObservationPublicationDisposition::PublishedUnverified
+    } else {
+        parsed_disposition
+    };
+
+    let coverage = event
+        .payload_string("coverage")
+        .and_then(|raw| ObservationCoverageStatus::parse(&raw))
+        .unwrap_or(ObservationCoverageStatus::Unknown);
+
+    let obligation_id = event
+        .payload_string("obligation_id")
+        .unwrap_or_else(|| format!("obs:{}", projection.intent_id));
+    let commit_sha = event
+        .payload_string("commit_sha")
+        .or_else(|| event.candidate_sha.clone())
+        .or_else(|| projection.commit_sha.clone())
+        .unwrap_or_default();
+    let attempt_count = event
+        .payload
+        .get("attempt_count")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or(0);
+    let max_attempts = event
+        .payload
+        .get("max_attempts")
+        .and_then(Value::as_u64)
+        .map(|v| v as u32)
+        .unwrap_or(3);
+    let mut evidence_refs: Vec<String> = event
+        .payload
+        .get("evidence_refs")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(existing) = &projection.observation_publication
+        && existing.obligation_id == obligation_id
+        && existing.commit_sha == commit_sha
+    {
+        // Merge distinct evidence refs deterministically across out-of-order/reload delivery.
+        for r in &existing.evidence_refs {
+            if !evidence_refs.contains(r) {
+                evidence_refs.push(r.clone());
+            }
+        }
+        // Do not regress a verified/recovered receipt back to an earlier pending/unknown state
+        // when events arrive out of order.
+        if existing.disposition.is_verified()
+            && existing.readback_verified
+            && (!effective_disposition.is_verified() || !readback_verified)
+        {
+            let mut preserved = existing.clone();
+            preserved.evidence_refs = evidence_refs;
+            projection.observation_publication = Some(preserved);
+            add_activity(
+                projection,
+                event,
+                "Observation publication event (out-of-order; preserved verified receipt)",
+                false,
+            );
+            return;
+        }
+        if existing.attempt_count > attempt_count
+            && existing.disposition.precedence_rank() >= effective_disposition.precedence_rank()
+        {
+            let mut preserved = existing.clone();
+            preserved.evidence_refs = evidence_refs;
+            projection.observation_publication = Some(preserved);
+            return;
+        }
+    }
+
+    let state = ObservationPublicationState {
+        obligation_id,
+        repo_id: event
+            .payload_string("repo_id")
+            .or_else(|| projection.repo_id.clone()),
+        commit_sha,
+        tree_sha: event.payload_string("tree_sha"),
+        predecessor_sha: event.payload_string("predecessor_sha"),
+        disposition: effective_disposition,
+        coverage,
+        readback_verified,
+        attempt_count,
+        max_attempts,
+        evidence_refs,
+        reason_code: event.payload_string("reason_code"),
+        observed_at: event
+            .payload_string("observed_at")
+            .unwrap_or_else(|| event.source_timestamp.clone()),
+    };
+
+    let activity_label = format!(
+        "{} ({}, coverage={})",
+        state.disposition.text_badge(),
+        state.disposition.label(),
+        state.coverage.as_str()
+    );
+    projection.observation_publication = Some(state);
+    // Observation publication updates never alter proof_state, pr_ready, or create an approval inbox.
+    add_activity(projection, event, &activity_label, true);
 }
 
 fn handle_proof_result(projection: &mut IntentProjection, event: &SourceEvent, is_decapod: bool) {
