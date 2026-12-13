@@ -13,6 +13,11 @@
       "id": "ckpt-amnion-19",
       "summary": "Project observation publication receipts separately from proof readiness (#19)",
       "input_digest": "sha256:aa0bcd1e9e0425af942679111e54d03388549651db89f7643cf6cda182741c0d"
+    },
+    {
+      "id": "ckpt-amnion-19-reviews",
+      "summary": "Bind canonical spec reviews for Amnion #19",
+      "input_digest": "sha256:caa72c0daffa860d80b87fed5ae4377397b4d26cab801b1f9b6260b7aeb6f39a"
     }
   ],
   "intents": {
@@ -52,6 +57,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Documented #19 separation of observation publication receipts from authoritative proof readiness.",
+          "reviewed_code_fingerprint": "b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929",
+          "reviewed_diff_fingerprint": "536ff481428274f0eaa30fc14f83ba19148ba3b96557fce417470f284405186c",
+          "spec_material_hash": "f7ca9b3639285202d35ba65fa2c4cb0eb650d78d3c6c606aa06117786046a20f"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Documented #19 observation publication receipt projection and monochrome Summary/Proofs rendering.",
+          "reviewed_code_fingerprint": "b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929",
+          "reviewed_diff_fingerprint": "536ff481428274f0eaa30fc14f83ba19148ba3b96557fce417470f284405186c",
+          "spec_material_hash": "07fffe946514fbff0e3a3df2ef5ba24b8044b63453b3d6d6b2328036730d61b1"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Existing read-only projection operations unchanged.",
+          "reviewed_code_fingerprint": "b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929",
+          "reviewed_diff_fingerprint": "536ff481428274f0eaa30fc14f83ba19148ba3b96557fce417470f284405186c",
+          "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Read-only sanitized UI projection preserves terminal escape safety and non-authoritative boundary.",
+          "reviewed_code_fingerprint": "b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929",
+          "reviewed_diff_fingerprint": "536ff481428274f0eaa30fc14f83ba19148ba3b96557fce417470f284405186c",
+          "spec_material_hash": "91f7dd559b324f497a92fc5b82ae73c03a08c6d345891b1fe831991aff4bdbf6"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Render observation publication obligation receipts and coverage separately from source/task/proof truth (#19)",
@@ -60,7 +99,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797172753Z"
+      "updated_at": "1797172758Z"
     },
     "trajectory": {
       "active_boundaries": [
