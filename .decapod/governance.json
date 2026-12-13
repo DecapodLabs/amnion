@@ -18,6 +18,11 @@
       "id": "ckpt-amnion-19-reviews",
       "summary": "Bind canonical spec reviews for Amnion #19",
       "input_digest": "sha256:caa72c0daffa860d80b87fed5ae4377397b4d26cab801b1f9b6260b7aeb6f39a"
+    },
+    {
+      "id": "ckpt-amnion-0190-refresh",
+      "summary": "Refresh Amnion release-bound entrypoints and manifest to Decapod v0.190.0 (#19)",
+      "input_digest": "sha256:f52ab82c7bb9a8edc26b819235daa23cb8ef40395def0c7e3977a1aa336a7e84"
     }
   ],
   "intents": {
@@ -99,7 +104,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797172758Z"
+      "updated_at": "1797172799Z"
     },
     "trajectory": {
       "active_boundaries": [

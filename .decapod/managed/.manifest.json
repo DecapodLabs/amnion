@@ -1,7 +1,7 @@
 {
   "schema_version": "1.1.0",
   "template_version": "scaffold-v5",
-  "generated_at": "1797172752Z",
+  "generated_at": "1797172764Z",
   "repo_signal_fingerprint": "b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929",
   "declared_capabilities": [
     "event-driven"
@@ -14,25 +14,25 @@
     {
       "path": "AGENTS.md",
       "template_hash": "85ab4af4b511734a0bb2cfdf3074698ce9bd410e7c464bc16d0920c208f480df",
-      "content_hash": "e0e4f37920f7deb25ce2397ac70f71d657e40be67232d90caeaf8c833e1e5bc5",
+      "content_hash": "85ab4af4b511734a0bb2cfdf3074698ce9bd410e7c464bc16d0920c208f480df",
       "fingerprint": "31cf06d4f86b9c2be86a67d4e8f87a4f13be6d2f8c869b72092e00195c41bc2e"
     },
     {
       "path": "CLAUDE.md",
       "template_hash": "24bd018d3dd584891906853af80d8a2925d52f469c7da384342f83481b3186c4",
-      "content_hash": "8a42d8e79727715db1da9de0c60f69af5456fdae305393b26f8e075d7c9e5087",
+      "content_hash": "24bd018d3dd584891906853af80d8a2925d52f469c7da384342f83481b3186c4",
       "fingerprint": "b2c76e0a5fda21ea3e831da21eaa76798a75a3fa49d91d7c07d764a1c020933c"
     },
     {
       "path": "GEMINI.md",
       "template_hash": "feca33761ce31d38aa76388b89343098021d20d89443a2a70908d3ed64e1212f",
-      "content_hash": "47dc193a87d588fc954727d2fe242711f4ab4ad632c7dedb0a7d89e65fff3e50",
+      "content_hash": "feca33761ce31d38aa76388b89343098021d20d89443a2a70908d3ed64e1212f",
       "fingerprint": "c001647b50901cb9e2a3cba9236be90f61a90088b4372541e626744cfc0f0e92"
     },
     {
       "path": "CODEX.md",
       "template_hash": "2e778b277b645c87d130542c57e554d36e4fda2d125d98a311ed9668fa91517c",
-      "content_hash": "32f507586fd736b0e04ac28f8e351ce3f54eef657d341b45b89a024a178ead2d",
+      "content_hash": "2e778b277b645c87d130542c57e554d36e4fda2d125d98a311ed9668fa91517c",
       "fingerprint": "280e3d0287f083b12a1032cf527a84d7ffd3b18f246c72433c3af5966e523970"
     }
   ],
