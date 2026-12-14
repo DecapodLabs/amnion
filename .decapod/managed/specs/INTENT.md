@@ -37,6 +37,7 @@ Amnion is the calm, projection-first human interaction layer for session-native,
 - [x] `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` pass with zero warnings (`unsafe_code = "forbid"`).
 - [x] `amnion --fixture --json` and `amnion --json` reconcile projections truthfully without fabricating readiness.
 - [x] `decapod validate` passes cleanly on the workbranch candidate.
+- [x] Paired comparison questions and side-bound revision citations (`#18`, coordinated with `pincher#30`): `ComparisonContext` (`comparison.context.v1`), `ComparisonSubjectRef`, `ComparisonCitation`, and `ComparisonTurnRecord` (`src/events.rs`, `src/actions.rs`, `src/projection.rs`, `src/app.rs`, `src/ui.rs`) bind read-only comparison questions to ordered `Before`/`After` revisions with order-sensitive `pair_fingerprint`, clamp partial/missing/truncated/superseded verdicts so partial input never claims `Complete`, preserve in-flight replies across focus switches and new revisions, support keyboard-only citation navigation (`[`/`]`/`g`/`Backspace`) with `SavedWorkFocus` return, and keep inquiries strictly read-only (`tests/comparison_citations_18.rs`).
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -52,15 +53,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 20 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (5)
-- Core modules: 11 | Workflows: 1 | Integration targets: 5
+- Tracked significant codebase files: 21 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (6)
+- Core modules: 11 | Workflows: 1 | Integration targets: 6
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (5 files)
+- Repository signal fingerprint: `2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (6 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

@@ -3,6 +3,7 @@ use crate::actions::{
     ReceiptAckOutcome,
 };
 use crate::events::{
+    ComparisonCitation, ComparisonContext, ComparisonTurnRecord, ComparisonVerdictCompleteness,
     ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
     ProviderErrorDisposition, ProviderErrorEvent, RequestMode, RunModelBinding, SelectionContext,
     SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness, SourceType,
@@ -1463,6 +1464,8 @@ pub struct IntentProjection {
     pub denied_actions: Vec<DeniedAction>,
     pub conversation: Vec<ConversationTurn>,
     #[serde(default)]
+    pub comparisons: Vec<ComparisonTurnRecord>,
+    #[serde(default)]
     pub advisories: Vec<AdvisoryNote>,
     #[serde(default)]
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
@@ -1504,6 +1507,7 @@ impl IntentProjection {
             validation_history: Vec::new(),
             denied_actions: Vec::new(),
             conversation: Vec::new(),
+            comparisons: Vec::new(),
             advisories: Vec::new(),
             ack_outcomes: Vec::new(),
             events: Vec::new(),
@@ -1949,6 +1953,7 @@ impl Reducer {
             }
             "assistant.message" => {
                 handle_assistant_message(projection, &event);
+                attach_comparison_answer_if_present(projection, &event);
             }
             "human.message" | "user.message" => {
                 let text = event
@@ -2507,6 +2512,12 @@ impl Reducer {
             | "observation.publication.failed"
             | "observation.publication.recovered" => {
                 handle_observation_publication_event(projection, &event, event_type);
+            }
+            "comparison.bound" => {
+                handle_comparison_bound(projection, &event);
+            }
+            "comparison.citations" => {
+                handle_comparison_citations(projection, &event);
             }
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
@@ -3968,6 +3979,224 @@ fn handle_validation_result(
         "Validation failed"
     };
     add_activity(projection, event, text, true);
+}
+
+fn handle_comparison_bound(projection: &mut IntentProjection, event: &SourceEvent) {
+    let Some(ctx_val) = event
+        .payload
+        .get("context")
+        .or_else(|| event.payload.get("comparison_context"))
+    else {
+        return;
+    };
+    let Ok(context) = serde_json::from_value::<ComparisonContext>(ctx_val.clone()) else {
+        projection.diagnostics.push(format!(
+            "event {}: invalid comparison.bound context payload",
+            event.event_id
+        ));
+        return;
+    };
+    let comparison_id = event
+        .payload_string("comparison_id")
+        .unwrap_or_else(|| context.comparison_id.clone());
+    let question = event
+        .payload_string("question")
+        .or_else(|| event.payload_string("prompt"))
+        .unwrap_or_default();
+    let claimed = event
+        .payload
+        .get("verdict_completeness")
+        .and_then(|v| serde_json::from_value::<ComparisonVerdictCompleteness>(v.clone()).ok())
+        .unwrap_or_else(|| context.max_verdict_completeness());
+    let verdict_completeness = ComparisonTurnRecord::clamp_verdict_completeness(&context, claimed);
+    let mut coverage_notes: Vec<String> = event
+        .payload
+        .get("coverage_notes")
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+        .unwrap_or_default();
+    if !context.before.available {
+        let note = format!(
+            "Before side unavailable ({})",
+            context
+                .before
+                .unavailable_reason
+                .as_deref()
+                .unwrap_or("missing")
+        );
+        if !coverage_notes.contains(&note) {
+            coverage_notes.push(note);
+        }
+    }
+    if !context.after.available {
+        let note = format!(
+            "After side unavailable ({})",
+            context
+                .after
+                .unavailable_reason
+                .as_deref()
+                .unwrap_or("missing")
+        );
+        if !coverage_notes.contains(&note) {
+            coverage_notes.push(note);
+        }
+    }
+    if context.before.is_truncated() {
+        let note = format!(
+            "Before side references truncated ({}/{})",
+            context.before.source_refs.len(),
+            context
+                .before
+                .total_source_refs
+                .max(context.before.source_refs.len())
+        );
+        if !coverage_notes.contains(&note) {
+            coverage_notes.push(note);
+        }
+    }
+    if context.after.is_truncated() {
+        let note = format!(
+            "After side references truncated ({}/{})",
+            context.after.source_refs.len(),
+            context
+                .after
+                .total_source_refs
+                .max(context.after.source_refs.len())
+        );
+        if !coverage_notes.contains(&note) {
+            coverage_notes.push(note);
+        }
+    }
+
+    // Never silently overwrite an existing record with a different pair_fingerprint (#18).
+    if let Some(existing) = projection.comparisons.iter_mut().find(|c| {
+        c.comparison_id == comparison_id && c.context.pair_fingerprint == context.pair_fingerprint
+    }) {
+        if existing.question.is_empty() && !question.is_empty() {
+            existing.question = question;
+        }
+        existing.verdict_completeness = ComparisonTurnRecord::clamp_verdict_completeness(
+            &existing.context,
+            verdict_completeness,
+        );
+        for note in coverage_notes {
+            if !existing.coverage_notes.contains(&note) {
+                existing.coverage_notes.push(note);
+            }
+        }
+    } else {
+        let label = context.chip_label();
+        projection.comparisons.push(ComparisonTurnRecord {
+            comparison_id,
+            question,
+            context,
+            verdict_completeness,
+            coverage_notes,
+            citations: Vec::new(),
+            answer: None,
+            in_flight: true,
+            run_id: event.run_id.clone(),
+        });
+        add_activity(
+            projection,
+            event,
+            &format!("Comparison bound (read-only): {label}"),
+            true,
+        );
+    }
+}
+
+fn handle_comparison_citations(projection: &mut IntentProjection, event: &SourceEvent) {
+    let Some(comparison_id) = event.payload_string("comparison_id") else {
+        return;
+    };
+    let expected_fp = event.payload_string("pair_fingerprint");
+    let citations: Vec<ComparisonCitation> = event
+        .payload
+        .get("citations")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let answer = event.payload_string("answer");
+    let notes: Vec<String> = event
+        .payload
+        .get("coverage_notes")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let claimed = event
+        .payload
+        .get("verdict_completeness")
+        .and_then(|v| serde_json::from_value::<ComparisonVerdictCompleteness>(v.clone()).ok());
+
+    let Some(record) = projection.comparisons.iter_mut().find(|c| {
+        c.comparison_id == comparison_id
+            && expected_fp
+                .as_deref()
+                .is_none_or(|fp| fp == c.context.pair_fingerprint)
+    }) else {
+        return;
+    };
+
+    for cit in citations {
+        if !record
+            .citations
+            .iter()
+            .any(|existing| existing.citation_id == cit.citation_id && existing.side == cit.side)
+        {
+            record.citations.push(cit);
+        }
+    }
+    for note in notes {
+        if !record.coverage_notes.contains(&note) {
+            record.coverage_notes.push(note);
+        }
+    }
+    if let Some(ans) = answer
+        && !ans.is_empty()
+    {
+        record.answer = Some(ans);
+        record.in_flight = false;
+    }
+    let has_unresolved_or_superseded = record
+        .citations
+        .iter()
+        .any(|c| !c.resolvable || c.superseded);
+    let mut effective = claimed.unwrap_or(record.verdict_completeness);
+    if has_unresolved_or_superseded && effective == ComparisonVerdictCompleteness::Complete {
+        effective = ComparisonVerdictCompleteness::Partial;
+    }
+    record.verdict_completeness =
+        ComparisonTurnRecord::clamp_verdict_completeness(&record.context, effective);
+    let count = record.citations.len();
+    let badge = record.verdict_completeness.text_badge();
+    add_activity(
+        projection,
+        event,
+        &format!("Comparison citations recorded ({count}) {badge}"),
+        true,
+    );
+}
+
+fn attach_comparison_answer_if_present(projection: &mut IntentProjection, event: &SourceEvent) {
+    let Some(comparison_id) = event.payload_string("comparison_id") else {
+        return;
+    };
+    let expected_fp = event.payload_string("pair_fingerprint");
+    let content = event
+        .payload_string("content")
+        .or_else(|| event.payload_string("text"))
+        .or_else(|| event.payload_string("message"))
+        .unwrap_or_default();
+    if content.is_empty() {
+        return;
+    }
+    if let Some(record) = projection.comparisons.iter_mut().find(|c| {
+        c.comparison_id == comparison_id
+            && expected_fp
+                .as_deref()
+                .is_none_or(|fp| fp == c.context.pair_fingerprint)
+    }) {
+        record.answer = Some(content);
+        record.in_flight = false;
+    }
 }
 
 fn handle_observation_publication_event(

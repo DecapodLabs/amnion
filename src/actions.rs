@@ -1,5 +1,5 @@
 use crate::events::{
-    RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
+    ComparisonContext, RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
     contains_sensitive_material, normalize_timestamp, now_iso8601, parse_iso8601_unix_seconds,
 };
 use crate::pincher_adapter::{
@@ -141,6 +141,8 @@ pub struct ContextualRequest {
     pub prompt: String,
     #[serde(default)]
     pub selection: Option<SelectionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<ComparisonContext>,
     #[serde(default)]
     pub scope_override: Option<SelectionScope>,
     #[serde(default)]
@@ -157,6 +159,20 @@ impl ContextualRequest {
             mode: RequestMode::ReadOnly,
             prompt: prompt.into(),
             selection,
+            comparison: None,
+            scope_override: None,
+            require_fresh_intent: false,
+            custody_id: None,
+            actor: None,
+        }
+    }
+
+    pub fn read_only_comparison(prompt: impl Into<String>, comparison: ComparisonContext) -> Self {
+        Self {
+            mode: RequestMode::ReadOnly,
+            prompt: prompt.into(),
+            selection: None,
+            comparison: Some(comparison),
             scope_override: None,
             require_fresh_intent: false,
             custody_id: None,
@@ -169,6 +185,7 @@ impl ContextualRequest {
             mode: RequestMode::GovernedChange,
             prompt: prompt.into(),
             selection,
+            comparison: None,
             scope_override: None,
             require_fresh_intent: true,
             custody_id: None,
@@ -241,6 +258,15 @@ impl ContextualRequest {
         if let Some(ref ctx) = effective {
             ctx.validate_for_dispatch(self.mode)
                 .map_err(|err| err.to_string())?;
+        }
+        if let Some(ref cmp) = self.comparison {
+            if self.mode != RequestMode::ReadOnly {
+                return Err(
+                    "Comparison inquiries are strictly read-only; start a separate GovernedChange request for mutations"
+                        .to_string(),
+                );
+            }
+            cmp.validate().map_err(|err| err.to_string())?;
         }
         Ok(effective)
     }
@@ -1724,12 +1750,20 @@ impl PincherActionRouter {
                     .unwrap_or(request_id);
                 let intent_id = parsed
                     .as_ref()
-                    .and_then(|v| v.get("intent_id").and_then(Value::as_str))
+                    .and_then(|v| {
+                        v.get("intent_id")
+                            .or_else(|| v.pointer("/summary/intent_id"))
+                            .and_then(Value::as_str)
+                    })
                     .map(str::to_owned)
                     .or_else(|| correlation.intent_id.clone());
                 let remote_run_id = parsed
                     .as_ref()
-                    .and_then(|v| v.get("run_id").and_then(Value::as_str))
+                    .and_then(|v| {
+                        v.get("run_id")
+                            .or_else(|| v.pointer("/summary/run_id"))
+                            .and_then(Value::as_str)
+                    })
                     .map(str::to_owned)
                     .or_else(|| correlation.run_id.clone());
                 let session_id = parsed
@@ -1864,12 +1898,20 @@ impl PincherActionRouter {
                     .unwrap_or(request_id);
                 let intent_id = parsed
                     .as_ref()
-                    .and_then(|v| v.get("intent_id").and_then(Value::as_str))
+                    .and_then(|v| {
+                        v.get("intent_id")
+                            .or_else(|| v.pointer("/summary/intent_id"))
+                            .and_then(Value::as_str)
+                    })
                     .map(str::to_owned)
                     .or_else(|| correlation.intent_id.clone());
                 let remote_run_id = parsed
                     .as_ref()
-                    .and_then(|v| v.get("run_id").and_then(Value::as_str))
+                    .and_then(|v| {
+                        v.get("run_id")
+                            .or_else(|| v.pointer("/summary/run_id"))
+                            .and_then(Value::as_str)
+                    })
                     .map(str::to_owned)
                     .or_else(|| correlation.run_id.clone());
                 let session_id = parsed
@@ -2384,6 +2426,9 @@ impl ActionRouter for PincherActionRouter {
             if let Some(sel) = &effective_selection {
                 body["selection_context"] = serde_json::to_value(sel).unwrap_or(Value::Null);
             }
+            if let Some(cmp) = &request.comparison {
+                body["comparison_context"] = serde_json::to_value(cmp).unwrap_or(Value::Null);
+            }
             if let Some(custody_id) = &request.custody_id {
                 body["custody_id"] = json!(custody_id);
             }
@@ -2410,6 +2455,12 @@ impl ActionRouter for PincherActionRouter {
             && let Ok(serialized) = serde_json::to_string(sel)
         {
             args.push("--selection-context".to_string());
+            args.push(serialized);
+        }
+        if let Some(cmp) = &request.comparison
+            && let Ok(serialized) = serde_json::to_string(cmp)
+        {
+            args.push("--comparison-context".to_string());
             args.push(serialized);
         }
         args.push("--json".to_string());

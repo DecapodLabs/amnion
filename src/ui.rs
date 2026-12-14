@@ -435,7 +435,7 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
 
     let lines = match app.active_tab {
         DetailTab::Summary => build_summary_tab(app, projection, palette),
-        DetailTab::Conversation => build_conversation_tab(projection, palette),
+        DetailTab::Conversation => build_conversation_tab(app, projection, palette),
         DetailTab::Workspace => build_workspace_tab(projection, palette),
         DetailTab::Validation => build_validation_tab(projection, palette),
         DetailTab::Events => build_events_tab(app, projection),
@@ -895,14 +895,113 @@ fn build_summary_tab(
     lines
 }
 
-fn build_conversation_tab(projection: &IntentProjection, palette: &Palette) -> Vec<Line<'static>> {
-    if projection.conversation.is_empty() {
+fn build_conversation_tab(
+    app: &App,
+    projection: &IntentProjection,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
+    let comparisons = app.visible_comparisons();
+    if projection.conversation.is_empty() && comparisons.is_empty() {
         return vec![
             Line::from("No conversational turns recorded yet."),
             Line::from("Press 'r' to send a reply or 'n' to compose a new intent."),
         ];
     }
     let mut lines = Vec::new();
+    if !app.focus_return_stack.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "[CITATION VIEW] Depth={} — press Backspace to return to prior work focus",
+                app.focus_return_stack.len()
+            ),
+            palette.attention(),
+        )));
+        lines.push(Line::from(""));
+    }
+    for (c_idx, cmp) in comparisons.iter().enumerate() {
+        let inflight = if cmp.in_flight { " [IN-FLIGHT]" } else { "" };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(
+                    "[COMPARISON #{}] {}{inflight}",
+                    c_idx + 1,
+                    cmp.verdict_completeness.text_badge()
+                ),
+                palette.key(),
+            ),
+            Span::raw(format!(
+                " id={} fp={}",
+                sanitize(&cmp.comparison_id),
+                sanitize(
+                    &cmp.context
+                        .pair_fingerprint
+                        .chars()
+                        .take(12)
+                        .collect::<String>()
+                )
+            )),
+        ]));
+        if !cmp.question.is_empty() {
+            lines.push(Line::from(format!("  Q: {}", sanitize(&cmp.question))));
+        }
+        lines.push(Line::from(format!(
+            "  {} {}@{} ({}) cov={} avail={}",
+            cmp.context.before.role.text_badge(),
+            sanitize(&cmp.context.before.label),
+            sanitize(&cmp.context.before.short_rev()),
+            sanitize(&cmp.context.before.repo_id),
+            cmp.context.before.coverage.as_str(),
+            cmp.context.before.available,
+        )));
+        lines.push(Line::from(format!(
+            "  {} {}@{} ({}) cov={} avail={}",
+            cmp.context.after.role.text_badge(),
+            sanitize(&cmp.context.after.label),
+            sanitize(&cmp.context.after.short_rev()),
+            sanitize(&cmp.context.after.repo_id),
+            cmp.context.after.coverage.as_str(),
+            cmp.context.after.available,
+        )));
+        for note in &cmp.coverage_notes {
+            lines.push(Line::from(format!("  ! Limitation: {}", sanitize(note))));
+        }
+        if let Some(ans) = &cmp.answer {
+            lines.push(Line::from(format!("  A: {}", sanitize(ans))));
+        }
+        if !cmp.citations.is_empty() {
+            lines.push(Line::from(
+                "  Citations ('[' / ']' select, 'g' follow, Backspace return):",
+            ));
+            for (k, cit) in cmp.citations.iter().enumerate() {
+                let marker = if c_idx == app.selected_comparison && k == app.selected_citation {
+                    ">"
+                } else {
+                    " "
+                };
+                let status = if !cit.resolvable {
+                    " [UNRESOLVED]"
+                } else if cit.superseded {
+                    " [SUPERSEDED]"
+                } else {
+                    ""
+                };
+                let lim = cit
+                    .limitation
+                    .as_deref()
+                    .map(|l| format!(" — {}", sanitize(l)))
+                    .unwrap_or_default();
+                lines.push(Line::from(format!(
+                    "  {marker} {} {} @{} ({}) {}{status}{lim}",
+                    cit.side.text_badge(),
+                    sanitize(&cit.label),
+                    sanitize(&cit.revision.chars().take(7).collect::<String>()),
+                    sanitize(&cit.repo_id),
+                    sanitize(&cit.path_or_ref),
+                )));
+            }
+        }
+        lines.push(Line::from(""));
+    }
     for turn in &projection.conversation {
         let streaming_tag = if turn.streaming {
             " (streaming...)"
