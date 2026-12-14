@@ -41,7 +41,7 @@ flowchart LR
 ## Risks and Mitigations
 - **Stale or unreachable sources:** Mitigated by explicit `SourceFreshness::{Fresh, Stale, Unavailable}` surfacing and never fabricating healthy status.
 - **Terminal escape injection:** Mitigated by sanitizing all untrusted strings in `src/ui.rs`.
-- **Conflating observation publication with proof readiness (#19):** Mitigated by projecting `ObservationPublicationState` on its own field in `IntentProjection`/`SessionSummary` (`src/projection.rs`) and enforcing `readback_verified` anti-overclaim and monotonic out-of-order reconciliation without mutating `proof_state`, `pr_ready`, or `attention`.
+- **Conflating observation publication or visual captures with proof readiness (#19):** Mitigated by projecting `ObservationPublicationState` and `EvidenceCompletionSummary` (`progress.observed`, `context.renewed`, `assessment.observed`) separately from authoritative Decapod proof (`src/projection.rs`), enforcing `readback_verified`, `grants_readiness = false`, `proves_correctness = false`, and monotonic out-of-order reconciliation without mutating `proof_state`, `pr_ready`, or `attention`.
 - **Context drift and citation ambiguity during comparison turns (#18):** Mitigated by snapshotting ordered `ComparisonContext` pairs (`pair_fingerprint`) at send time (`App::submit_comparison_question`, `Reducer` `comparison.bound`/`comparison.citations`), clamping completeness on missing/truncated/superseded/unresolved inputs, and saving/restoring `SavedWorkFocus` on citation follow/return without mutating governed work.
 
 <!-- decapod:declared-capabilities:start -->
@@ -67,7 +67,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (6 files)
+- Repository signal fingerprint: `8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

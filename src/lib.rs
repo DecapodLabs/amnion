@@ -29,13 +29,16 @@ pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
 };
 pub use events::{
-    COMPARISON_CONTEXT_SCHEMA_V1, ComparisonCitation, ComparisonContext, ComparisonContextError,
-    ComparisonCoverage, ComparisonRole, ComparisonSubjectRef, ComparisonTurnRecord,
-    ComparisonVerdictCompleteness, ObservationCoverageStatus, ObservationPublicationDisposition,
-    ObservationPublicationState, PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition,
-    ProviderErrorEvent, RequestMode, RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1,
-    SelectionContext, SelectionContextError, SelectionEntityKind, SelectionProvenance,
-    SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness, SourceType,
+    AssessmentFindingRecord, COMPARISON_CONTEXT_SCHEMA_V1, ComparisonCitation, ComparisonContext,
+    ComparisonContextError, ComparisonCoverage, ComparisonRole, ComparisonSubjectRef,
+    ComparisonTurnRecord, ComparisonVerdictCompleteness, ContextRenewalRecord,
+    EvidenceApplicability, EvidenceCompletionSummary, ObservationCoverageStatus,
+    ObservationPublicationDisposition, ObservationPublicationState, PINCHER_HOST_SCHEMA_V1,
+    ProgressDeltaKind, ProgressObservationKind, ProgressObservationRecord,
+    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, RequestMode, RunModelBinding,
+    SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError, SelectionEntityKind,
+    SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness,
+    SourceType, VisualFunctionalObservation,
 };
 pub use pincher_adapter::{
     InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,

@@ -24,11 +24,12 @@
 - `Reducer` consumes `comparison.bound`, `comparison.citations`, and comparison-bound `assistant.message` into `IntentProjection::comparisons`, matching strictly by `(comparison_id, pair_fingerprint)` so swapped Before/After order creates a distinguishable record without overwriting prior turns, and clamping `verdict_completeness` via `ComparisonTurnRecord::clamp_verdict_completeness` whenever either side is unavailable, truncated, missing, superseded, or unresolved.
 - Keyboard-only navigation (`[`/`]` cycle citations in Conversation tab, `g` follows a citation onto `SelectionContext`, `Backspace` restores `SavedWorkFocus` via `App::return_from_citation`) keeps prior work intact and surfaces monochrome-safe `[BEFORE]`, `[AFTER]`, `[CMP:*]`, `[SUPERSEDED]`, and `[UNRESOLVED]` cues (`src/app.rs`, `src/ui.rs`).
 
-## Observation Publication Receipt Projection (#19)
+## Observation Publication & Evidence-First Completion Projection (#19)
 - Consumes `observation.publication.{pending,verified,unknown,failed,recovered}` events from `pincher.host.v1` into `ObservationPublicationState` (`src/events.rs`, `src/projection.rs`), exposed on `IntentProjection` and `SessionSummary`.
+- Consumes `progress.observed`, `context.renewed`, and `assessment.observed` events into `IntentProjection::{progress_observations, context_renewals, assessments}` and derives `EvidenceCompletionSummary` via `IntentProjection::evidence_completion_summary()`, keeping `EvidenceApplicability::{Current, Historic, Stale, Missing, Unsupported, Unavailable, Unknown}` and `QuietActivityClass::{AutonomousActivity, CorrectionRetry, VerificationPending, ExternalPrerequisite, VerifiedCompletion, InterruptedResumed, EmptyHistory}` strictly distinct while guaranteeing `grants_readiness = false` and `VisualFunctionalObservation.proves_correctness = false`.
 - Strictly separates observation publication disposition (`ObservationPublicationDisposition`) and coverage (`ObservationCoverageStatus::{Complete, Partial, Stale, Unsupported, Unknown}`) from accepted source, task custody, and `AuthoritativeProofState`.
 - Anti-overclaim and replay determinism: any `verified`/`recovered` event with `readback_verified = false` downgrades to `PublishedUnverified`; verified receipts and distinct `evidence_refs` survive out-of-order and reload replay; autonomous recovery never triggers `Attention::ApprovalRequired`.
-- Summary and Proofs panels (`src/ui.rs`) display monochrome-safe badges (`[OBS:PEND]`, `[OBS:VER]`, `[OBS:REC]`, `[OBS:UNVER]`, `[OBS:UNK]`, `[OBS:FAIL]`), coverage, readback state, attempt counts, reason codes, and evidence references independently of authoritative proof readiness.
+- Summary and Proofs panels (`src/ui.rs`) display monochrome-safe badges (`[OBS:*]`, `[ACT:*]`, `[APPL:*]`, `[PROG:*]`), coverage, readback state, attempt counts, reason codes, evidence references, and progressive `Quiet`/`Summary`/`Detailed` drilldown independently of authoritative proof readiness.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -52,7 +53,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (6 files)
+- Repository signal fingerprint: `8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
