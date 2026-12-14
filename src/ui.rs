@@ -646,6 +646,23 @@ fn build_summary_tab(
         }
     }
     if app.verbosity != Verbosity::Quiet || app.detail_open {
+        if !completion.unresolved_abstentions.is_empty() {
+            lines.push(Line::from(
+                "Unresolved Abstentions (distinct from observed failures):",
+            ));
+            for abst in completion.unresolved_abstentions.iter().take(8) {
+                lines.push(Line::from(format!("  ? {}", sanitize(abst))));
+            }
+        }
+        if !completion.assessment_conflicts.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Assessment Identity Conflicts:",
+                palette.attention(),
+            )));
+            for conflict in completion.assessment_conflicts.iter().take(8) {
+                lines.push(Line::from(format!("  ! {}", sanitize(conflict))));
+            }
+        }
         lines.push(Line::from(format!(
             "Provenance: repo={} session={} intent={} candidate={} rev={} receipt={}",
             sanitize(prov.repo_id.as_deref().unwrap_or("-")),
@@ -727,6 +744,50 @@ fn build_summary_tab(
             lines.push(Line::from("Failed / Rejected / Retested Findings:"));
             for finding in completion.failed_rejected_retested.iter().take(10) {
                 lines.push(Line::from(format!("  ! {}", sanitize(finding))));
+            }
+        }
+        if !projection.assessments.is_empty() {
+            lines.push(Line::from(
+                "Independent Assessments (non-authoritative; grants_readiness=false):",
+            ));
+            for ass in projection.assessments.iter().take(12) {
+                let mut tags = Vec::new();
+                if ass.is_abstention() {
+                    tags.push("[ABSTAIN]".to_string());
+                }
+                if ass.identity_conflict {
+                    tags.push("[CONFLICT]".to_string());
+                }
+                if let Some(ref by) = ass.superseded_by {
+                    tags.push(format!("[SUPERSEDED:{by}]"));
+                } else if ass.superseded {
+                    tags.push("[SUPERSEDED]".to_string());
+                }
+                let tag_str = if tags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", tags.join(" "))
+                };
+                let refs_str = if ass.evidence_refs.is_empty() {
+                    "-".to_string()
+                } else {
+                    ass.evidence_refs
+                        .iter()
+                        .map(|r| sanitize(r))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                lines.push(Line::from(format!(
+                    "  * {} [{} {}]{} subject={} criterion={} refs=[{}] grants_readiness={}",
+                    sanitize(&ass.assessment_id),
+                    sanitize(&ass.result),
+                    ass.applicability.text_badge(),
+                    tag_str,
+                    sanitize(ass.subject_sha.as_deref().unwrap_or("-")),
+                    sanitize(ass.criterion.as_deref().unwrap_or(&ass.kind)),
+                    refs_str,
+                    ass.grants_readiness,
+                )));
             }
         }
     }
@@ -1304,6 +1365,60 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
                     .map(|r| sanitize(r))
                     .collect::<Vec<_>>()
                     .join(", ")
+            )));
+        }
+    }
+
+    if !projection.assessments.is_empty() || !projection.assessment_conflicts.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "Independent Assessments (non-authoritative; grants_readiness=false):",
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for conflict in &projection.assessment_conflicts {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  ! [CONFLICT:{}] {} — {}",
+                    conflict.kind.as_str(),
+                    sanitize(&conflict.assessment_id),
+                    sanitize(&conflict.detail)
+                ),
+                palette.attention(),
+            )));
+        }
+        for ass in &projection.assessments {
+            let role_tag = if ass.is_abstention() {
+                " [ABSTAIN:unresolved]"
+            } else if ass.superseded {
+                " [SUPERSEDED]"
+            } else {
+                ""
+            };
+            let conflict_tag = if ass.identity_conflict {
+                " [CONFLICT]"
+            } else {
+                ""
+            };
+            let refs_str = if ass.evidence_refs.is_empty() {
+                "-".to_string()
+            } else {
+                ass.evidence_refs
+                    .iter()
+                    .map(|r| sanitize(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            lines.push(Line::from(format!(
+                "  • {} [{} {}]{}{} subject={} criterion={} refs=[{}] grants_readiness={}",
+                sanitize(&ass.assessment_id),
+                sanitize(&ass.result),
+                ass.applicability.text_badge(),
+                role_tag,
+                conflict_tag,
+                sanitize(ass.subject_sha.as_deref().unwrap_or("-")),
+                sanitize(ass.criterion.as_deref().unwrap_or(&ass.kind)),
+                refs_str,
+                ass.grants_readiness,
             )));
         }
     }

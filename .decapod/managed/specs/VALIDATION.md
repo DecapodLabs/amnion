@@ -12,6 +12,7 @@
 ## Regression Guardrails
 - Negative tests enforce that `ReadOnly` mode blocks all mutating dispatches locally (`submit_intent`, `send_message`, `pause_run`, `cancel_run`, `resume_run`, `handoff_accept`, `handoff_reject`), selection contexts cannot escalate authority or leak secrets/raw source, legacy `'a'`/`'x'` keys and `approval.requested` events never open mandatory approval or WebAuthn passkey UI gates, kernel-denied operations (`DeniedOrInvalidOperation`) and genuine external prerequisites (`ExternalBlocker`) are never converted into approval prompts, optimistic non-canonical Pincher `run.ready`/`validation.receipt` claims cannot establish `VerifiedDelivery`, and replayed/duplicate/late/stale/revoked/wrong-repo/wrong-session/expired/post-timeout receipts fail closed.
 - Narrow-terminal (`80x24`, `40x12`), monochrome badge, and terminal-escape injection tests prevent layout panics and escape leakage.
+- `tests/evidence_completion_19.rs` enforces deterministic replay coverage for `assessment.observed` across mixed subjects (forward, reversed, cold reload, exact duplicate retry), changed criterion, contradictory verdicts with and without canonical supersession, invalid self-supersession, explicit abstentions with empty limitations remaining visible as unresolved and distinct from observed failures with `grants_readiness = false`, monochrome Summary/Detailed/Validation UI rendering, and adjacent reducer subject/revision isolation (`context.renewed`, `comparison.citations`, `observation.publication.*`).
 
 ## Evidence Artifacts
 - Governed plan, falsifiable claims, checkpoints, and proof references live in `.decapod/governance.json` and `.decapod/managed/.manifest.json`.
@@ -38,7 +39,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2`
+- Repository signal fingerprint: `7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
