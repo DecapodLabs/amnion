@@ -24,16 +24,18 @@ pub use actions::{
     GuardedActionRouter, PendingAckLifecycle, PendingActionRequest, PincherActionRouter,
     ReceiptAckLedger, ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
 };
-pub use app::{App, DetailTab, InputMode, UiPreferences, Verbosity};
+pub use app::{App, DetailTab, InputMode, SavedWorkFocus, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
 };
 pub use events::{
-    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
-    PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition, ProviderErrorEvent, RequestMode,
-    RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError,
-    SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
-    SourceFreshness, SourceType,
+    COMPARISON_CONTEXT_SCHEMA_V1, ComparisonCitation, ComparisonContext, ComparisonContextError,
+    ComparisonCoverage, ComparisonRole, ComparisonSubjectRef, ComparisonTurnRecord,
+    ComparisonVerdictCompleteness, ObservationCoverageStatus, ObservationPublicationDisposition,
+    ObservationPublicationState, PINCHER_HOST_SCHEMA_V1, ProviderErrorDisposition,
+    ProviderErrorEvent, RequestMode, RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1,
+    SelectionContext, SelectionContextError, SelectionEntityKind, SelectionProvenance,
+    SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness, SourceType,
 };
 pub use pincher_adapter::{
     InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,

@@ -18,6 +18,12 @@
 - Malformed timestamps or missing event IDs fail closed (`EventParseError`) and increment diagnostics without panicking.
 - Unreachable Pincher/Decapod sources produce explicit `SourceFreshness::Unavailable` and `ActionReceiptState::Unavailable` states rather than blank or optimistic success.
 
+## Paired Revision Comparison & Citation Contract (#18)
+- `comparison.context.v1` (`ComparisonContext`, `ComparisonSubjectRef`, `ComparisonRole::{Before, After}`, `ComparisonCoverage`, `ComparisonVerdictCompleteness`, `ComparisonCitation`, `ComparisonTurnRecord` in `src/events.rs`) extends `ContextualRequest` (`ContextualRequest::read_only_comparison` in `src/actions.rs`) strictly in `RequestMode::ReadOnly` while preserving single-subject `selection.context.v1` workflows unchanged.
+- `PincherActionRouter::submit_contextual_request` serializes `comparison_context` onto `POST /v1/explain` (and `--comparison-context` on CLI) and reads `run_id` / `intent_id` from both top-level and `/summary/*` Pincher `RunDetail` envelopes.
+- `Reducer` consumes `comparison.bound`, `comparison.citations`, and comparison-bound `assistant.message` into `IntentProjection::comparisons`, matching strictly by `(comparison_id, pair_fingerprint)` so swapped Before/After order creates a distinguishable record without overwriting prior turns, and clamping `verdict_completeness` via `ComparisonTurnRecord::clamp_verdict_completeness` whenever either side is unavailable, truncated, missing, superseded, or unresolved.
+- Keyboard-only navigation (`[`/`]` cycle citations in Conversation tab, `g` follows a citation onto `SelectionContext`, `Backspace` restores `SavedWorkFocus` via `App::return_from_citation`) keeps prior work intact and surfaces monochrome-safe `[BEFORE]`, `[AFTER]`, `[CMP:*]`, `[SUPERSEDED]`, and `[UNRESOLVED]` cues (`src/app.rs`, `src/ui.rs`).
+
 ## Observation Publication Receipt Projection (#19)
 - Consumes `observation.publication.{pending,verified,unknown,failed,recovered}` events from `pincher.host.v1` into `ObservationPublicationState` (`src/events.rs`, `src/projection.rs`), exposed on `IntentProjection` and `SessionSummary`.
 - Strictly separates observation publication disposition (`ObservationPublicationDisposition`) and coverage (`ObservationCoverageStatus::{Complete, Partial, Stale, Unsupported, Unknown}`) from accepted source, task custody, and `AuthoritativeProofState`.
@@ -46,7 +52,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `b7a79a3bc3694b18146ee91929b5e1b82e0a50d988d165b184d960dc58b49929`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (5 files)
+- Repository signal fingerprint: `3197ae436fb6aa11d5946083c0e1f7000f82a031dfa90bff6983b2555f95b927`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (6 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

@@ -4,7 +4,8 @@ use crate::actions::{
     ReadOnlyActionRouter, ReceiptAckLedger, ReceiptState, enforce_request_mode, next_request_id,
 };
 use crate::events::{
-    RequestMode, SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
+    ComparisonCitation, ComparisonContext, ComparisonSubjectRef, ComparisonTurnRecord, RequestMode,
+    SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
     SelectionScope, SourceFreshness, SourceType, now_iso8601,
 };
 use crate::projection::{
@@ -180,6 +181,18 @@ impl UiPreferences {
     }
 }
 
+/// Snapshot of the user's current work focus saved before following a comparison
+/// citation so returning restores their exact prior view without losing work (#18).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedWorkFocus {
+    pub selected: usize,
+    pub active_tab: DetailTab,
+    pub detail_open: bool,
+    pub detail_scroll: u16,
+    pub selection_context: Option<SelectionContext>,
+    pub request_mode: RequestMode,
+}
+
 #[derive(Debug)]
 pub struct App {
     projections: Vec<IntentProjection>,
@@ -187,6 +200,12 @@ pub struct App {
     pub inbox: AttentionInbox,
     pub inbox_selected: usize,
     pub selection_context: Option<SelectionContext>,
+    pub comparison_before: Option<ComparisonSubjectRef>,
+    pub comparison_after: Option<ComparisonSubjectRef>,
+    pub local_comparisons: Vec<ComparisonTurnRecord>,
+    pub selected_comparison: usize,
+    pub selected_citation: usize,
+    pub focus_return_stack: Vec<SavedWorkFocus>,
     pub request_mode: RequestMode,
     pub default_repo_id: String,
     pub selection_notice: Option<String>,
@@ -240,6 +259,12 @@ impl App {
             inbox,
             inbox_selected: 0,
             selection_context,
+            comparison_before: None,
+            comparison_after: None,
+            local_comparisons: Vec::new(),
+            selected_comparison: 0,
+            selected_citation: 0,
+            focus_return_stack: Vec::new(),
             request_mode: RequestMode::ReadOnly,
             default_repo_id,
             selection_notice: None,
@@ -513,6 +538,210 @@ impl App {
         self.projections.get(self.selected)
     }
 
+    /// Bind an explicit before/after subject pair for a read-only comparison turn (#18).
+    /// Selection never initiates governed work by itself.
+    pub fn bind_comparison_pair(
+        &mut self,
+        before: ComparisonSubjectRef,
+        after: ComparisonSubjectRef,
+    ) {
+        self.comparison_before = Some(before);
+        self.comparison_after = Some(after);
+        self.status_notice = Some("Comparison pair bound (read-only)".to_string());
+    }
+
+    /// Return all comparison records visible for the selected projection plus any
+    /// locally dispatched in-flight comparison turns.
+    pub fn visible_comparisons(&self) -> Vec<&ComparisonTurnRecord> {
+        let mut out: Vec<&ComparisonTurnRecord> = self
+            .selected_projection()
+            .map(|p| p.comparisons.iter().collect())
+            .unwrap_or_default();
+        for local in &self.local_comparisons {
+            if !out.iter().any(|c| c.comparison_id == local.comparison_id) {
+                out.push(local);
+            }
+        }
+        out
+    }
+
+    /// Submit a read-only comparison question bound to the exact current
+    /// `(before, after)` pair at send time (#18). Subsequent focus changes or new
+    /// revisions never alter the bound pair on this record.
+    pub fn submit_comparison_question(
+        &mut self,
+        repo: &Path,
+        router: &dyn ActionRouter,
+        comparison_id: impl Into<String>,
+        question: impl Into<String>,
+    ) -> Result<ActionReceipt, String> {
+        let before = self
+            .comparison_before
+            .clone()
+            .ok_or_else(|| "Comparison requires a 'before' subject reference".to_string())?;
+        let after = self
+            .comparison_after
+            .clone()
+            .ok_or_else(|| "Comparison requires an 'after' subject reference".to_string())?;
+        let context = ComparisonContext::new(comparison_id, before, after);
+        let question_str = question.into();
+        let request =
+            ContextualRequest::read_only_comparison(question_str.clone(), context.clone());
+        request.validate()?;
+        let receipt = router.submit_contextual_request(repo, &request);
+        let max_comp = context.max_verdict_completeness();
+        let mut coverage_notes = Vec::new();
+        if !context.before.available {
+            coverage_notes.push(format!(
+                "Before side unavailable ({})",
+                context
+                    .before
+                    .unavailable_reason
+                    .as_deref()
+                    .unwrap_or("missing")
+            ));
+        }
+        if !context.after.available {
+            coverage_notes.push(format!(
+                "After side unavailable ({})",
+                context
+                    .after
+                    .unavailable_reason
+                    .as_deref()
+                    .unwrap_or("missing")
+            ));
+        }
+        if context.before.is_truncated() || context.after.is_truncated() {
+            coverage_notes.push(
+                "Reference set truncated; summary cannot stand in for full evidence".to_string(),
+            );
+        }
+        let record = ComparisonTurnRecord {
+            comparison_id: context.comparison_id.clone(),
+            question: question_str,
+            context,
+            verdict_completeness: ComparisonTurnRecord::clamp_verdict_completeness(
+                &request.comparison.unwrap(),
+                max_comp,
+            ),
+            coverage_notes,
+            citations: Vec::new(),
+            answer: None,
+            in_flight: true,
+            run_id: receipt.run_id.clone(),
+        };
+        // Append without replacing prior comparison records.
+        self.local_comparisons.push(record);
+        self.action_receipts.push(receipt.clone());
+        self.status_notice = Some(format!(
+            "Comparison inquiry dispatched (read-only, state={})",
+            receipt.state.label()
+        ));
+        Ok(receipt)
+    }
+
+    pub fn cycle_citation(&mut self, forward: bool) {
+        let comparisons = self.visible_comparisons();
+        let Some(comp) = comparisons
+            .get(self.selected_comparison)
+            .or_else(|| comparisons.last())
+        else {
+            return;
+        };
+        if comp.citations.is_empty() {
+            return;
+        }
+        let len = comp.citations.len();
+        if forward {
+            self.selected_citation = (self.selected_citation + 1) % len;
+        } else {
+            self.selected_citation = (self.selected_citation + len - 1) % len;
+        }
+    }
+
+    /// Follow the currently highlighted citation, saving current work focus so
+    /// `return_from_citation()` restores the exact prior view (#18).
+    pub fn follow_selected_citation(&mut self) -> Option<ComparisonCitation> {
+        let comparisons = self.visible_comparisons();
+        let comp_idx = self
+            .selected_comparison
+            .min(comparisons.len().saturating_sub(1));
+        let cit_idx = self.selected_citation;
+        self.follow_citation(comp_idx, cit_idx)
+    }
+
+    /// Follow a specific comparison citation without losing current work (#18).
+    /// Always strictly read-only; never initiates governed work.
+    pub fn follow_citation(
+        &mut self,
+        comparison_idx: usize,
+        citation_idx: usize,
+    ) -> Option<ComparisonCitation> {
+        let citation = self
+            .visible_comparisons()
+            .get(comparison_idx)
+            .and_then(|c| c.citations.get(citation_idx))
+            .cloned()?;
+
+        self.focus_return_stack.push(SavedWorkFocus {
+            selected: self.selected,
+            active_tab: self.active_tab,
+            detail_open: self.detail_open,
+            detail_scroll: self.detail_scroll,
+            selection_context: self.selection_context.clone(),
+            request_mode: self.request_mode,
+        });
+
+        self.selection_context = Some(citation.to_selection_context());
+        if !citation.resolvable {
+            let reason = citation
+                .limitation
+                .as_deref()
+                .unwrap_or("cited reference no longer resolves");
+            self.status_notice = Some(format!(
+                "Citation {} ({} @{}) unresolved: {} (press Backspace to return)",
+                citation.citation_id,
+                citation.side.text_badge(),
+                citation.revision.chars().take(7).collect::<String>(),
+                reason
+            ));
+        } else if citation.superseded {
+            self.status_notice = Some(format!(
+                "Viewing superseded citation {} ({} {} @{} — press Backspace to return)",
+                citation.citation_id,
+                citation.side.text_badge(),
+                citation.path_or_ref,
+                citation.revision.chars().take(7).collect::<String>(),
+            ));
+        } else {
+            self.status_notice = Some(format!(
+                "Viewing citation {} ({} {} @{} — press Backspace to return)",
+                citation.citation_id,
+                citation.side.text_badge(),
+                citation.path_or_ref,
+                citation.revision.chars().take(7).collect::<String>(),
+            ));
+        }
+        Some(citation)
+    }
+
+    /// Restore the exact work focus saved before following a citation (#18).
+    pub fn return_from_citation(&mut self) -> bool {
+        let Some(saved) = self.focus_return_stack.pop() else {
+            return false;
+        };
+        if saved.selected < self.projections.len() {
+            self.selected = saved.selected;
+        }
+        self.active_tab = saved.active_tab;
+        self.detail_open = saved.detail_open;
+        self.detail_scroll = saved.detail_scroll;
+        self.selection_context = saved.selection_context;
+        self.request_mode = saved.request_mode;
+        self.status_notice = Some("Returned to prior work focus".to_string());
+        true
+    }
+
     pub fn visible_activity(&self) -> Vec<&Activity> {
         let Some(projection) = self.selected_projection() else {
             return Vec::new();
@@ -611,8 +840,20 @@ impl App {
                     self.previous_intent();
                 }
             }
-            KeyCode::Char(']') => self.next_inbox_item(),
-            KeyCode::Char('[') => self.previous_inbox_item(),
+            KeyCode::Char(']') => {
+                if self.active_tab == DetailTab::Conversation {
+                    self.cycle_citation(true);
+                } else {
+                    self.next_inbox_item();
+                }
+            }
+            KeyCode::Char('[') => {
+                if self.active_tab == DetailTab::Conversation {
+                    self.cycle_citation(false);
+                } else {
+                    self.previous_inbox_item();
+                }
+            }
             KeyCode::Enter | KeyCode::Char('d') => {
                 self.detail_open = !self.detail_open;
                 self.detail_scroll = 0;
@@ -763,6 +1004,12 @@ impl App {
             }
             KeyCode::Char('H') if self.guard_mutating_key("handoff_reject") => {
                 self.open_handoff_modal(false);
+            }
+            KeyCode::Char('g') => {
+                self.follow_selected_citation();
+            }
+            KeyCode::Backspace => {
+                self.return_from_citation();
             }
             _ => {}
         }

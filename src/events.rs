@@ -5,6 +5,7 @@ use thiserror::Error;
 
 pub const PINCHER_HOST_SCHEMA_V1: &str = "pincher.host.v1";
 pub const SELECTION_CONTEXT_SCHEMA_V1: &str = "selection.context.v1";
+pub const COMPARISON_CONTEXT_SCHEMA_V1: &str = "comparison.context.v1";
 
 /// Typed provider error dispositions surfaced from Pincher without silent fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -647,6 +648,484 @@ impl SelectionContext {
             self.entity_kind.label(),
             short_label
         )
+    }
+}
+
+/// Explicit ordered role for a subject in a paired read-only comparison (#18 / pincher#30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonRole {
+    Before,
+    After,
+}
+
+impl ComparisonRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Before => "before",
+            Self::After => "after",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Before => "[BEFORE]",
+            Self::After => "[AFTER]",
+        }
+    }
+}
+
+/// Coverage status reported for a single side of a paired comparison (#18 / pincher#30).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonCoverage {
+    Complete,
+    Partial,
+    Truncated,
+    Missing,
+    #[default]
+    Unsupported,
+}
+
+impl ComparisonCoverage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Truncated => "truncated",
+            Self::Missing => "missing",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// Overall verdict completeness for a comparison turn.
+/// Partial, truncated, missing, or unsupported input can NEVER produce `Complete`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonVerdictCompleteness {
+    Complete,
+    Partial,
+    #[default]
+    Inconclusive,
+    Unsupported,
+}
+
+impl ComparisonVerdictCompleteness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::Inconclusive => "inconclusive",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Complete => "[CMP:COMPLETE]",
+            Self::Partial => "[CMP:PARTIAL]",
+            Self::Inconclusive => "[CMP:INCONCL]",
+            Self::Unsupported => "[CMP:UNSUPP]",
+        }
+    }
+}
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ComparisonContextError {
+    #[error("unsupported comparison schema version: {0}")]
+    UnsupportedSchema(String),
+    #[error("comparison side {0} is missing {1}")]
+    MissingField(&'static str, &'static str),
+    #[error("comparison role mismatch: expected {expected}, got {actual}")]
+    RoleMismatch {
+        expected: &'static str,
+        actual: &'static str,
+    },
+    #[error("comparison subject cannot grant authorization")]
+    AuthorityEscalationAttempt,
+    #[error("comparison subject must not automatically transfer raw source")]
+    RawSourceTransferAttempt,
+    #[error("comparison subject contains sensitive material in {0}")]
+    SensitiveMaterial(&'static str),
+}
+
+/// Typed reference to one side (`Before` or `After`) of a bounded paired comparison (#18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonSubjectRef {
+    pub role: ComparisonRole,
+    pub repo_id: String,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
+    pub entity_kind: SelectionEntityKind,
+    pub entity_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub coverage: ComparisonCoverage,
+    #[serde(default)]
+    pub freshness: SourceFreshness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<SelectionProvenance>,
+    #[serde(default)]
+    pub scope: SelectionScope,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_refs: Vec<String>,
+    #[serde(default)]
+    pub total_source_refs: usize,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default = "default_true_bool")]
+    pub available: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+}
+
+fn default_true_bool() -> bool {
+    true
+}
+
+impl ComparisonSubjectRef {
+    pub fn new(
+        role: ComparisonRole,
+        repo_id: impl Into<String>,
+        revision: impl Into<String>,
+        entity_kind: SelectionEntityKind,
+        entity_id: impl Into<String>,
+        label: impl Into<String>,
+    ) -> Self {
+        Self {
+            role,
+            repo_id: repo_id.into(),
+            revision: revision.into(),
+            observation_id: None,
+            entity_kind,
+            entity_id: entity_id.into(),
+            label: label.into(),
+            coverage: ComparisonCoverage::Complete,
+            freshness: SourceFreshness::Fresh,
+            provenance: None,
+            scope: SelectionScope::default(),
+            source_refs: Vec::new(),
+            total_source_refs: 0,
+            truncated: false,
+            available: true,
+            unavailable_reason: None,
+        }
+    }
+
+    pub fn with_observation_id(mut self, obs: impl Into<String>) -> Self {
+        self.observation_id = Some(obs.into());
+        self
+    }
+
+    pub fn with_coverage(mut self, coverage: ComparisonCoverage) -> Self {
+        self.coverage = coverage;
+        self
+    }
+
+    pub fn with_freshness(mut self, freshness: SourceFreshness) -> Self {
+        self.freshness = freshness;
+        self
+    }
+
+    pub fn with_provenance(mut self, provenance: SelectionProvenance) -> Self {
+        self.provenance = Some(provenance);
+        self
+    }
+
+    pub fn with_scope(mut self, scope: SelectionScope) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    pub fn with_source_refs(mut self, refs: Vec<String>) -> Self {
+        self.total_source_refs = refs.len();
+        self.source_refs = refs;
+        self
+    }
+
+    pub fn mark_unavailable(mut self, reason: impl Into<String>) -> Self {
+        let reason_str = reason.into();
+        self.available = false;
+        self.coverage = ComparisonCoverage::Missing;
+        self.freshness = SourceFreshness::Unavailable {
+            reason: reason_str.clone(),
+        };
+        self.unavailable_reason = Some(reason_str);
+        self
+    }
+
+    pub fn is_truncated(&self) -> bool {
+        self.truncated
+            || self.total_source_refs > self.source_refs.len()
+            || self.coverage == ComparisonCoverage::Truncated
+    }
+
+    pub fn validate(&self, side_name: &'static str) -> Result<(), ComparisonContextError> {
+        if self.repo_id.trim().is_empty() {
+            return Err(ComparisonContextError::MissingField(side_name, "repo_id"));
+        }
+        if self.revision.trim().is_empty()
+            && self
+                .observation_id
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            return Err(ComparisonContextError::MissingField(side_name, "revision"));
+        }
+        if self.entity_id.trim().is_empty() {
+            return Err(ComparisonContextError::MissingField(side_name, "entity_id"));
+        }
+        if self.scope.grants_authority {
+            return Err(ComparisonContextError::AuthorityEscalationAttempt);
+        }
+        if self.scope.include_raw_source {
+            return Err(ComparisonContextError::RawSourceTransferAttempt);
+        }
+        if contains_sensitive_material(&self.label) {
+            return Err(ComparisonContextError::SensitiveMaterial("label"));
+        }
+        if let Some(notes) = &self.scope.notes
+            && contains_sensitive_material(notes)
+        {
+            return Err(ComparisonContextError::SensitiveMaterial("scope.notes"));
+        }
+        for path in &self.scope.paths {
+            if contains_sensitive_material(path) || is_sensitive_path(path) {
+                return Err(ComparisonContextError::SensitiveMaterial("scope.paths"));
+            }
+        }
+        for reference in &self.source_refs {
+            if contains_sensitive_material(reference) || is_sensitive_path(reference) {
+                return Err(ComparisonContextError::SensitiveMaterial("source_refs"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn short_rev(&self) -> String {
+        self.revision.chars().take(7).collect()
+    }
+}
+
+/// Ordered pair of typed subject references bound at send time for a read-only
+/// comparison turn (`comparison.context.v1`, #18 / pincher#30).
+///
+/// Order is strictly significant: swapping `before` and `after` yields a distinct
+/// `pair_fingerprint` so reversed comparisons are never conflated with retries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonContext {
+    pub schema_version: String,
+    pub comparison_id: String,
+    pub before: ComparisonSubjectRef,
+    pub after: ComparisonSubjectRef,
+    pub pair_fingerprint: String,
+}
+
+impl ComparisonContext {
+    pub fn compute_pair_fingerprint(
+        before: &ComparisonSubjectRef,
+        after: &ComparisonSubjectRef,
+    ) -> String {
+        let canonical = format!(
+            "v1|before|{}|{}|{}|{}|after|{}|{}|{}|{}",
+            before.repo_id.trim(),
+            before.revision.trim(),
+            before.observation_id.as_deref().unwrap_or("").trim(),
+            before.entity_id.trim(),
+            after.repo_id.trim(),
+            after.revision.trim(),
+            after.observation_id.as_deref().unwrap_or("").trim(),
+            after.entity_id.trim(),
+        );
+        crate::pincher_adapter::sha256_hex(canonical.as_bytes())
+    }
+
+    pub fn new(
+        comparison_id: impl Into<String>,
+        mut before: ComparisonSubjectRef,
+        mut after: ComparisonSubjectRef,
+    ) -> Self {
+        before.role = ComparisonRole::Before;
+        after.role = ComparisonRole::After;
+        let pair_fingerprint = Self::compute_pair_fingerprint(&before, &after);
+        Self {
+            schema_version: COMPARISON_CONTEXT_SCHEMA_V1.to_string(),
+            comparison_id: comparison_id.into(),
+            before,
+            after,
+            pair_fingerprint,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), ComparisonContextError> {
+        if self.schema_version != COMPARISON_CONTEXT_SCHEMA_V1 {
+            return Err(ComparisonContextError::UnsupportedSchema(
+                self.schema_version.clone(),
+            ));
+        }
+        if self.comparison_id.trim().is_empty() {
+            return Err(ComparisonContextError::MissingField(
+                "comparison",
+                "comparison_id",
+            ));
+        }
+        if self.before.role != ComparisonRole::Before {
+            return Err(ComparisonContextError::RoleMismatch {
+                expected: "before",
+                actual: self.before.role.as_str(),
+            });
+        }
+        if self.after.role != ComparisonRole::After {
+            return Err(ComparisonContextError::RoleMismatch {
+                expected: "after",
+                actual: self.after.role.as_str(),
+            });
+        }
+        self.before.validate("before")?;
+        self.after.validate("after")?;
+        Ok(())
+    }
+
+    /// Compute the strictest verdict completeness permitted by the bound inputs.
+    /// Partial, truncated, missing, unavailable, or unsupported inputs can NEVER
+    /// claim `ComparisonVerdictCompleteness::Complete`.
+    pub fn max_verdict_completeness(&self) -> ComparisonVerdictCompleteness {
+        if !self.before.available || !self.after.available {
+            return ComparisonVerdictCompleteness::Inconclusive;
+        }
+        if self.before.coverage == ComparisonCoverage::Unsupported
+            && self.after.coverage == ComparisonCoverage::Unsupported
+        {
+            return ComparisonVerdictCompleteness::Unsupported;
+        }
+        if self.before.coverage == ComparisonCoverage::Missing
+            || self.after.coverage == ComparisonCoverage::Missing
+        {
+            return ComparisonVerdictCompleteness::Inconclusive;
+        }
+        if self.before.is_truncated()
+            || self.after.is_truncated()
+            || self.before.coverage != ComparisonCoverage::Complete
+            || self.after.coverage != ComparisonCoverage::Complete
+        {
+            return ComparisonVerdictCompleteness::Partial;
+        }
+        ComparisonVerdictCompleteness::Complete
+    }
+
+    pub fn chip_label(&self) -> String {
+        format!(
+            "[CMP {}@{} -> {}@{}]",
+            self.before.label.chars().take(16).collect::<String>(),
+            self.before.short_rev(),
+            self.after.label.chars().take(16).collect::<String>(),
+            self.after.short_rev(),
+        )
+    }
+}
+
+/// Side-bound citation linking a comparison answer back to its originating
+/// repository, revision, and observation even when labels or filenames match (#18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonCitation {
+    pub citation_id: String,
+    pub side: ComparisonRole,
+    pub repo_id: String,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
+    pub entity_id: String,
+    pub label: String,
+    pub path_or_ref: String,
+    #[serde(default = "default_true_bool")]
+    pub resolvable: bool,
+    #[serde(default)]
+    pub superseded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limitation: Option<String>,
+    #[serde(default = "default_source_type_pincher")]
+    pub source_type: SourceType,
+}
+
+fn default_source_type_pincher() -> SourceType {
+    SourceType::Pincher
+}
+
+impl ComparisonCitation {
+    pub fn to_selection_context(&self) -> SelectionContext {
+        let mut ctx = SelectionContext::new(
+            self.repo_id.clone(),
+            SelectionEntityKind::Evidence,
+            self.entity_id.clone(),
+            format!("{} {}", self.side.text_badge(), self.label),
+            SelectionProvenance {
+                source: self.source_type.clone(),
+                transport: Some("comparison.citation".to_string()),
+                observed_at: now_iso8601(),
+                authoritative: self.source_type == SourceType::Decapod,
+            },
+        )
+        .with_accepted_rev(self.revision.clone())
+        .with_source_refs(vec![self.path_or_ref.clone()]);
+        if !self.resolvable {
+            ctx = ctx.with_freshness(SourceFreshness::Unavailable {
+                reason: self
+                    .limitation
+                    .clone()
+                    .unwrap_or_else(|| "cited reference no longer resolves".to_string()),
+            });
+        } else if self.superseded {
+            ctx = ctx.with_freshness(SourceFreshness::Stale { age_seconds: 0 });
+        }
+        ctx
+    }
+}
+
+/// Durable comparison turn attached to its original question, ordered pair,
+/// citations, coverage notes, and completeness verdict (#18).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonTurnRecord {
+    pub comparison_id: String,
+    pub question: String,
+    pub context: ComparisonContext,
+    pub verdict_completeness: ComparisonVerdictCompleteness,
+    #[serde(default)]
+    pub coverage_notes: Vec<String>,
+    #[serde(default)]
+    pub citations: Vec<ComparisonCitation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(default)]
+    pub in_flight: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+}
+
+impl ComparisonTurnRecord {
+    /// Downgrade any claimed verdict completeness that exceeds what the bound
+    /// input coverage and availability can actually support.
+    pub fn clamp_verdict_completeness(
+        context: &ComparisonContext,
+        claimed: ComparisonVerdictCompleteness,
+    ) -> ComparisonVerdictCompleteness {
+        let max_allowed = context.max_verdict_completeness();
+        match (max_allowed, claimed) {
+            (ComparisonVerdictCompleteness::Complete, other) => other,
+            (ComparisonVerdictCompleteness::Partial, ComparisonVerdictCompleteness::Complete) => {
+                ComparisonVerdictCompleteness::Partial
+            }
+            (ComparisonVerdictCompleteness::Partial, other) => other,
+            (
+                ComparisonVerdictCompleteness::Inconclusive,
+                ComparisonVerdictCompleteness::Complete | ComparisonVerdictCompleteness::Partial,
+            ) => ComparisonVerdictCompleteness::Inconclusive,
+            (ComparisonVerdictCompleteness::Inconclusive, other) => other,
+            (ComparisonVerdictCompleteness::Unsupported, _) => {
+                ComparisonVerdictCompleteness::Unsupported
+            }
+        }
     }
 }
 
