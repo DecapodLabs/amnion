@@ -13,6 +13,11 @@
       "id": "ckpt-amnion-18",
       "summary": "Bind paired comparison questions and side-bound revision citations with focus-preserving navigation (#18)",
       "input_digest": "sha256:d2cb806581436c8d5fe6244d44822adfd09da554a1b0386ec9efe1f4875eb73c"
+    },
+    {
+      "id": "ckpt-amnion-18-git-path",
+      "summary": "Resolve git executable in minimal-PATH environments for comparison_citations_18 test",
+      "input_digest": "sha256:771ed09b8271086a98f611a5b07a89dfcf67eeb4a4ed91b77535708099ff0ccd"
     }
   ],
   "intents": {
@@ -56,33 +61,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented paired revision comparison snapshotting, completeness clamping, and SavedWorkFocus citation return (#18).",
-          "reviewed_code_fingerprint": "3197ae436fb6aa11d5946083c0e1f7000f82a031dfa90bff6983b2555f95b927",
-          "reviewed_diff_fingerprint": "a6932e7a5e3e85b9b1b20167735e0fd338c39ab5928926e58cc4796e1e00eab6",
+          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
+          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
+          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
           "spec_material_hash": "a31b13463a859f73b995aa09c60256e22e73cc901986e4a24118877cbc322277"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented comparison.context.v1 wire types, ContextualRequest::read_only_comparison, comparison.bound/citations reduction, and keyboard-only citation navigation (#18).",
-          "reviewed_code_fingerprint": "3197ae436fb6aa11d5946083c0e1f7000f82a031dfa90bff6983b2555f95b927",
-          "reviewed_diff_fingerprint": "a6932e7a5e3e85b9b1b20167735e0fd338c39ab5928926e58cc4796e1e00eab6",
+          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
+          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
+          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
           "spec_material_hash": "1d2c066dea1c7c74bcb0123cc3c20ab97c2d5c1e642bd2a7dee1d7d52c438548"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Foreground CLI/TUI deployment and runtime model are unchanged by additive read-only comparison views.",
-          "reviewed_code_fingerprint": "3197ae436fb6aa11d5946083c0e1f7000f82a031dfa90bff6983b2555f95b927",
-          "reviewed_diff_fingerprint": "a6932e7a5e3e85b9b1b20167735e0fd338c39ab5928926e58cc4796e1e00eab6",
+          "reason": "Rebound after minimal-PATH git helper fix; operational runbooks unchanged.",
+          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
+          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented ComparisonContext::validate fail-closed read-only and secret/authority boundaries (#18).",
-          "reviewed_code_fingerprint": "3197ae436fb6aa11d5946083c0e1f7000f82a031dfa90bff6983b2555f95b927",
-          "reviewed_diff_fingerprint": "a6932e7a5e3e85b9b1b20167735e0fd338c39ab5928926e58cc4796e1e00eab6",
+          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
+          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
+          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
           "spec_material_hash": "20b1674b696307da7924313cf0035cdee4779b3a1bb118f1c170a81eb65479c5"
         }
       ],
@@ -94,7 +99,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797240794Z"
+      "updated_at": "1797241389Z"
     },
     "trajectory": {
       "active_boundaries": [

@@ -63,12 +63,25 @@ fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
     out
 }
 
+fn git_bin() -> &'static str {
+    for candidate in [
+        "/usr/bin/git",
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+    ] {
+        if Path::new(candidate).is_file() {
+            return candidate;
+        }
+    }
+    "git"
+}
+
 fn init_disposable_repo_with_rename() -> (TempDir, String, String) {
     let dir = TempDir::new().expect("tempdir");
     let root = dir.path();
 
     let git = |args: &[&str]| {
-        let out = Command::new("git")
+        let out = Command::new(git_bin())
             .current_dir(root)
             .args(args)
             .output()
