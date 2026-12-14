@@ -26,6 +26,14 @@
       "proof_refs": [
         "tests/evidence_completion_19.rs"
       ]
+    },
+    {
+      "id": "ckpt-amnion-19-spec-reviews",
+      "summary": "Bind current-content spec reviews for canonical publication specs (#19)",
+      "input_digest": "sha256:dd8aa62a3d8179f97f8eaff3e585384b9397c2868df0a67c6d325b44e4ea7fc3",
+      "proof_refs": [
+        "tests/evidence_completion_19.rs"
+      ]
     }
   ],
   "intents": {
@@ -65,6 +73,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Documented cross-subject/cross-revision assessment replay isolation, canonical supersession, and adjacent reducer hardening",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "a7583d1bc89517fa4e2ae845fc40ddc9910ecb46ece71430e88e530695674aa5"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Documented AssessmentIdentityConflict, AssessmentFindingRecord supersession/conflict fields, EvidenceCompletionSummary unresolved_abstentions/assessment_conflicts, and UI rendering",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "3808b37698701b478234f9a045126387f07ed43c64d549b7fe6eb67441e8a931"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Foreground execution, SLOs, and incident response boundaries are unchanged by projection-only replay identity hardening",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Existing threat model already enforces grants_readiness=false and authority boundaries; verified accurate",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "ccfd6f0c63c72b02db5f9e039c1eea97bbc5fd51e3bc2bc949f6f34e87db82d0"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Resolve amnion#19 assessment identity replay and abstention visibility regression",
@@ -73,7 +115,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797252537Z"
+      "updated_at": "1797252698Z"
     },
     "trajectory": {
       "active_boundaries": [
