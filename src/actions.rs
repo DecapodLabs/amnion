@@ -1013,6 +1013,13 @@ fn parse_timestamp_unix_ms(raw: &str) -> Option<i64> {
 /// transport receipt alone.
 pub trait ActionRouter {
     fn submit_intent(&self, repo: &Path, prompt: &str) -> ActionReceipt;
+    fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
+        let mut receipt = self.submit_intent(repo, prompt);
+        if receipt.work_unit_id.is_none() {
+            receipt.work_unit_id = Some(todo_id.to_string());
+        }
+        receipt
+    }
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt;
     fn cancel_run(&self, repo: &Path, run_id: &str) -> ActionReceipt;
     fn pause_run(&self, _repo: &Path, run_id: &str) -> ActionReceipt {
@@ -1213,6 +1220,23 @@ impl ActionRouter for GuardedActionRouter<'_> {
             return self.rejected_read_only("submit_intent", None, None, None, reason);
         }
         self.inner.submit_intent(repo, prompt)
+    }
+
+    fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "submit_intent") {
+            let corr = ActionCorrelation {
+                work_unit_id: Some(todo_id.to_string()),
+                ..ActionCorrelation::default()
+            };
+            return self.rejected_read_only(
+                "submit_intent_for_todo",
+                None,
+                None,
+                Some(&corr),
+                reason,
+            );
+        }
+        self.inner.submit_intent_for_todo(repo, prompt, todo_id)
     }
 
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {
@@ -1458,6 +1482,14 @@ impl ReadOnlyActionRouter {
 impl ActionRouter for ReadOnlyActionRouter {
     fn submit_intent(&self, _repo: &Path, _prompt: &str) -> ActionReceipt {
         self.unavailable("submit_intent", None, None, None)
+    }
+
+    fn submit_intent_for_todo(&self, _repo: &Path, _prompt: &str, todo_id: &str) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            work_unit_id: Some(todo_id.to_string()),
+            ..ActionCorrelation::default()
+        };
+        self.unavailable("submit_intent_for_todo", None, None, Some(&corr))
     }
 
     fn send_message(&self, _repo: &Path, run_id: &str, _message: &str) -> ActionReceipt {
@@ -2044,6 +2076,74 @@ impl ActionRouter for PincherActionRouter {
             "--json".to_string(),
         ];
         self.run_cli(&args, "submit_intent", None, None)
+    }
+
+    fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
+        let trimmed_prompt = prompt.trim();
+        let trimmed_todo = todo_id.trim();
+        if trimmed_prompt.is_empty() {
+            return ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_intent_for_todo".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: (!trimmed_todo.is_empty()).then(|| trimmed_todo.to_string()),
+                decision_id: None,
+                state: ReceiptState::Rejected,
+                message: "Intent prompt cannot be empty".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+        if trimmed_todo.is_empty()
+            || trimmed_todo.starts_with('-')
+            || trimmed_todo
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control())
+        {
+            return ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_intent_for_todo".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: None,
+                decision_id: None,
+                state: ReceiptState::Rejected,
+                message: "Invalid todo_id for Pincher intent submission".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+        let corr = ActionCorrelation {
+            work_unit_id: Some(trimmed_todo.to_string()),
+            ..ActionCorrelation::default()
+        };
+        if self.pincher_url.is_some() {
+            return self.post_http_correlated(
+                "/v1/intents",
+                json!({
+                    "repo": repo.to_string_lossy(),
+                    "prompt": trimmed_prompt,
+                    "todo_id": trimmed_todo,
+                }),
+                "submit_intent_for_todo",
+                None,
+                &corr,
+            );
+        }
+        let args = vec![
+            "run".to_string(),
+            "--repo".to_string(),
+            repo.to_string_lossy().into_owned(),
+            "--prompt".to_string(),
+            trimmed_prompt.to_string(),
+            "--todo-id".to_string(),
+            trimmed_todo.to_string(),
+            "--json".to_string(),
+        ];
+        self.run_cli_correlated(&args, "submit_intent_for_todo", None, &corr)
     }
 
     fn send_message(&self, repo: &Path, run_id: &str, message: &str) -> ActionReceipt {

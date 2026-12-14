@@ -24,15 +24,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 22 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (7)
-- Core modules: 11 | Workflows: 1 | Integration targets: 7
+- Tracked significant codebase files: 24 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (12), `tests/` (8)
+- Core modules: 12 | Workflows: 1 | Integration targets: 8
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
+- Repository signal fingerprint: `900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (12 files), `tests/` (8 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

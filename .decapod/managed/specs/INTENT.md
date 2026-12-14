@@ -39,6 +39,7 @@ Amnion is the calm, projection-first human interaction layer for session-native,
 - [x] `decapod validate` passes cleanly on the workbranch candidate.
 - [x] Paired comparison questions and side-bound revision citations (`#18`, coordinated with `pincher#30`): `ComparisonContext` (`comparison.context.v1`), `ComparisonSubjectRef`, `ComparisonCitation`, and `ComparisonTurnRecord` (`src/events.rs`, `src/actions.rs`, `src/projection.rs`, `src/app.rs`, `src/ui.rs`) bind read-only comparison questions to ordered `Before`/`After` revisions with order-sensitive `pair_fingerprint`, clamp partial/missing/truncated/superseded verdicts so partial input never claims `Complete`, preserve in-flight replies across focus switches and new revisions, support keyboard-only citation navigation (`[`/`]`/`g`/`Backspace`) with `SavedWorkFocus` return, and keep inquiries strictly read-only (`tests/comparison_citations_18.rs`).
 - [x] Evidence-first completion and quiet progress for governed intents (`#19`, coordinated with `pincher#33`): `EvidenceCompletionSummary` (`IntentProjection::evidence_completion_summary` in `src/projection.rs`), `ProgressObservationRecord`, `ContextRenewalRecord`, `AssessmentFindingRecord`, `AssessmentIdentityConflict`, `AssessmentConflictKind`, `EvidenceApplicability`, `QuietActivityClass`, and `VisualFunctionalObservation` (`src/events.rs`, `src/ui.rs`) project reconciled outcomes, material changes, observed progress, context renewals, failed/rejected/retested findings, explicit unresolved abstentions (even without free-form limitations, strictly distinct from observed failures), typed assessment identity/verdict conflicts (preserving per-subject and per-criterion receipt isolation across normal/reversed/reloaded replay and canonical supersession), non-authoritative visual/functional references (`proves_correctness = false`), exclusions/limitations, and progressive `Quiet`/`Summary`/`Detailed` + Validation-tab monochrome drilldown across deterministic fixtures (`tests/evidence_completion_19.rs`).
+- [x] Direct Decapod todo authoring as an agent-neutral work queue (`#24`, coordinated with `pincher#37`): `src/decapod_todo.rs` (`DecapodTodoDraft`, `DecapodBackendPosture`, `detect_repo_backend`, `author_decapod_todo`, `list_decapod_todos`, `list_decapod_todos_with_status`, `agent_handoff_prompt`), CLI subcommands (`amnion todo add`, `amnion todo list` in `src/main.rs`), interactive TUI authoring modal (`InputMode::AuthorTodo` via `'t'` in `src/app.rs` & `src/ui.rs`), and optional `todo_id`-bound Pincher dispatch (`ActionRouter::submit_intent_for_todo` via `'T'` / `--dispatch-pincher` in `src/actions.rs`) allow humans to persist structured Decapod todos directly into the repository's elected Decapod backend (local SQLite or configured remote backend) without requiring an LLM provider, with `--` argument separation, fail-closed remote backend error reporting preserving resumable `operation_id` (zero silent SQLite fallback), copyable agent handoff prompts (`Work on Decapod todo <id>: <title>` / `do <id>`), and zero shadow task databases (`tests/decapod_todo_authoring_24.rs`).
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -54,15 +55,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 22 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (7)
-- Core modules: 11 | Workflows: 1 | Integration targets: 7
+- Tracked significant codebase files: 24 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (12), `tests/` (8)
+- Core modules: 12 | Workflows: 1 | Integration targets: 8
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
+- Repository signal fingerprint: `900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (12 files), `tests/` (8 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
