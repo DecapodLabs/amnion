@@ -11,6 +11,7 @@
 pub mod actions;
 pub mod app;
 pub mod decapod_enrichment;
+pub mod decapod_todo;
 pub mod events;
 pub mod fixtures;
 pub mod pincher_adapter;
@@ -27,6 +28,14 @@ pub use actions::{
 pub use app::{App, DetailTab, InputMode, SavedWorkFocus, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
+};
+pub use decapod_todo::{
+    ALLOWED_TODO_PRIORITIES, AuthoredDecapodTodo, DecapodBackendPosture, DecapodTodoDraft,
+    DecapodTodoError, DecapodTodoList, DecapodTodoRecord, MAX_OPERATION_ID_LEN,
+    MAX_TODO_DESCRIPTION_LEN, MAX_TODO_META_LEN, MAX_TODO_TITLE_LEN, ValidatedTodoDraft,
+    agent_handoff_prompt, author_decapod_todo, build_todo_add_args, build_todo_list_args,
+    detect_repo_backend, list_decapod_todos, list_decapod_todos_with_status,
+    parse_repo_backend_from_toml, short_handoff_prompt,
 };
 pub use events::{
     AssessmentFindingRecord, COMPARISON_CONTEXT_SCHEMA_V1, ComparisonCitation, ComparisonContext,

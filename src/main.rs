@@ -1,13 +1,17 @@
-use amnion::actions::{ActionRouter, PincherActionRouter, ReadOnlyActionRouter};
+use amnion::actions::{ActionReceipt, ActionRouter, PincherActionRouter, ReadOnlyActionRouter};
 use amnion::app::{App, UiPreferences};
 use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodSourceMode,
+};
+use amnion::decapod_todo::{
+    DecapodBackendPosture, DecapodTodoDraft, DecapodTodoRecord, author_decapod_todo,
+    detect_repo_backend, list_decapod_todos_with_status,
 };
 use amnion::events::{SelectionContext, SourceFreshness, now_iso8601};
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
 use amnion::projection::{AttentionInbox, IntentProjection, Reducer};
 use amnion::{fixtures, ui};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -28,23 +32,23 @@ use std::time::{Duration, Instant};
 )]
 struct Cli {
     /// Repository path to inspect (defaults to current working directory)
-    #[arg(long)]
+    #[arg(long, global = true)]
     repo: Option<PathBuf>,
 
     /// Path to the Pincher CLI binary
-    #[arg(long)]
+    #[arg(long, global = true)]
     pincher_bin: Option<PathBuf>,
 
     /// Base URL of a running `pincher serve` HTTP endpoint
-    #[arg(long)]
+    #[arg(long, global = true)]
     pincher_url: Option<String>,
 
     /// Directory containing persisted `pincher.host.v1` JSONL event files
     #[arg(long)]
     events_dir: Option<PathBuf>,
 
-    /// Path to the Decapod CLI binary for read-only authoritative enrichment
-    #[arg(long)]
+    /// Path to the Decapod CLI binary
+    #[arg(long, global = true)]
     decapod_bin: Option<PathBuf>,
 
     /// Use deterministic local fixture scenarios instead of live Pincher/Decapod sources
@@ -55,9 +59,91 @@ struct Cli {
     #[arg(long)]
     monochrome: bool,
 
-    /// Output the reconciled projection snapshot as JSON and exit
-    #[arg(long)]
+    /// Output JSON and exit
+    #[arg(long, global = true)]
     json: bool,
+
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Author or list Decapod todos directly without requiring an LLM provider
+    Todo {
+        #[command(subcommand)]
+        action: TodoCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TodoCommand {
+    /// Author a structured Decapod todo via `decapod todo add --format json --headless`
+    Add {
+        /// Task title (use `--` before titles starting with `-`)
+        title: String,
+
+        /// Detailed description of what should be changed
+        #[arg(long)]
+        description: Option<String>,
+
+        /// Priority level (critical, high, medium, low)
+        #[arg(long)]
+        priority: Option<String>,
+
+        /// Comma-separated tags
+        #[arg(long)]
+        tags: Option<String>,
+
+        /// Optional scope constraint
+        #[arg(long)]
+        scope: Option<String>,
+
+        /// Optional external reference (e.g. issue or PR URL)
+        #[arg(long = "ref")]
+        reference: Option<String>,
+
+        /// Resumable operation ID for remote backend retries
+        #[arg(long)]
+        operation_id: Option<String>,
+
+        /// Optionally dispatch the authored todo to Pincher immediately with its todo_id
+        #[arg(long)]
+        dispatch_pincher: bool,
+    },
+    /// List Decapod todos via `decapod todo list --format json --headless`
+    List {
+        /// Optional status filter passed to `decapod todo list --status`
+        #[arg(long)]
+        status: Option<String>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct TodoAddOutput {
+    schema_version: &'static str,
+    id: String,
+    title: String,
+    backend: DecapodBackendPosture,
+    handoff_prompt: String,
+    short_command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pincher_receipt: Option<ActionReceipt>,
+}
+
+#[derive(Debug, Serialize)]
+struct TodoListOutput {
+    schema_version: &'static str,
+    repo: String,
+    backend: DecapodBackendPosture,
+    count: usize,
+    items: Vec<DecapodTodoRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -149,6 +235,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
+    if let Some(Commands::Todo { action }) = &cli.command {
+        return run_todo_command(&cli, &repo, action);
+    }
+
     if cli.json {
         return run_json_snapshot(&cli, &repo);
     }
@@ -170,6 +260,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let projections = runtime.refresh();
             let mut app = App::new(projections);
             app.set_default_repo_id(canonical_repo_id(&repo));
+            app.set_decapod_config(detect_repo_backend(&repo), cli.decapod_bin.clone());
             app.set_source_metadata(
                 runtime.source_label(),
                 runtime.pincher_freshness.clone(),
@@ -212,6 +303,148 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     result
+}
+
+fn run_todo_command(
+    cli: &Cli,
+    repo: &Path,
+    action: &TodoCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        TodoCommand::Add {
+            title,
+            description,
+            priority,
+            tags,
+            scope,
+            reference,
+            operation_id,
+            dispatch_pincher,
+        } => {
+            let mut draft = DecapodTodoDraft::new(title);
+            draft.description = description.clone();
+            draft.priority = priority.clone();
+            draft.tags = tags.clone();
+            draft.scope = scope.clone();
+            draft.reference = reference.clone();
+            draft.operation_id = operation_id.clone();
+
+            match author_decapod_todo(repo, &draft, cli.decapod_bin.as_deref()) {
+                Ok(authored) => {
+                    let pincher_receipt = if *dispatch_pincher {
+                        let router = PincherActionRouter::new(
+                            cli.pincher_bin.clone(),
+                            cli.pincher_url.clone(),
+                            None,
+                        );
+                        Some(router.submit_intent_for_todo(
+                            repo,
+                            &authored.handoff_prompt,
+                            &authored.id,
+                        ))
+                    } else {
+                        None
+                    };
+                    if cli.json {
+                        let payload = TodoAddOutput {
+                            schema_version: "amnion.decapod_todo.v1",
+                            id: authored.id,
+                            title: authored.title,
+                            backend: authored.backend,
+                            handoff_prompt: authored.handoff_prompt,
+                            short_command: authored.short_command,
+                            operation_id: authored.operation_id,
+                            root: authored.root,
+                            pincher_receipt,
+                        };
+                        println!("{}", serde_json::to_string_pretty(&payload)?);
+                    } else {
+                        println!("Created Decapod todo: {}", authored.id);
+                        println!("Backend: {}", authored.backend.label());
+                        println!("Title: {}", authored.title);
+                        println!("Agent handoff: {}", authored.handoff_prompt);
+                        println!("Quick prompt: {}", authored.short_command);
+                        if let Some(op) = authored.operation_id {
+                            println!("Operation ID: {op}");
+                        }
+                        if let Some(receipt) = pincher_receipt {
+                            println!(
+                                "Pincher dispatch [{}]: {}",
+                                receipt.state.label(),
+                                receipt.message
+                            );
+                        }
+                    }
+                    Ok(())
+                }
+                Err(err) => {
+                    if cli.json {
+                        let payload = serde_json::json!({
+                            "schema_version": "amnion.decapod_todo.error.v1",
+                            "error": err,
+                            "message": err.to_string(),
+                            "operation_id": err.operation_id(),
+                        });
+                        eprintln!("{}", serde_json::to_string_pretty(&payload)?);
+                    }
+                    Err(Box::new(err))
+                }
+            }
+        }
+        TodoCommand::List { status } => {
+            match list_decapod_todos_with_status(
+                repo,
+                status.as_deref(),
+                cli.decapod_bin.as_deref(),
+            ) {
+                Ok(list) => {
+                    if cli.json {
+                        let payload = TodoListOutput {
+                            schema_version: "amnion.decapod_todo_list.v1",
+                            repo: repo.to_string_lossy().into_owned(),
+                            backend: list.backend,
+                            count: list.items.len(),
+                            items: list.items,
+                            root: list.root,
+                        };
+                        println!("{}", serde_json::to_string_pretty(&payload)?);
+                    } else {
+                        println!(
+                            "Decapod todos ({}) [backend: {}]",
+                            list.items.len(),
+                            list.backend.label()
+                        );
+                        for item in &list.items {
+                            let prio = if item.priority.is_empty() {
+                                "medium"
+                            } else {
+                                item.priority.as_str()
+                            };
+                            let status_lbl = if item.status.is_empty() {
+                                "open"
+                            } else {
+                                item.status.as_str()
+                            };
+                            println!("- {} [{}/{}] {}", item.id, status_lbl, prio, item.title);
+                        }
+                    }
+                    Ok(())
+                }
+                Err(err) => {
+                    if cli.json {
+                        let payload = serde_json::json!({
+                            "schema_version": "amnion.decapod_todo.error.v1",
+                            "error": err,
+                            "message": err.to_string(),
+                            "operation_id": err.operation_id(),
+                        });
+                        eprintln!("{}", serde_json::to_string_pretty(&payload)?);
+                    }
+                    Err(Box::new(err))
+                }
+            }
+        }
+    }
 }
 
 fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::Error>> {

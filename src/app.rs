@@ -3,6 +3,10 @@ use crate::actions::{
     DEFAULT_ACTION_TIMEOUT_MS, GuardedActionRouter, PendingAckLifecycle, PendingActionRequest,
     ReadOnlyActionRouter, ReceiptAckLedger, ReceiptState, enforce_request_mode, next_request_id,
 };
+use crate::decapod_todo::{
+    ALLOWED_TODO_PRIORITIES, AuthoredDecapodTodo, DecapodBackendPosture, DecapodTodoDraft,
+    DecapodTodoError, author_decapod_todo, detect_repo_backend,
+};
 use crate::events::{
     ComparisonCitation, ComparisonContext, ComparisonSubjectRef, ComparisonTurnRecord, RequestMode,
     SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
@@ -124,6 +128,12 @@ pub enum InputMode {
     ComposeIntent {
         buffer: String,
     },
+    AuthorTodo {
+        title: String,
+        description: String,
+        priority_index: usize,
+        active_field: u8,
+    },
     ContextualPrompt {
         mode: RequestMode,
         buffer: String,
@@ -222,6 +232,9 @@ pub struct App {
     pub source_label: String,
     pub pincher_freshness: SourceFreshness,
     pub decapod_freshness: SourceFreshness,
+    pub decapod_bin: Option<PathBuf>,
+    pub repo_backend: DecapodBackendPosture,
+    pub last_authored_todo: Option<AuthoredDecapodTodo>,
     pub status_notice: Option<String>,
     pub should_quit: bool,
 }
@@ -281,8 +294,78 @@ impl App {
             source_label: "fixture/replay".to_string(),
             pincher_freshness: SourceFreshness::Unknown,
             decapod_freshness: SourceFreshness::Unknown,
+            decapod_bin: None,
+            repo_backend: DecapodBackendPosture::Local,
+            last_authored_todo: None,
             status_notice: None,
             should_quit: false,
+        }
+    }
+
+    pub fn set_decapod_config(
+        &mut self,
+        repo_backend: DecapodBackendPosture,
+        decapod_bin: Option<PathBuf>,
+    ) {
+        self.repo_backend = repo_backend;
+        self.decapod_bin = decapod_bin;
+    }
+
+    /// Authors a Decapod todo directly via `decapod todo add --format json --headless`
+    /// without requiring an LLM provider or Pincher transport, and records a
+    /// non-authoritative action receipt plus copyable agent handoff prompt.
+    pub fn author_todo(
+        &mut self,
+        repo: &Path,
+        draft: &DecapodTodoDraft,
+    ) -> Result<AuthoredDecapodTodo, DecapodTodoError> {
+        self.repo_backend = detect_repo_backend(repo);
+        match author_decapod_todo(repo, draft, self.decapod_bin.as_deref()) {
+            Ok(authored) => {
+                self.repo_backend = authored.backend.clone();
+                self.last_authored_todo = Some(authored.clone());
+                let receipt = ActionReceipt {
+                    request_id: next_request_id(),
+                    action_kind: "decapod_todo_add".to_string(),
+                    intent_id: None,
+                    run_id: None,
+                    session_id: None,
+                    work_unit_id: Some(authored.id.clone()),
+                    decision_id: None,
+                    state: ReceiptState::Acknowledged,
+                    message: format!(
+                        "{} (say: {}) [{}]",
+                        authored.handoff_prompt,
+                        authored.short_command,
+                        authored.backend.label(),
+                    ),
+                    timestamp: now_iso8601(),
+                    authoritative: false,
+                };
+                self.record_receipt(receipt);
+                Ok(authored)
+            }
+            Err(err) => {
+                let state = match &err {
+                    DecapodTodoError::Unavailable { .. } => ReceiptState::Unavailable,
+                    _ => ReceiptState::Rejected,
+                };
+                let receipt = ActionReceipt {
+                    request_id: next_request_id(),
+                    action_kind: "decapod_todo_add".to_string(),
+                    intent_id: None,
+                    run_id: None,
+                    session_id: None,
+                    work_unit_id: None,
+                    decision_id: None,
+                    state,
+                    message: err.to_string(),
+                    timestamp: now_iso8601(),
+                    authoritative: false,
+                };
+                self.record_receipt(receipt);
+                Err(err)
+            }
         }
     }
 
@@ -943,6 +1026,30 @@ impl App {
                     };
                 }
             }
+            KeyCode::Char('t') => {
+                self.repo_backend = detect_repo_backend(repo);
+                self.input_mode = InputMode::AuthorTodo {
+                    title: String::new(),
+                    description: String::new(),
+                    priority_index: 2,
+                    active_field: 0,
+                };
+            }
+            KeyCode::Char('T') => {
+                if self.guard_mutating_key("submit_intent") {
+                    if let Some(todo) = self.last_authored_todo.clone() {
+                        let guarded = GuardedActionRouter::new(router, self.request_mode);
+                        let receipt =
+                            guarded.submit_intent_for_todo(repo, &todo.handoff_prompt, &todo.id);
+                        self.record_receipt(receipt);
+                    } else {
+                        self.status_notice = Some(
+                            "No authored Decapod todo to hand off; press 't' to author one first"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
             KeyCode::Char('r') => {
                 if self.guard_mutating_key("send_message")
                     && let Some(proj) = self.selected_projection()
@@ -1179,9 +1286,41 @@ impl App {
                 self.input_mode = InputMode::Normal;
                 self.status_notice = Some("Cancelled".to_string());
             }
-            KeyCode::Tab => {
-                if let InputMode::ContextualPrompt { editing_scope, .. } = &mut self.input_mode {
+            KeyCode::Tab => match &mut self.input_mode {
+                InputMode::ContextualPrompt { editing_scope, .. } => {
                     *editing_scope = !*editing_scope;
+                }
+                InputMode::AuthorTodo { active_field, .. } => {
+                    *active_field = (*active_field + 1) % 3;
+                }
+                _ => {}
+            },
+            KeyCode::BackTab => {
+                if let InputMode::AuthorTodo { active_field, .. } = &mut self.input_mode {
+                    *active_field = (*active_field + 2) % 3;
+                }
+            }
+            KeyCode::Left => {
+                if let InputMode::AuthorTodo {
+                    priority_index,
+                    active_field,
+                    ..
+                } = &mut self.input_mode
+                    && *active_field == 2
+                {
+                    *priority_index = (*priority_index + ALLOWED_TODO_PRIORITIES.len() - 1)
+                        % ALLOWED_TODO_PRIORITIES.len();
+                }
+            }
+            KeyCode::Right => {
+                if let InputMode::AuthorTodo {
+                    priority_index,
+                    active_field,
+                    ..
+                } = &mut self.input_mode
+                    && *active_field == 2
+                {
+                    *priority_index = (*priority_index + 1) % ALLOWED_TODO_PRIORITIES.len();
                 }
             }
             KeyCode::Enter => {
@@ -1193,6 +1332,23 @@ impl App {
                             self.selection_context.clone(),
                         );
                         guarded.submit_contextual_request(repo, &req)
+                    }
+                    InputMode::AuthorTodo {
+                        title,
+                        description,
+                        priority_index,
+                        ..
+                    } => {
+                        let priority = ALLOWED_TODO_PRIORITIES
+                            .get(priority_index)
+                            .copied()
+                            .unwrap_or("medium");
+                        let mut draft = DecapodTodoDraft::new(title).with_priority(priority);
+                        if !description.trim().is_empty() {
+                            draft = draft.with_description(description);
+                        }
+                        let _ = self.author_todo(repo, &draft);
+                        return;
                     }
                     InputMode::ContextualPrompt {
                         mode: req_mode,
@@ -1357,6 +1513,20 @@ impl App {
                         buffer.pop();
                     }
                 }
+                InputMode::AuthorTodo {
+                    title,
+                    description,
+                    active_field,
+                    ..
+                } => match *active_field {
+                    0 => {
+                        title.pop();
+                    }
+                    1 => {
+                        description.pop();
+                    }
+                    _ => {}
+                },
                 InputMode::ConfirmHandoff { comment, .. } => {
                     comment.pop();
                 }
@@ -1382,6 +1552,19 @@ impl App {
                         buffer.push(ch);
                     }
                 }
+                InputMode::AuthorTodo {
+                    title,
+                    description,
+                    priority_index,
+                    active_field,
+                } => match *active_field {
+                    0 => title.push(ch),
+                    1 => description.push(ch),
+                    2 if ch == ' ' => {
+                        *priority_index = (*priority_index + 1) % ALLOWED_TODO_PRIORITIES.len();
+                    }
+                    _ => {}
+                },
                 InputMode::ConfirmHandoff { comment, .. } => {
                     comment.push(ch);
                 }

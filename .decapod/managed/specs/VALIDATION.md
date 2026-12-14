@@ -32,14 +32,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (1): `.github/workflows/decapod-validate.yml`
-- Integration test targets (7): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/evidence_completion_19.rs`, `tests/human_action_routing.rs`, `tests/observation_publication_19.rs`, `tests/projection_replay.rs`, `tests/session_native_autonomy.rs`
+- Integration test targets (8): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/human_action_routing.rs`, `tests/observation_publication_19.rs`, `tests/projection_replay.rs`, `tests/session_native_autonomy.rs`
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
+- Repository signal fingerprint: `900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (12 files), `tests/` (8 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

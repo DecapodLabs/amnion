@@ -1,5 +1,6 @@
 use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
+use crate::decapod_todo::ALLOWED_TODO_PRIORITIES;
 use crate::events::RequestMode;
 use crate::projection::{
     Attention, AttentionCategory, AuthoritativeProofState, IntentProjection, OperationalState,
@@ -317,6 +318,8 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
             Span::raw(" tabs  "),
             Span::styled("e/n", palette.key()),
             Span::raw(" ask/new  "),
+            Span::styled("t", palette.key()),
+            Span::raw(" todo  "),
             Span::styled("m", palette.key()),
             Span::raw(" mode  "),
             Span::styled("r", palette.key()),
@@ -419,15 +422,33 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
     }
 
     let Some(projection) = app.selected_projection() else {
+        let mut empty_lines = vec![Line::from(
+            "No governed intents available. Press 't' to author a Decapod todo (no LLM required), 'e' to ask, or 'm' then 'n' to compose.",
+        )];
+        if let Some(todo) = &app.last_authored_todo {
+            empty_lines.push(Line::from(""));
+            empty_lines.push(Line::from(format!(
+                "Last authored Decapod todo: {} {}",
+                sanitize(&todo.id),
+                sanitize(&todo.backend.text_badge()),
+            )));
+            empty_lines.push(Line::from(format!(
+                "Agent handoff: {}",
+                sanitize(&todo.handoff_prompt),
+            )));
+            empty_lines.push(Line::from(format!(
+                "Quick prompt: {}   (press 'm' then 'T' to hand off to Pincher)",
+                sanitize(&todo.short_command),
+            )));
+        }
         frame.render_widget(
-            Paragraph::new(
-                "No governed intents available. Press 'e' to ask (read-only) or 'm' then 'n' to compose.",
-            )
-            .block(
-                Block::default()
-                    .title(" Selected intent ")
-                    .borders(Borders::ALL),
-            ),
+            Paragraph::new(Text::from(empty_lines))
+                .block(
+                    Block::default()
+                        .title(" Selected intent ")
+                        .borders(Borders::ALL),
+                )
+                .wrap(Wrap { trim: true }),
             vertical[1],
         );
         return;
@@ -585,6 +606,16 @@ fn build_summary_tab(
                 .map_or("none", |s| s.label()),
         )),
     ];
+
+    if let Some(todo) = &app.last_authored_todo {
+        lines.push(Line::from(format!(
+            "Last Authored Todo: {} {} — {} (say: {})",
+            sanitize(&todo.id),
+            sanitize(&todo.backend.text_badge()),
+            sanitize(&todo.handoff_prompt),
+            sanitize(&todo.short_command),
+        )));
+    }
 
     if let Some(notice) = &app.selection_notice {
         lines.push(Line::from(Span::styled(
@@ -1638,7 +1669,10 @@ fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
 }
 
 fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
-    let (max_w, max_h) = (68, 10);
+    let (max_w, max_h) = match app.input_mode {
+        InputMode::AuthorTodo { .. } => (72, 13),
+        _ => (68, 10),
+    };
     let modal_width = area
         .width
         .saturating_sub(4)
@@ -1664,6 +1698,39 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                 Line::from("Enter: submit   Esc: cancel"),
             ],
         ),
+        InputMode::AuthorTodo {
+            title,
+            description,
+            priority_index,
+            active_field,
+        } => {
+            let p_title = if *active_field == 0 { "> " } else { "  " };
+            let p_desc = if *active_field == 1 { "> " } else { "  " };
+            let p_prio = if *active_field == 2 { "> " } else { "  " };
+            let priority = ALLOWED_TODO_PRIORITIES
+                .get(*priority_index)
+                .copied()
+                .unwrap_or("medium");
+            (
+                " Author Decapod Todo [NO LLM REQUIRED] ",
+                vec![
+                    Line::from(format!(
+                        "Backend: {} {}",
+                        sanitize(&app.repo_backend.text_badge()),
+                        sanitize(&app.repo_backend.label()),
+                    )),
+                    Line::from(format!("{p_title}Title: {}_", sanitize(title))),
+                    Line::from(format!("{p_desc}Description: {}", sanitize(description))),
+                    Line::from(format!(
+                        "{p_prio}Priority: [{priority}] (Left/Right/Space to change)"
+                    )),
+                    Line::from(
+                        "Persists directly via `decapod todo add --format json --headless`.",
+                    ),
+                    Line::from("Tab: next field   Enter: save to Decapod   Esc: cancel"),
+                ],
+            )
+        }
         InputMode::ContextualPrompt {
             mode,
             buffer,
@@ -1779,6 +1846,8 @@ fn human_action_label(action_kind: &str) -> String {
         "submit_intent" | "governed_change" | "contextual.governed_change" => {
             "Governed change".to_string()
         }
+        "decapod_todo_add" => "Author Decapod todo".to_string(),
+        "submit_intent_for_todo" => "Dispatch todo to Pincher".to_string(),
         "contextual.read_only" => "Ask / explain".to_string(),
         "send_message" => "Reply".to_string(),
         other => sanitize(other),
