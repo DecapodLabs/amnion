@@ -1348,6 +1348,45 @@ pub struct ContextRenewalRecord {
     pub stale_reason: Option<String>,
 }
 
+/// Typed identity or verdict conflict observed while replaying `assessment.observed` events (#19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssessmentConflictKind {
+    /// Same `assessment_id` arrived for distinct `subject_sha` revisions.
+    SubjectMismatch,
+    /// Same `assessment_id` arrived for distinct criteria.
+    CriterionMismatch,
+    /// Contradictory verdicts or applicability observed without canonical supersession.
+    ContradictoryVerdict,
+    /// Invalid self-supersession (`supersedes_assessment_id == assessment_id`).
+    SelfSupersession,
+}
+
+impl AssessmentConflictKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SubjectMismatch => "subject_mismatch",
+            Self::CriterionMismatch => "criterion_mismatch",
+            Self::ContradictoryVerdict => "contradictory_verdict",
+            Self::SelfSupersession => "self_supersession",
+        }
+    }
+}
+
+/// Deterministic conflict record preserving assessment identity violations across replay (#19).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AssessmentIdentityConflict {
+    pub assessment_id: String,
+    pub kind: AssessmentConflictKind,
+    #[serde(default)]
+    pub subjects: Vec<String>,
+    #[serde(default)]
+    pub criteria: Vec<String>,
+    #[serde(default)]
+    pub results: Vec<String>,
+    pub detail: String,
+}
+
 /// Typed finding from an independently observed check, assessment, or
 /// visual/functional artifact (`assessment.observed`, #19 / pincher#33).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1366,9 +1405,52 @@ pub struct AssessmentFindingRecord {
     pub evidence_refs: Vec<String>,
     #[serde(default)]
     pub limitations: Vec<String>,
+    /// Optional canonical supersession target (`supersedes_assessment_id` / `supersedes`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes_assessment_id: Option<String>,
+    /// True when superseded by a canonical superseding assessment or marked superseded upstream.
+    #[serde(default)]
+    pub superseded: bool,
+    /// Assessment ID that superseded this record, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
+    /// True when this assessment participates in an identity or verdict conflict.
+    #[serde(default)]
+    pub identity_conflict: bool,
+    /// Deterministic conflict descriptions attached to this record.
+    #[serde(default)]
+    pub conflict_details: Vec<String>,
     /// Assessments/screenshots NEVER self-grant readiness or prove correctness.
     #[serde(default)]
     pub grants_readiness: bool,
+}
+
+impl AssessmentFindingRecord {
+    pub fn normalized_result(&self) -> String {
+        self.result.trim().to_ascii_lowercase()
+    }
+
+    /// True when this assessment explicitly abstained from issuing a verdict.
+    /// Abstentions remain unresolved and strictly distinct from observed failures.
+    pub fn is_abstention(&self) -> bool {
+        matches!(
+            self.normalized_result().as_str(),
+            "abstain" | "abstained" | "abstention"
+        )
+    }
+
+    /// True when this assessment recorded an observed failure, rejection, retest, or unsupported/inconclusive finding.
+    pub fn is_observed_failure(&self) -> bool {
+        matches!(
+            self.normalized_result().as_str(),
+            "failed" | "fail" | "rejected" | "retested" | "inconclusive" | "unsupported"
+        )
+    }
+
+    /// True when this assessment has not been canonically superseded.
+    pub fn is_active(&self) -> bool {
+        !self.superseded
+    }
 }
 
 /// Accessible non-authoritative visual or functional observation reference (#19).
@@ -1393,6 +1475,10 @@ pub struct EvidenceCompletionSummary {
     pub observed_facts: Vec<String>,
     pub applicable_proof_refs: Vec<String>,
     pub exclusions_and_limitations: Vec<String>,
+    #[serde(default)]
+    pub unresolved_abstentions: Vec<String>,
+    #[serde(default)]
+    pub assessment_conflicts: Vec<String>,
     pub failed_rejected_retested: Vec<String>,
     pub visual_functional_refs: Vec<VisualFunctionalObservation>,
     pub next_action: Option<String>,

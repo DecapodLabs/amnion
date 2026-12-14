@@ -3,14 +3,14 @@ use crate::actions::{
     ReceiptAckOutcome,
 };
 use crate::events::{
-    AssessmentFindingRecord, ComparisonCitation, ComparisonContext, ComparisonTurnRecord,
-    ComparisonVerdictCompleteness, ContextRenewalRecord, EvidenceApplicability,
-    EvidenceCompletionSummary, ObservationCoverageStatus, ObservationPublicationDisposition,
-    ObservationPublicationState, ProgressDeltaKind, ProgressObservationKind,
-    ProgressObservationRecord, ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass,
-    RequestMode, RunModelBinding, SelectionContext, SelectionEntityKind, SelectionProvenance,
-    SourceEvent, SourceFreshness, SourceType, VisualFunctionalObservation,
-    parse_iso8601_unix_seconds, timestamp_is_plausible,
+    AssessmentConflictKind, AssessmentFindingRecord, AssessmentIdentityConflict,
+    ComparisonCitation, ComparisonContext, ComparisonTurnRecord, ComparisonVerdictCompleteness,
+    ContextRenewalRecord, EvidenceApplicability, EvidenceCompletionSummary,
+    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
+    ProgressDeltaKind, ProgressObservationKind, ProgressObservationRecord,
+    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, RequestMode, RunModelBinding,
+    SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness,
+    SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds, timestamp_is_plausible,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1475,6 +1475,8 @@ pub struct IntentProjection {
     #[serde(default)]
     pub assessments: Vec<AssessmentFindingRecord>,
     #[serde(default)]
+    pub assessment_conflicts: Vec<AssessmentIdentityConflict>,
+    #[serde(default)]
     pub advisories: Vec<AdvisoryNote>,
     #[serde(default)]
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
@@ -1520,6 +1522,7 @@ impl IntentProjection {
             progress_observations: Vec::new(),
             context_renewals: Vec::new(),
             assessments: Vec::new(),
+            assessment_conflicts: Vec::new(),
             advisories: Vec::new(),
             ack_outcomes: Vec::new(),
             events: Vec::new(),
@@ -1830,7 +1833,49 @@ impl IntentProjection {
                 }
             }
         }
+        let mut unresolved_abstentions = Vec::new();
+        let mut assessment_conflicts = Vec::new();
+        for conflict in &self.assessment_conflicts {
+            let line = format!(
+                "assessment:{} [CONFLICT:{}] {}",
+                conflict.assessment_id,
+                conflict.kind.as_str(),
+                conflict.detail
+            );
+            if !assessment_conflicts.contains(&line) {
+                assessment_conflicts.push(line.clone());
+            }
+            if !exclusions_and_limitations.contains(&line) {
+                exclusions_and_limitations.push(line);
+            }
+        }
         for ass in &self.assessments {
+            if !ass.is_active() {
+                continue;
+            }
+            if ass.is_abstention() {
+                let subj = ass.subject_sha.as_deref().unwrap_or("-");
+                let scope = ass.criterion.as_deref().unwrap_or(&ass.kind);
+                let abst_entry = format!(
+                    "assessment:{} [ABSTAIN {}] {} (subject={subj}; unresolved — distinct from observed failure)",
+                    ass.assessment_id,
+                    ass.applicability.text_badge(),
+                    scope
+                );
+                if !unresolved_abstentions.contains(&abst_entry) {
+                    unresolved_abstentions.push(abst_entry);
+                }
+                let lim_note = format!(
+                    "Unresolved abstention: assessment:{} ({}, subject={}, applicability={}) — abstained without verdict (distinct from observed failure)",
+                    ass.assessment_id,
+                    scope,
+                    subj,
+                    ass.applicability.as_str()
+                );
+                if !exclusions_and_limitations.contains(&lim_note) {
+                    exclusions_and_limitations.push(lim_note);
+                }
+            }
             if matches!(
                 ass.applicability,
                 EvidenceApplicability::Stale
@@ -1838,6 +1883,7 @@ impl IntentProjection {
                     | EvidenceApplicability::Unsupported
                     | EvidenceApplicability::Missing
                     | EvidenceApplicability::Unavailable
+                    | EvidenceApplicability::Unknown
             ) {
                 let note = format!(
                     "Assessment {} ({}) applicability={}",
@@ -1880,12 +1926,16 @@ impl IntentProjection {
             ));
         }
         for ass in &self.assessments {
-            if matches!(
-                ass.result.as_str(),
-                "failed" | "rejected" | "retested" | "inconclusive" | "unsupported"
-            ) {
+            if ass.is_observed_failure() && !ass.is_abstention() {
+                let sup_suffix = if let Some(ref by) = ass.superseded_by {
+                    format!(" [superseded by {by}]")
+                } else if ass.superseded {
+                    " [superseded]".to_string()
+                } else {
+                    String::new()
+                };
                 failed_rejected_retested.push(format!(
-                    "assessment:{} [{} {}] {}",
+                    "assessment:{} [{} {}] {}{sup_suffix}",
                     ass.assessment_id,
                     ass.result,
                     ass.applicability.text_badge(),
@@ -1993,6 +2043,8 @@ impl IntentProjection {
             observed_facts,
             applicable_proof_refs,
             exclusions_and_limitations,
+            unresolved_abstentions,
+            assessment_conflicts,
             failed_rejected_retested,
             visual_functional_refs,
             next_action,
@@ -4367,6 +4419,20 @@ fn handle_progress_observed(projection: &mut IntentProjection, event: &SourceEve
     );
 }
 
+fn normalized_string_vec(payload: &Value, key: &str) -> Vec<String> {
+    let mut out: Vec<String> = payload
+        .get(key)
+        .and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent) {
     let renewal_id = event
         .payload_string("renewal_id")
@@ -4381,21 +4447,9 @@ fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent
         custody_task_id: event.payload_string("custody_task_id"),
         accepted_base_sha: event.payload_string("accepted_base_sha"),
         worktree_head_sha: event.payload_string("worktree_head_sha"),
-        path_scope: event
-            .payload
-            .get("path_scope")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default(),
-        outstanding_criteria: event
-            .payload
-            .get("outstanding_criteria")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default(),
-        verified_evidence_refs: event
-            .payload
-            .get("verified_evidence_refs")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default(),
+        path_scope: normalized_string_vec(&event.payload, "path_scope"),
+        outstanding_criteria: normalized_string_vec(&event.payload, "outstanding_criteria"),
+        verified_evidence_refs: normalized_string_vec(&event.payload, "verified_evidence_refs"),
         skipped_completed_effects: event
             .payload
             .get("skipped_completed_effects")
@@ -4408,26 +4462,50 @@ fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent
             .unwrap_or(false),
         stale_reason: event.payload_string("stale_reason"),
     };
-    if let Some(existing) = projection
-        .context_renewals
-        .iter_mut()
-        .find(|r| r.renewal_id == renewal_id)
-    {
+    // Match ONLY when renewal identity AND custody/revision bindings match.
+    // Never merge verified_evidence_refs across distinct revisions or tasks.
+    if let Some(existing) = projection.context_renewals.iter_mut().find(|r| {
+        r.renewal_id == rec.renewal_id
+            && r.custody_task_id == rec.custody_task_id
+            && r.accepted_base_sha == rec.accepted_base_sha
+            && r.worktree_head_sha == rec.worktree_head_sha
+    }) {
         for ev_ref in rec.verified_evidence_refs {
             if !existing.verified_evidence_refs.contains(&ev_ref) {
                 existing.verified_evidence_refs.push(ev_ref);
             }
         }
+        existing.verified_evidence_refs.sort();
+        existing.verified_evidence_refs.dedup();
         existing.stale_context_rejected |= rec.stale_context_rejected;
         if existing.stale_reason.is_none() {
             existing.stale_reason = rec.stale_reason;
         }
+        if rec.timestamp < existing.timestamp {
+            existing.timestamp = rec.timestamp;
+        }
     } else {
+        let has_id_collision = projection
+            .context_renewals
+            .iter()
+            .any(|r| r.renewal_id == rec.renewal_id);
+        if has_id_collision {
+            let diag = format!(
+                "context renewal identity conflict: renewal_id={} observed across distinct revisions or tasks; kept separate without merging verified_evidence_refs",
+                rec.renewal_id
+            );
+            if !projection.diagnostics.contains(&diag) {
+                projection.diagnostics.push(diag);
+            }
+        }
         projection.context_renewals.push(rec);
         projection.context_renewals.sort_by(|a, b| {
-            a.timestamp
-                .cmp(&b.timestamp)
-                .then(a.renewal_id.cmp(&b.renewal_id))
+            a.renewal_id
+                .cmp(&b.renewal_id)
+                .then(a.custody_task_id.cmp(&b.custody_task_id))
+                .then(a.accepted_base_sha.cmp(&b.accepted_base_sha))
+                .then(a.worktree_head_sha.cmp(&b.worktree_head_sha))
+                .then(a.timestamp.cmp(&b.timestamp))
         });
     }
     add_activity(
@@ -4452,6 +4530,12 @@ fn handle_assessment_observed(projection: &mut IntentProjection, event: &SourceE
         .payload_string("applicability")
         .map(|s| EvidenceApplicability::parse(&s))
         .unwrap_or(EvidenceApplicability::Unknown);
+    let supersedes_assessment_id = event
+        .payload_string("supersedes_assessment_id")
+        .or_else(|| event.payload_string("supersedes"));
+    let superseded_by = event.payload_string("superseded_by");
+    let superseded = event.payload_bool("superseded").unwrap_or(false) || superseded_by.is_some();
+
     let rec = AssessmentFindingRecord {
         assessment_id: assessment_id.clone(),
         timestamp: event.source_timestamp.clone(),
@@ -4462,41 +4546,61 @@ fn handle_assessment_observed(projection: &mut IntentProjection, event: &SourceE
         kind: kind.clone(),
         result: result.clone(),
         applicability,
-        evidence_refs: event
-            .payload
-            .get("evidence_refs")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default(),
-        limitations: event
-            .payload
-            .get("limitations")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default(),
+        evidence_refs: normalized_string_vec(&event.payload, "evidence_refs"),
+        limitations: normalized_string_vec(&event.payload, "limitations"),
+        supersedes_assessment_id,
+        superseded,
+        superseded_by,
+        identity_conflict: false,
+        conflict_details: Vec::new(),
         grants_readiness: false, // Independent observations NEVER self-grant readiness.
     };
-    if let Some(existing) = projection
-        .assessments
-        .iter_mut()
-        .find(|a| a.assessment_id == assessment_id)
-    {
+
+    // Exact-identity idempotent match ONLY: every identity & outcome dimension
+    // (assessment_id, subject_sha, criterion, kind, result, applicability, supersession target)
+    // must match before deduplicating/merging retries. Distinct subjects, criteria,
+    // or contradictory verdicts remain isolated so B's receipt can NEVER attach to A's outcome.
+    if let Some(existing) = projection.assessments.iter_mut().find(|a| {
+        a.assessment_id == rec.assessment_id
+            && a.subject_sha == rec.subject_sha
+            && a.criterion == rec.criterion
+            && a.kind == rec.kind
+            && a.result.eq_ignore_ascii_case(&rec.result)
+            && a.applicability == rec.applicability
+            && a.supersedes_assessment_id == rec.supersedes_assessment_id
+    }) {
         for r in rec.evidence_refs {
             if !existing.evidence_refs.contains(&r) {
                 existing.evidence_refs.push(r);
             }
         }
+        existing.evidence_refs.sort();
+        existing.evidence_refs.dedup();
         for l in rec.limitations {
             if !existing.limitations.contains(&l) {
                 existing.limitations.push(l);
             }
         }
+        existing.limitations.sort();
+        existing.limitations.dedup();
+        if rec.timestamp < existing.timestamp {
+            existing.timestamp = rec.timestamp;
+        }
+        existing.superseded |= rec.superseded;
+        if let Some(sb) = rec.superseded_by {
+            match &existing.superseded_by {
+                Some(cur) if sb < *cur => existing.superseded_by = Some(sb),
+                None => existing.superseded_by = Some(sb),
+                _ => {}
+            }
+        }
+        existing.grants_readiness = false;
     } else {
         projection.assessments.push(rec);
-        projection.assessments.sort_by(|a, b| {
-            a.timestamp
-                .cmp(&b.timestamp)
-                .then(a.assessment_id.cmp(&b.assessment_id))
-        });
     }
+
+    reconcile_assessments(projection);
+
     add_activity(
         projection,
         event,
@@ -4506,6 +4610,302 @@ fn handle_assessment_observed(projection: &mut IntentProjection, event: &SourceE
         ),
         true,
     );
+}
+
+/// Deterministically reconcile canonical assessment supersession links, identity/verdict
+/// conflicts, and canonical ordering across arbitrary arrival orders and reloads (#19).
+fn reconcile_assessments(projection: &mut IntentProjection) {
+    // 1. Canonical ordering first so all downstream indexing is arrival-order invariant.
+    for ass in &mut projection.assessments {
+        ass.grants_readiness = false;
+        ass.identity_conflict = false;
+        ass.conflict_details.clear();
+        ass.evidence_refs.sort();
+        ass.evidence_refs.dedup();
+        ass.limitations.sort();
+        ass.limitations.dedup();
+    }
+    projection.assessments.sort_by(|a, b| {
+        a.assessment_id
+            .cmp(&b.assessment_id)
+            .then(a.subject_sha.cmp(&b.subject_sha))
+            .then(a.criterion.cmp(&b.criterion))
+            .then(a.kind.cmp(&b.kind))
+            .then(a.normalized_result().cmp(&b.normalized_result()))
+            .then(a.applicability.as_str().cmp(b.applicability.as_str()))
+            .then(a.supersedes_assessment_id.cmp(&b.supersedes_assessment_id))
+            .then(a.timestamp.cmp(&b.timestamp))
+    });
+
+    let mut conflicts: Vec<AssessmentIdentityConflict> = Vec::new();
+
+    // 2. Resolve canonical supersession links (order-independent across out-of-order replay).
+    let supersession_edges: Vec<(usize, String, String, Option<String>)> = projection
+        .assessments
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, ass)| {
+            ass.supersedes_assessment_id.as_ref().map(|target| {
+                (
+                    idx,
+                    ass.assessment_id.clone(),
+                    target.clone(),
+                    ass.criterion.clone(),
+                )
+            })
+        })
+        .collect();
+
+    for (src_idx, superseder_id, target_id, superseder_criterion) in supersession_edges {
+        if superseder_id == target_id {
+            let detail =
+                format!("assessment_id={superseder_id} attempted invalid self-supersession");
+            let src = &mut projection.assessments[src_idx];
+            src.identity_conflict = true;
+            if !src.conflict_details.contains(&detail) {
+                src.conflict_details.push(detail.clone());
+            }
+            conflicts.push(AssessmentIdentityConflict {
+                assessment_id: superseder_id,
+                kind: AssessmentConflictKind::SelfSupersession,
+                subjects: src.subject_sha.iter().cloned().collect(),
+                criteria: src.criterion.iter().cloned().collect(),
+                results: vec![src.normalized_result()],
+                detail,
+            });
+            continue;
+        }
+
+        let target_indices: Vec<usize> = projection
+            .assessments
+            .iter()
+            .enumerate()
+            .filter(|(_, candidate)| candidate.assessment_id == target_id)
+            .map(|(i, _)| i)
+            .collect();
+        let multiple_targets = target_indices.len() > 1;
+        for tidx in target_indices {
+            let target = &mut projection.assessments[tidx];
+            // If target_id itself had a criterion collision, only supersede the matching criterion.
+            if multiple_targets
+                && superseder_criterion.is_some()
+                && target.criterion != superseder_criterion
+            {
+                continue;
+            }
+            target.superseded = true;
+            match &target.superseded_by {
+                Some(cur) if superseder_id < *cur => {
+                    target.superseded_by = Some(superseder_id.clone());
+                }
+                None => {
+                    target.superseded_by = Some(superseder_id.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 3. Detect identity & verdict collisions sharing the same `assessment_id`.
+    let mut by_id: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (idx, ass) in projection.assessments.iter().enumerate() {
+        by_id
+            .entry(ass.assessment_id.clone())
+            .or_default()
+            .push(idx);
+    }
+
+    for (assessment_id, indices) in by_id {
+        if indices.len() <= 1 {
+            continue;
+        }
+        let subjects_set: BTreeSet<String> = indices
+            .iter()
+            .map(|&i| {
+                projection.assessments[i]
+                    .subject_sha
+                    .clone()
+                    .unwrap_or_else(|| "<none>".to_string())
+            })
+            .collect();
+        let criteria_set: BTreeSet<String> = indices
+            .iter()
+            .map(|&i| {
+                projection.assessments[i]
+                    .criterion
+                    .clone()
+                    .unwrap_or_else(|| "<none>".to_string())
+            })
+            .collect();
+        let results_set: BTreeSet<String> = indices
+            .iter()
+            .map(|&i| projection.assessments[i].normalized_result())
+            .collect();
+        let subjects: Vec<String> = subjects_set.into_iter().collect();
+        let criteria: Vec<String> = criteria_set.into_iter().collect();
+        let results: Vec<String> = results_set.into_iter().collect();
+
+        if subjects.len() > 1 {
+            let detail = format!(
+                "assessment_id={assessment_id} reused across distinct subjects [{}] (verdicts: [{}]); receipts kept isolated per subject",
+                subjects.join(", "),
+                results.join(", ")
+            );
+            for &i in &indices {
+                let rec = &mut projection.assessments[i];
+                rec.identity_conflict = true;
+                if !rec.conflict_details.contains(&detail) {
+                    rec.conflict_details.push(detail.clone());
+                }
+            }
+            conflicts.push(AssessmentIdentityConflict {
+                assessment_id: assessment_id.clone(),
+                kind: AssessmentConflictKind::SubjectMismatch,
+                subjects: subjects.clone(),
+                criteria: criteria.clone(),
+                results: results.clone(),
+                detail,
+            });
+        }
+
+        if criteria.len() > 1 {
+            let detail = format!(
+                "assessment_id={assessment_id} reused across distinct criteria [{}] (verdicts: [{}]); receipts kept isolated per criterion",
+                criteria.join(", "),
+                results.join(", ")
+            );
+            for &i in &indices {
+                let rec = &mut projection.assessments[i];
+                rec.identity_conflict = true;
+                if !rec.conflict_details.contains(&detail) {
+                    rec.conflict_details.push(detail.clone());
+                }
+            }
+            conflicts.push(AssessmentIdentityConflict {
+                assessment_id: assessment_id.clone(),
+                kind: AssessmentConflictKind::CriterionMismatch,
+                subjects: subjects.clone(),
+                criteria: criteria.clone(),
+                results: results.clone(),
+                detail,
+            });
+        }
+
+        // Same assessment_id + same (subject_sha, criterion) with contradictory result/applicability/kind.
+        let mut by_scope: BTreeMap<(Option<String>, Option<String>), Vec<usize>> = BTreeMap::new();
+        for &i in &indices {
+            let rec = &projection.assessments[i];
+            by_scope
+                .entry((rec.subject_sha.clone(), rec.criterion.clone()))
+                .or_default()
+                .push(i);
+        }
+        for ((subj, crit), scope_indices) in by_scope {
+            if scope_indices.len() <= 1 {
+                continue;
+            }
+            let scope_results: Vec<String> = scope_indices
+                .iter()
+                .map(|&i| {
+                    format!(
+                        "{}({})",
+                        projection.assessments[i].normalized_result(),
+                        projection.assessments[i].applicability.as_str()
+                    )
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let detail = format!(
+                "assessment_id={assessment_id} recorded contradictory outcomes [{}] on subject={} criterion={} without canonical supersession",
+                scope_results.join(", "),
+                subj.as_deref().unwrap_or("<none>"),
+                crit.as_deref().unwrap_or("<none>")
+            );
+            for &i in &scope_indices {
+                let rec = &mut projection.assessments[i];
+                rec.identity_conflict = true;
+                if !rec.conflict_details.contains(&detail) {
+                    rec.conflict_details.push(detail.clone());
+                }
+            }
+            conflicts.push(AssessmentIdentityConflict {
+                assessment_id: assessment_id.clone(),
+                kind: AssessmentConflictKind::ContradictoryVerdict,
+                subjects: subj.into_iter().collect(),
+                criteria: crit.into_iter().collect(),
+                results: scope_results,
+                detail,
+            });
+        }
+    }
+
+    // 4. Detect contradictory active (non-superseded) verdicts across distinct assessment_ids
+    //    targeting the same (subject_sha, criterion) at Current applicability without supersession.
+    let mut active_by_scope: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for (idx, ass) in projection.assessments.iter().enumerate() {
+        if ass.is_active()
+            && ass.applicability == EvidenceApplicability::Current
+            && let (Some(subj), Some(crit)) = (&ass.subject_sha, &ass.criterion)
+        {
+            active_by_scope
+                .entry((subj.clone(), crit.clone()))
+                .or_default()
+                .push(idx);
+        }
+    }
+    for ((subj, crit), scope_indices) in active_by_scope {
+        let distinct_ids: BTreeSet<String> = scope_indices
+            .iter()
+            .map(|&i| projection.assessments[i].assessment_id.clone())
+            .collect();
+        let distinct_results: BTreeSet<String> = scope_indices
+            .iter()
+            .map(|&i| projection.assessments[i].normalized_result())
+            .collect();
+        if distinct_ids.len() > 1 && distinct_results.len() > 1 {
+            let ids_joined = distinct_ids.into_iter().collect::<Vec<_>>().join("+");
+            let results: Vec<String> = distinct_results.into_iter().collect();
+            let detail = format!(
+                "contradictory active verdicts [{}] for subject={subj} criterion={crit} across assessment_ids=[{ids_joined}] without canonical supersession",
+                results.join(", ")
+            );
+            for &i in &scope_indices {
+                let rec = &mut projection.assessments[i];
+                rec.identity_conflict = true;
+                if !rec.conflict_details.contains(&detail) {
+                    rec.conflict_details.push(detail.clone());
+                }
+            }
+            conflicts.push(AssessmentIdentityConflict {
+                assessment_id: ids_joined,
+                kind: AssessmentConflictKind::ContradictoryVerdict,
+                subjects: vec![subj],
+                criteria: vec![crit],
+                results,
+                detail,
+            });
+        }
+    }
+
+    for ass in &mut projection.assessments {
+        ass.conflict_details.sort();
+        ass.conflict_details.dedup();
+    }
+    conflicts.sort();
+    conflicts.dedup();
+    for conflict in &conflicts {
+        let diag = format!(
+            "assessment identity conflict [{}] ({}): {}",
+            conflict.kind.as_str(),
+            conflict.assessment_id,
+            conflict.detail
+        );
+        if !projection.diagnostics.contains(&diag) {
+            projection.diagnostics.push(diag);
+        }
+    }
+    projection.assessment_conflicts = conflicts;
 }
 
 fn handle_comparison_bound(projection: &mut IntentProjection, event: &SourceEvent) {
@@ -4653,6 +5053,24 @@ fn handle_comparison_citations(projection: &mut IntentProjection, event: &Source
         .get("verdict_completeness")
         .and_then(|v| serde_json::from_value::<ComparisonVerdictCompleteness>(v.clone()).ok());
 
+    if expected_fp.is_none() {
+        let matching_count = projection
+            .comparisons
+            .iter()
+            .filter(|c| c.comparison_id == comparison_id)
+            .count();
+        if matching_count > 1 {
+            let diag = format!(
+                "comparison.citations for ambiguous comparison_id={} rejected: {} distinct pair_fingerprints exist and event omitted pair_fingerprint",
+                comparison_id, matching_count
+            );
+            if !projection.diagnostics.contains(&diag) {
+                projection.diagnostics.push(diag);
+            }
+            return;
+        }
+    }
+
     let Some(record) = projection.comparisons.iter_mut().find(|c| {
         c.comparison_id == comparison_id
             && expected_fp
@@ -4714,6 +5132,23 @@ fn attach_comparison_answer_if_present(projection: &mut IntentProjection, event:
         .unwrap_or_default();
     if content.is_empty() {
         return;
+    }
+    if expected_fp.is_none() {
+        let matching_count = projection
+            .comparisons
+            .iter()
+            .filter(|c| c.comparison_id == comparison_id)
+            .count();
+        if matching_count > 1 {
+            let diag = format!(
+                "assistant.message answer for ambiguous comparison_id={} rejected: {} distinct pair_fingerprints exist and event omitted pair_fingerprint",
+                comparison_id, matching_count
+            );
+            if !projection.diagnostics.contains(&diag) {
+                projection.diagnostics.push(diag);
+            }
+            return;
+        }
     }
     if let Some(record) = projection.comparisons.iter_mut().find(|c| {
         c.comparison_id == comparison_id
@@ -4781,6 +5216,13 @@ fn handle_observation_publication_event(
         .and_then(Value::as_u64)
         .map(|v| v as u32)
         .unwrap_or(3);
+    let incoming_repo_id = event
+        .payload_string("repo_id")
+        .or_else(|| projection.repo_id.clone());
+    let incoming_tree_sha = event.payload_string("tree_sha");
+    let incoming_observed_at = event
+        .payload_string("observed_at")
+        .unwrap_or_else(|| event.source_timestamp.clone());
     let mut evidence_refs: Vec<String> = event
         .payload
         .get("evidence_refs")
@@ -4793,50 +5235,77 @@ fn handle_observation_publication_event(
                 .collect()
         })
         .unwrap_or_default();
-    if let Some(existing) = &projection.observation_publication
-        && existing.obligation_id == obligation_id
-        && existing.commit_sha == commit_sha
-    {
-        // Merge distinct evidence refs deterministically across out-of-order/reload delivery.
-        for r in &existing.evidence_refs {
-            if !evidence_refs.contains(r) {
-                evidence_refs.push(r.clone());
+    evidence_refs.sort();
+    evidence_refs.dedup();
+    if let Some(existing) = &projection.observation_publication {
+        let compatible_repo = match (&existing.repo_id, &incoming_repo_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        let compatible_tree = match (&existing.tree_sha, &incoming_tree_sha) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
+        if existing.obligation_id == obligation_id
+            && existing.commit_sha == commit_sha
+            && compatible_repo
+            && compatible_tree
+        {
+            // Merge distinct evidence refs deterministically across out-of-order/reload delivery.
+            for r in &existing.evidence_refs {
+                if !evidence_refs.contains(r) {
+                    evidence_refs.push(r.clone());
+                }
             }
-        }
-        // Do not regress a verified/recovered receipt back to an earlier pending/unknown state
-        // when events arrive out of order.
-        if existing.disposition.is_verified()
+            evidence_refs.sort();
+            evidence_refs.dedup();
+            // Do not regress a verified/recovered receipt back to an earlier pending/unknown state
+            // when events arrive out of order.
+            if existing.disposition.is_verified()
+                && existing.readback_verified
+                && (!effective_disposition.is_verified() || !readback_verified)
+            {
+                let mut preserved = existing.clone();
+                preserved.evidence_refs = evidence_refs;
+                projection.observation_publication = Some(preserved);
+                add_activity(
+                    projection,
+                    event,
+                    "Observation publication event (out-of-order; preserved verified receipt)",
+                    false,
+                );
+                return;
+            }
+            if existing.attempt_count > attempt_count
+                && existing.disposition.precedence_rank() >= effective_disposition.precedence_rank()
+            {
+                let mut preserved = existing.clone();
+                preserved.evidence_refs = evidence_refs;
+                projection.observation_publication = Some(preserved);
+                return;
+            }
+        } else if existing.disposition.is_verified()
             && existing.readback_verified
             && (!effective_disposition.is_verified() || !readback_verified)
+            && is_strictly_newer(&existing.observed_at, &incoming_observed_at)
         {
-            let mut preserved = existing.clone();
-            preserved.evidence_refs = evidence_refs;
-            projection.observation_publication = Some(preserved);
+            // Out-of-order older unverified observation event for a different obligation/commit
+            // must not overwrite a newer verified receipt or mix evidence refs across subjects.
             add_activity(
                 projection,
                 event,
-                "Observation publication event (out-of-order; preserved verified receipt)",
+                "Observation publication event (older out-of-order obligation; preserved newer verified receipt)",
                 false,
             );
-            return;
-        }
-        if existing.attempt_count > attempt_count
-            && existing.disposition.precedence_rank() >= effective_disposition.precedence_rank()
-        {
-            let mut preserved = existing.clone();
-            preserved.evidence_refs = evidence_refs;
-            projection.observation_publication = Some(preserved);
             return;
         }
     }
 
     let state = ObservationPublicationState {
         obligation_id,
-        repo_id: event
-            .payload_string("repo_id")
-            .or_else(|| projection.repo_id.clone()),
+        repo_id: incoming_repo_id,
         commit_sha,
-        tree_sha: event.payload_string("tree_sha"),
+        tree_sha: incoming_tree_sha,
         predecessor_sha: event.payload_string("predecessor_sha"),
         disposition: effective_disposition,
         coverage,
@@ -4845,9 +5314,7 @@ fn handle_observation_publication_event(
         max_attempts,
         evidence_refs,
         reason_code: event.payload_string("reason_code"),
-        observed_at: event
-            .payload_string("observed_at")
-            .unwrap_or_else(|| event.source_timestamp.clone()),
+        observed_at: incoming_observed_at,
     };
 
     let activity_label = format!(

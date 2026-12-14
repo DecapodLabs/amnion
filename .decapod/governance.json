@@ -1,22 +1,43 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "9405a16dc1a3c6cd7d544022ab967a7cd98f026b"
+    "accepted_commit": "1e153dce2664f6a4854833f09f1856237864f9de"
   },
   "change": {
-    "id": "change_01M9SZBR5ZJZD64QF6RMQFJG1V",
-    "base_commit": "9405a16dc1a3c6cd7d544022ab967a7cd98f026b",
+    "id": "change_01M9T93ADY4WE8VYB8RMWG9YYV",
+    "base_commit": "1e153dce2664f6a4854833f09f1856237864f9de",
     "target_base": "origin/main"
+  },
+  "claims": {
+    "claim-amnion-19-assessment-identity": {
+      "statement": "Replaying assessment.observed preserves per-subject and per-criterion receipt isolation across forward, reversed, and reloaded streams, honors canonical supersession, keeps silent abstentions visible as unresolved and distinct from observed failures with grants_readiness=false, and isolates adjacent context.renewed, comparison.citations, and observation.publication.* reducers.",
+      "falsifier": "Any test in tests/evidence_completion_19.rs fails, subject B's receipt attaches to subject A's outcome, an abstention without limitation is omitted or classified as an observed failure, grants_readiness becomes true, or decapod validate reports fail>0.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/evidence_completion_19.rs"
+      ]
+    }
   },
   "checkpoints": [
     {
-      "id": "ckpt-amnion-19-evidence",
-      "summary": "Add evidence-first completion summary, quiet progress classification, and progressive monochrome drilldown (#19)",
-      "input_digest": "sha256:177bfa5b9d46932faa60de7e1dfd21f4b71aece6361d7a5e5579884af7b9e8dd"
+      "id": "ckpt-amnion-19-assessment-identity",
+      "summary": "Preserve assessment identity/supersession/abstention visibility through replay and isolate adjacent reducers (#19)",
+      "input_digest": "sha256:19fbd25a66ad67baa83a43814423bb2688924f9747a7727fbee9b75e47366d07",
+      "proof_refs": [
+        "tests/evidence_completion_19.rs"
+      ]
+    },
+    {
+      "id": "ckpt-amnion-19-spec-reviews",
+      "summary": "Bind current-content spec reviews for canonical publication specs (#19)",
+      "input_digest": "sha256:dd8aa62a3d8179f97f8eaff3e585384b9397c2868df0a67c6d325b44e4ea7fc3",
+      "proof_refs": [
+        "tests/evidence_completion_19.rs"
+      ]
     }
   ],
   "intents": {
-    "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V": {
+    "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -26,14 +47,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
+      "id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
-      "refined_intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
+      "raw_intent": "Resolve amnion#19 assessment identity replay and abstention visibility regression",
+      "refined_intent": "Resolve amnion#19 assessment identity replay and abstention visibility regression",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -46,7 +67,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
+      "intent": "Resolve amnion#19 assessment identity replay and abstention visibility regression",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -56,89 +77,141 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented EvidenceCompletionSummary projection and anti-overclaim invariants for progress, context renewal, and assessments (#19).",
-          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
-          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
-          "spec_material_hash": "419b9a9e8bb52b552686923fa1fb6ebab69f799dc19e593dabf9692d03c966dd"
+          "reason": "Documented cross-subject/cross-revision assessment replay isolation, canonical supersession, and adjacent reducer hardening",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "a7583d1bc89517fa4e2ae845fc40ddc9910ecb46ece71430e88e530695674aa5"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented progress.observed, context.renewed, assessment.observed, EvidenceCompletionSummary, and Quiet/Summary/Detailed monochrome UI cues (#19).",
-          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
-          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
-          "spec_material_hash": "58c5e66f2d301650f340f26afe10c172d830484f7abbf5c9e206feb3bd34b6b1"
+          "reason": "Documented AssessmentIdentityConflict, AssessmentFindingRecord supersession/conflict fields, EvidenceCompletionSummary unresolved_abstentions/assessment_conflicts, and UI rendering",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
+          "spec_material_hash": "3808b37698701b478234f9a045126387f07ed43c64d549b7fe6eb67441e8a931"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Foreground CLI/TUI runtime and deployment topology are unchanged by additive evidence-first summary projections.",
-          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
-          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
+          "reason": "Foreground execution, SLOs, and incident response boundaries are unchanged by projection-only replay identity hardening",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented grants_readiness=false and proves_correctness=false anti-overclaim invariants (#19).",
-          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
-          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
+          "reason": "Existing threat model already enforces grants_readiness=false and authority boundaries; verified accurate",
+          "reviewed_code_fingerprint": "7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65",
+          "reviewed_diff_fingerprint": "911fb57c13e62e5cd640eeafb10b8d35c2eb45b979feeb150e02ebacb89dfa63",
           "spec_material_hash": "ccfd6f0c63c72b02db5f9e039c1eea97bbc5fd51e3bc2bc949f6f34e87db82d0"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
+      "title": "Resolve amnion#19 assessment identity replay and abstention visibility regression",
       "todo_ids": [
-        "bugs_01m9sza4pnxvsrds"
+        "code_01m9t92d5a7hqv8n"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797242074Z"
+      "updated_at": "1797252698Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:e511135cf074e071867b0c4d2e3c174d05fc882f6e41f3dd2740a7024be70aa2",
-      "checks": [],
+      "artifact_hash": "sha256:49eb6128cea6ef91ce3233c07f90f5329a33fc6abdd857f7300550685dfcaf80",
+      "checks": [
+        {
+          "name": "cargo-test-evidence-completion-19",
+          "status": "passed"
+        }
+      ],
       "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
+            "intent_id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
+            "intent_id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
             "kind": "refined",
             "sequence": 3
+          },
+          {
+            "detail": "trajectory:branch_01M9T93AMGEHD840F6DV46NFER",
+            "event_id": "event:4",
+            "intent_id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
+            "kind": "trajectory_step_recorded",
+            "sequence": 4
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 3,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
-        "trajectories": {}
+        "trajectories": {
+          "branch_01M9T93AMGEHD840F6DV46NFER": {
+            "evidence_only": true,
+            "id": "branch_01M9T93AMGEHD840F6DV46NFER",
+            "intent_id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
+            "steps": [
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:4",
+                "observations": [
+                  "src/events.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "tests/evidence_completion_19.rs",
+                  "src/events.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "tests/evidence_completion_19.rs"
+                ],
+                "proof_refs": [
+                  "cargo-test-evidence-completion-19"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 4,
+                "validation_findings": []
+              }
+            ]
+          }
+        }
       },
       "declared_commands": [],
       "destination": "pull request",
       "evidence": [],
-      "inspected_files": [],
-      "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
-      "modified_files": [],
+      "inspected_files": [
+        "src/events.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "tests/evidence_completion_19.rs"
+      ],
+      "intent_id": "intent:change_01M9T93ADY4WE8VYB8RMWG9YYV",
+      "modified_files": [
+        "src/events.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "tests/evidence_completion_19.rs"
+      ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9SZBRCE18R91N1TD1PF4V6D",
+      "run_id": "branch_01M9T93AMGEHD840F6DV46NFER",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01m9sza4pnxvsrds",
+      "task_id": "code_01m9t92d5a7hqv8n",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

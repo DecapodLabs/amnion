@@ -42,6 +42,7 @@ flowchart LR
 - **Stale or unreachable sources:** Mitigated by explicit `SourceFreshness::{Fresh, Stale, Unavailable}` surfacing and never fabricating healthy status.
 - **Terminal escape injection:** Mitigated by sanitizing all untrusted strings in `src/ui.rs`.
 - **Conflating observation publication or visual captures with proof readiness (#19):** Mitigated by projecting `ObservationPublicationState` and `EvidenceCompletionSummary` (`progress.observed`, `context.renewed`, `assessment.observed`) separately from authoritative Decapod proof (`src/projection.rs`), enforcing `readback_verified`, `grants_readiness = false`, `proves_correctness = false`, and monotonic out-of-order reconciliation without mutating `proof_state`, `pr_ready`, or `attention`.
+- **Cross-subject, cross-revision, and silent-abstention evidence contamination on replay (#19):** Mitigated in `src/projection.rs` (`handle_assessment_observed`, `reconcile_assessments`, `handle_context_renewed`, `handle_comparison_citations`, `attach_comparison_answer_if_present`, `handle_observation_publication_event`) by matching assessment deduplication only on exact `(assessment_id, subject_sha, criterion, kind, result, applicability, supersedes_assessment_id)`, honoring order-independent canonical supersession (`supersedes_assessment_id`/`supersedes`), surfacing typed `AssessmentIdentityConflict` (`SubjectMismatch`, `CriterionMismatch`, `ContradictoryVerdict`, `SelfSupersession`) without ever attaching subject B's receipt to subject A's outcome, preserving silent abstentions (`result = "abstained"`) in `unresolved_abstentions` and `exclusions_and_limitations` distinctly from observed failures, keying `context.renewed` by `(renewal_id, custody_task_id, accepted_base_sha, worktree_head_sha)`, and rejecting ambiguous `comparison.citations` when multiple `pair_fingerprint`s share a `comparison_id` without specifying `pair_fingerprint`.
 - **Context drift and citation ambiguity during comparison turns (#18):** Mitigated by snapshotting ordered `ComparisonContext` pairs (`pair_fingerprint`) at send time (`App::submit_comparison_question`, `Reducer` `comparison.bound`/`comparison.citations`), clamping completeness on missing/truncated/superseded/unresolved inputs, and saving/restoring `SavedWorkFocus` on citation follow/return without mutating governed work.
 
 <!-- decapod:declared-capabilities:start -->
@@ -67,7 +68,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2`
+- Repository signal fingerprint: `7cf5e9a45214f46dfff730f2241767ad086997c34eb2138f75db3cf2b2091d65`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
