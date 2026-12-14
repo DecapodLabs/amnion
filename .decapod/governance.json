@@ -1,27 +1,22 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "f96f5a73661853b8891474c6b3d81c63c2e4c08f"
+    "accepted_commit": "9405a16dc1a3c6cd7d544022ab967a7cd98f026b"
   },
   "change": {
-    "id": "change_01M9SXX38SXAAQ8QWH20AJAG73",
-    "base_commit": "f96f5a73661853b8891474c6b3d81c63c2e4c08f",
+    "id": "change_01M9SZBR5ZJZD64QF6RMQFJG1V",
+    "base_commit": "9405a16dc1a3c6cd7d544022ab967a7cd98f026b",
     "target_base": "origin/main"
   },
   "checkpoints": [
     {
-      "id": "ckpt-amnion-18",
-      "summary": "Bind paired comparison questions and side-bound revision citations with focus-preserving navigation (#18)",
-      "input_digest": "sha256:d2cb806581436c8d5fe6244d44822adfd09da554a1b0386ec9efe1f4875eb73c"
-    },
-    {
-      "id": "ckpt-amnion-18-git-path",
-      "summary": "Resolve git executable in minimal-PATH environments for comparison_citations_18 test",
-      "input_digest": "sha256:771ed09b8271086a98f611a5b07a89dfcf67eeb4a4ed91b77535708099ff0ccd"
+      "id": "ckpt-amnion-19-evidence",
+      "summary": "Add evidence-first completion summary, quiet progress classification, and progressive monochrome drilldown (#19)",
+      "input_digest": "sha256:177bfa5b9d46932faa60de7e1dfd21f4b71aece6361d7a5e5579884af7b9e8dd"
     }
   ],
   "intents": {
-    "intent:change_01M9SXX38SXAAQ8QWH20AJAG73": {
+    "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -31,14 +26,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9SXX38SXAAQ8QWH20AJAG73",
+      "id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Keep comparison questions and citations attached to the two revisions asked about (#18)",
-      "refined_intent": "Keep comparison questions and citations attached to the two revisions asked about (#18)",
+      "raw_intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
+      "refined_intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -51,7 +46,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Keep comparison questions and citations attached to the two revisions asked about (#18)",
+      "intent": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -61,64 +56,64 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
-          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
-          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
-          "spec_material_hash": "a31b13463a859f73b995aa09c60256e22e73cc901986e4a24118877cbc322277"
+          "reason": "Documented EvidenceCompletionSummary projection and anti-overclaim invariants for progress, context renewal, and assessments (#19).",
+          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
+          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
+          "spec_material_hash": "419b9a9e8bb52b552686923fa1fb6ebab69f799dc19e593dabf9692d03c966dd"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
-          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
-          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
-          "spec_material_hash": "1d2c066dea1c7c74bcb0123cc3c20ab97c2d5c1e642bd2a7dee1d7d52c438548"
+          "reason": "Documented progress.observed, context.renewed, assessment.observed, EvidenceCompletionSummary, and Quiet/Summary/Detailed monochrome UI cues (#19).",
+          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
+          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
+          "spec_material_hash": "58c5e66f2d301650f340f26afe10c172d830484f7abbf5c9e206feb3bd34b6b1"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Rebound after minimal-PATH git helper fix; operational runbooks unchanged.",
-          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
-          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
+          "reason": "Foreground CLI/TUI runtime and deployment topology are unchanged by additive evidence-first summary projections.",
+          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
+          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Rebound after minimal-PATH git helper fix in comparison_citations_18 test.",
-          "reviewed_code_fingerprint": "2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396",
-          "reviewed_diff_fingerprint": "bda5a7f38b8405eaed488625cec0ec72be9b43ba77ba13bf6d389d086a4767ef",
-          "spec_material_hash": "20b1674b696307da7924313cf0035cdee4779b3a1bb118f1c170a81eb65479c5"
+          "reason": "Documented grants_readiness=false and proves_correctness=false anti-overclaim invariants (#19).",
+          "reviewed_code_fingerprint": "8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2",
+          "reviewed_diff_fingerprint": "ca5830c7943fb92a2c13224050977add1c18d410b4f3d13248cee148263edfb2",
+          "spec_material_hash": "ccfd6f0c63c72b02db5f9e039c1eea97bbc5fd51e3bc2bc949f6f34e87db82d0"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Keep comparison questions and citations attached to the two revisions asked about (#18)",
+      "title": "Evidence-first completion summary and quiet progress drilldown for governed intents (#19)",
       "todo_ids": [
-        "bugs_01m9sxvzv9f5qjsm"
+        "bugs_01m9sza4pnxvsrds"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797241389Z"
+      "updated_at": "1797242074Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:48339a776568313d96e9526f95a5a1d4a19baf74425bf9d44079e8af5ac5c3c5",
+      "artifact_hash": "sha256:e511135cf074e071867b0c4d2e3c174d05fc882f6e41f3dd2740a7024be70aa2",
       "checks": [],
       "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9SXX38SXAAQ8QWH20AJAG73",
+            "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9SXX38SXAAQ8QWH20AJAG73",
+            "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
             "kind": "refined",
             "sequence": 3
           }
@@ -132,7 +127,7 @@
       "destination": "pull request",
       "evidence": [],
       "inspected_files": [],
-      "intent_id": "intent:change_01M9SXX38SXAAQ8QWH20AJAG73",
+      "intent_id": "intent:change_01M9SZBR5ZJZD64QF6RMQFJG1V",
       "modified_files": [],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -140,10 +135,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9SXX3D8H93VMY1G39AQF3JH",
+      "run_id": "branch_01M9SZBRCE18R91N1TD1PF4V6D",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01m9sxvzv9f5qjsm",
+      "task_id": "bugs_01m9sza4pnxvsrds",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

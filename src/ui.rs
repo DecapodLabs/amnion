@@ -624,6 +624,27 @@ fn build_summary_tab(
     }
 
     let prov = projection.provenance();
+    let completion = projection.evidence_completion_summary();
+    lines.push(Line::from(format!(
+        "Activity: {} {}   Applicability: {} {}",
+        completion.activity_class.text_badge(),
+        completion.activity_class.label(),
+        completion.proof_applicability.text_badge(),
+        completion.proof_applicability.as_str(),
+    )));
+    if let Some(ref next) = completion.next_action {
+        lines.push(Line::from(format!("Next Action: {}", sanitize(next))));
+    }
+    if !completion.exclusions_and_limitations.is_empty() {
+        let max_lim = match app.verbosity {
+            Verbosity::Quiet => 2,
+            Verbosity::Summary => 4,
+            Verbosity::Detailed | Verbosity::Debug => 12,
+        };
+        for lim in completion.exclusions_and_limitations.iter().take(max_lim) {
+            lines.push(Line::from(format!("  ! Limitation: {}", sanitize(lim))));
+        }
+    }
     if app.verbosity != Verbosity::Quiet || app.detail_open {
         lines.push(Line::from(format!(
             "Provenance: repo={} session={} intent={} candidate={} rev={} receipt={}",
@@ -646,6 +667,68 @@ fn build_summary_tab(
             ),
             sanitize(projection.custody.work_unit_id.as_deref().unwrap_or("-")),
         )));
+        if !completion.material_changes.is_empty() {
+            let max_chg = if matches!(app.verbosity, Verbosity::Detailed | Verbosity::Debug) {
+                12
+            } else {
+                4
+            };
+            let joined: Vec<String> = completion
+                .material_changes
+                .iter()
+                .take(max_chg)
+                .map(|c| sanitize(c))
+                .collect();
+            lines.push(Line::from(format!(
+                "Material Changes: {}",
+                joined.join(", ")
+            )));
+        }
+        if !completion.observed_facts.is_empty() {
+            let max_obs = if matches!(app.verbosity, Verbosity::Detailed | Verbosity::Debug) {
+                12
+            } else {
+                4
+            };
+            lines.push(Line::from("Observed Progress:"));
+            for fact in completion.observed_facts.iter().take(max_obs) {
+                lines.push(Line::from(format!("  - {}", sanitize(fact))));
+            }
+        }
+        if !completion.visual_functional_refs.is_empty() {
+            lines.push(Line::from(
+                "Visual/Functional Observations (non-authoritative; does not prove correctness):",
+            ));
+            for vf in completion.visual_functional_refs.iter().take(6) {
+                lines.push(Line::from(format!(
+                    "  * {} {} — {}",
+                    vf.applicability.text_badge(),
+                    sanitize(&vf.reference),
+                    sanitize(&vf.observation),
+                )));
+            }
+        }
+    }
+    if matches!(app.verbosity, Verbosity::Detailed | Verbosity::Debug) {
+        if !completion.applicable_proof_refs.is_empty() {
+            lines.push(Line::from(format!(
+                "Evidence Refs ({}): {}",
+                completion.applicable_proof_refs.len(),
+                completion
+                    .applicable_proof_refs
+                    .iter()
+                    .take(10)
+                    .map(|r| sanitize(r))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if !completion.failed_rejected_retested.is_empty() {
+            lines.push(Line::from("Failed / Rejected / Retested Findings:"));
+            for finding in completion.failed_rejected_retested.iter().take(10) {
+                lines.push(Line::from(format!("  ! {}", sanitize(finding))));
+            }
+        }
     }
 
     if !projection.external_blockers.is_empty() {

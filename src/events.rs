@@ -1129,6 +1129,275 @@ impl ComparisonTurnRecord {
     }
 }
 
+/// Observational progress kind surfaced by Pincher (#19 / pincher#33).
+/// Explicitly observational: never authoritative phases or mandatory linear steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressObservationKind {
+    RiskFirstExperiment,
+    Implementation,
+    ObservedCheck,
+    CorrectiveIteration,
+    ContextRenewal,
+    ProofPending,
+    TerminalBlocker,
+    VerifiedResult,
+}
+
+impl ProgressObservationKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RiskFirstExperiment => "risk_first_experiment",
+            Self::Implementation => "implementation",
+            Self::ObservedCheck => "observed_check",
+            Self::CorrectiveIteration => "corrective_iteration",
+            Self::ContextRenewal => "context_renewal",
+            Self::ProofPending => "proof_pending",
+            Self::TerminalBlocker => "terminal_blocker",
+            Self::VerifiedResult => "verified_result",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::RiskFirstExperiment => "[PROG:EXP]",
+            Self::Implementation => "[PROG:IMPL]",
+            Self::ObservedCheck => "[PROG:CHK]",
+            Self::CorrectiveIteration => "[PROG:FIX]",
+            Self::ContextRenewal => "[PROG:REN]",
+            Self::ProofPending => "[PROG:PND]",
+            Self::TerminalBlocker => "[PROG:BLK]",
+            Self::VerifiedResult => "[PROG:VER]",
+        }
+    }
+}
+
+/// Qualified progress delta distinguishing real progress from unchanged retries (#19 / pincher#33).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressDeltaKind {
+    NewVerifiedFact,
+    CriterionClosed,
+    AuthorizedDecisionRevised,
+    ConcreteNewBlocker,
+    NoProgressUnchangedRetry,
+}
+
+impl ProgressDeltaKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NewVerifiedFact => "new_verified_fact",
+            Self::CriterionClosed => "criterion_closed",
+            Self::AuthorizedDecisionRevised => "authorized_decision_revised",
+            Self::ConcreteNewBlocker => "concrete_new_blocker",
+            Self::NoProgressUnchangedRetry => "no_progress_unchanged_retry",
+        }
+    }
+}
+
+/// Strict applicability classification keeping unknown, stale, unsupported,
+/// missing, unavailable, historic, and current evidence distinct (#19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceApplicability {
+    Current,
+    Historic,
+    Stale,
+    Missing,
+    Unsupported,
+    Unavailable,
+    #[default]
+    Unknown,
+}
+
+impl EvidenceApplicability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Historic => "historic",
+            Self::Stale => "stale",
+            Self::Missing => "missing",
+            Self::Unsupported => "unsupported",
+            Self::Unavailable => "unavailable",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Current => "[APPL:CUR]",
+            Self::Historic => "[APPL:HIST]",
+            Self::Stale => "[APPL:STALE]",
+            Self::Missing => "[APPL:MISS]",
+            Self::Unsupported => "[APPL:UNSUP]",
+            Self::Unavailable => "[APPL:UNAV]",
+            Self::Unknown => "[APPL:UNK]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "current" => Self::Current,
+            "historic" | "historical" => Self::Historic,
+            "stale" => Self::Stale,
+            "missing" => Self::Missing,
+            "unsupported" => Self::Unsupported,
+            "unavailable" => Self::Unavailable,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// Quiet activity classification distinguishing autonomous work, retry,
+/// pending proof, genuine external prerequisites, and verified completion (#19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuietActivityClass {
+    AutonomousActivity,
+    CorrectionRetry,
+    VerificationPending,
+    ExternalPrerequisite,
+    VerifiedCompletion,
+    InterruptedResumed,
+    #[default]
+    EmptyHistory,
+}
+
+impl QuietActivityClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AutonomousActivity => "autonomous_activity",
+            Self::CorrectionRetry => "correction_retry",
+            Self::VerificationPending => "verification_pending",
+            Self::ExternalPrerequisite => "external_prerequisite",
+            Self::VerifiedCompletion => "verified_completion",
+            Self::InterruptedResumed => "interrupted_resumed",
+            Self::EmptyHistory => "empty_history",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AutonomousActivity => "Normal autonomous activity (quiet)",
+            Self::CorrectionRetry => "Autonomous correction / retry",
+            Self::VerificationPending => "Verification pending",
+            Self::ExternalPrerequisite => "External prerequisite needed",
+            Self::VerifiedCompletion => "Verified completion",
+            Self::InterruptedResumed => "Interrupted / resumed from canonical custody",
+            Self::EmptyHistory => "Empty history (no observations yet)",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::AutonomousActivity => "[ACT:AUTO]",
+            Self::CorrectionRetry => "[ACT:RETRY]",
+            Self::VerificationPending => "[ACT:PEND]",
+            Self::ExternalPrerequisite => "[ACT:EXT]",
+            Self::VerifiedCompletion => "[ACT:DONE]",
+            Self::InterruptedResumed => "[ACT:RESUMED]",
+            Self::EmptyHistory => "[ACT:EMPTY]",
+        }
+    }
+}
+
+/// Typed progress observation emitted by Pincher (`progress.observed`, #19 / pincher#33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressObservationRecord {
+    pub event_id: String,
+    pub timestamp: String,
+    pub kind: ProgressObservationKind,
+    pub delta: ProgressDeltaKind,
+    #[serde(default)]
+    pub attempt: u32,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_sha: Option<String>,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+    /// Observational records NEVER grant readiness.
+    #[serde(default)]
+    pub grants_readiness: bool,
+}
+
+/// Bounded context renewal record emitted on interruption/resume (`context.renewed`, #19 / pincher#33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContextRenewalRecord {
+    pub renewal_id: String,
+    pub timestamp: String,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custody_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_base_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_head_sha: Option<String>,
+    #[serde(default)]
+    pub path_scope: Vec<String>,
+    #[serde(default)]
+    pub outstanding_criteria: Vec<String>,
+    #[serde(default)]
+    pub verified_evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub skipped_completed_effects: usize,
+    #[serde(default)]
+    pub stale_context_rejected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_reason: Option<String>,
+}
+
+/// Typed finding from an independently observed check, assessment, or
+/// visual/functional artifact (`assessment.observed`, #19 / pincher#33).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssessmentFindingRecord {
+    pub assessment_id: String,
+    pub timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub criterion: Option<String>,
+    pub kind: String,
+    pub result: String,
+    #[serde(default)]
+    pub applicability: EvidenceApplicability,
+    #[serde(default)]
+    pub evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub limitations: Vec<String>,
+    /// Assessments/screenshots NEVER self-grant readiness or prove correctness.
+    #[serde(default)]
+    pub grants_readiness: bool,
+}
+
+/// Accessible non-authoritative visual or functional observation reference (#19).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisualFunctionalObservation {
+    pub reference: String,
+    pub observation: String,
+    pub applicability: EvidenceApplicability,
+    /// Explicitly false: a screenshot or visual ref never proves correctness.
+    pub proves_correctness: bool,
+}
+
+/// Intent-scoped evidence-first completion summary derived purely from
+/// reconciled facts (#19). Never fabricates scores, percentages, or green verdicts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EvidenceCompletionSummary {
+    pub intent_id: String,
+    pub original_outcome: Option<String>,
+    pub activity_class: QuietActivityClass,
+    pub proof_applicability: EvidenceApplicability,
+    pub material_changes: Vec<String>,
+    pub observed_facts: Vec<String>,
+    pub applicable_proof_refs: Vec<String>,
+    pub exclusions_and_limitations: Vec<String>,
+    pub failed_rejected_retested: Vec<String>,
+    pub visual_functional_refs: Vec<VisualFunctionalObservation>,
+    pub next_action: Option<String>,
+}
+
 pub fn contains_sensitive_material(text: &str) -> bool {
     let lower = text.to_lowercase();
     let markers = [

@@ -38,6 +38,7 @@ Amnion is the calm, projection-first human interaction layer for session-native,
 - [x] `amnion --fixture --json` and `amnion --json` reconcile projections truthfully without fabricating readiness.
 - [x] `decapod validate` passes cleanly on the workbranch candidate.
 - [x] Paired comparison questions and side-bound revision citations (`#18`, coordinated with `pincher#30`): `ComparisonContext` (`comparison.context.v1`), `ComparisonSubjectRef`, `ComparisonCitation`, and `ComparisonTurnRecord` (`src/events.rs`, `src/actions.rs`, `src/projection.rs`, `src/app.rs`, `src/ui.rs`) bind read-only comparison questions to ordered `Before`/`After` revisions with order-sensitive `pair_fingerprint`, clamp partial/missing/truncated/superseded verdicts so partial input never claims `Complete`, preserve in-flight replies across focus switches and new revisions, support keyboard-only citation navigation (`[`/`]`/`g`/`Backspace`) with `SavedWorkFocus` return, and keep inquiries strictly read-only (`tests/comparison_citations_18.rs`).
+- [x] Evidence-first completion and quiet progress for governed intents (`#19`, coordinated with `pincher#33`): `EvidenceCompletionSummary` (`IntentProjection::evidence_completion_summary` in `src/projection.rs`), `ProgressObservationRecord`, `ContextRenewalRecord`, `AssessmentFindingRecord`, `EvidenceApplicability`, `QuietActivityClass`, and `VisualFunctionalObservation` (`src/events.rs`, `src/ui.rs`) project reconciled outcomes, material changes, observed progress, context renewals, failed/rejected/retested findings, non-authoritative visual/functional references (`proves_correctness = false`), exclusions/limitations, and progressive `Quiet`/`Summary`/`Detailed` monochrome drilldown across all 7 required deterministic fixtures (`tests/evidence_completion_19.rs`).
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -53,15 +54,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 21 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (6)
-- Core modules: 11 | Workflows: 1 | Integration targets: 6
+- Tracked significant codebase files: 22 across `.github/` (1), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (11), `tests/` (7)
+- Core modules: 11 | Workflows: 1 | Integration targets: 7
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2aed4bfdab0d3567dfbceb53ccdeca9cc683b6795ceb137784c73b9915dc1396`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (6 files)
+- Repository signal fingerprint: `8cfb82fecb013f2d6b76525bc54e4682d69b5aefa9a67b0c50be7c66fcdd1ce2`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (11 files), `tests/` (7 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

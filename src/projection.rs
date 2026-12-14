@@ -3,10 +3,13 @@ use crate::actions::{
     ReceiptAckOutcome,
 };
 use crate::events::{
-    ComparisonCitation, ComparisonContext, ComparisonTurnRecord, ComparisonVerdictCompleteness,
-    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
-    ProviderErrorDisposition, ProviderErrorEvent, RequestMode, RunModelBinding, SelectionContext,
-    SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness, SourceType,
+    AssessmentFindingRecord, ComparisonCitation, ComparisonContext, ComparisonTurnRecord,
+    ComparisonVerdictCompleteness, ContextRenewalRecord, EvidenceApplicability,
+    EvidenceCompletionSummary, ObservationCoverageStatus, ObservationPublicationDisposition,
+    ObservationPublicationState, ProgressDeltaKind, ProgressObservationKind,
+    ProgressObservationRecord, ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass,
+    RequestMode, RunModelBinding, SelectionContext, SelectionEntityKind, SelectionProvenance,
+    SourceEvent, SourceFreshness, SourceType, VisualFunctionalObservation,
     parse_iso8601_unix_seconds, timestamp_is_plausible,
 };
 use serde::{Deserialize, Serialize};
@@ -1466,6 +1469,12 @@ pub struct IntentProjection {
     #[serde(default)]
     pub comparisons: Vec<ComparisonTurnRecord>,
     #[serde(default)]
+    pub progress_observations: Vec<ProgressObservationRecord>,
+    #[serde(default)]
+    pub context_renewals: Vec<ContextRenewalRecord>,
+    #[serde(default)]
+    pub assessments: Vec<AssessmentFindingRecord>,
+    #[serde(default)]
     pub advisories: Vec<AdvisoryNote>,
     #[serde(default)]
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
@@ -1508,6 +1517,9 @@ impl IntentProjection {
             denied_actions: Vec::new(),
             conversation: Vec::new(),
             comparisons: Vec::new(),
+            progress_observations: Vec::new(),
+            context_renewals: Vec::new(),
+            assessments: Vec::new(),
             advisories: Vec::new(),
             ack_outcomes: Vec::new(),
             events: Vec::new(),
@@ -1685,6 +1697,306 @@ impl IntentProjection {
 
     pub fn latest_activity(&self) -> Option<&Activity> {
         self.recent_activity.last()
+    }
+
+    /// Derive a concise, evidence-first completion & quiet-progress summary
+    /// strictly from reconciled facts (#19). Never fabricates scores or readiness.
+    pub fn evidence_completion_summary(&self) -> EvidenceCompletionSummary {
+        let mut material_changes = Vec::new();
+        for f in &self.custody.touched_files {
+            material_changes.push(format!("file:{f}"));
+        }
+        for tr in &self.contract_transitions {
+            material_changes.push(format!(
+                "decision:{} [{}] {}",
+                tr.transition_id, tr.disposition, tr.summary
+            ));
+        }
+
+        let mut observed_facts = Vec::new();
+        for obs in &self.progress_observations {
+            observed_facts.push(format!(
+                "{} ({}) #{} — {}",
+                obs.kind.text_badge(),
+                obs.delta.as_str(),
+                obs.attempt,
+                obs.summary
+            ));
+        }
+        for ren in &self.context_renewals {
+            let stale_tag = if ren.stale_context_rejected {
+                " [STALE-REJECTED]"
+            } else {
+                ""
+            };
+            observed_facts.push(format!(
+                "[PROG:REN] renewal={} reason={} skipped_effects={}{stale_tag}",
+                ren.renewal_id, ren.reason, ren.skipped_completed_effects
+            ));
+        }
+
+        let proof_applicability = match (&self.freshness, self.proof_state, self.authority.clone())
+        {
+            (SourceFreshness::Unavailable { .. }, _, _) => EvidenceApplicability::Unavailable,
+            (_, _, AuthorityState::Unavailable) => EvidenceApplicability::Unavailable,
+            (_, AuthoritativeProofState::VerifiedCurrent, AuthorityState::Confirmed)
+                if !self.proof_stale_vs_head =>
+            {
+                EvidenceApplicability::Current
+            }
+            (_, AuthoritativeProofState::Historical, _) => EvidenceApplicability::Historic,
+            (SourceFreshness::Stale { .. }, _, _) => EvidenceApplicability::Stale,
+            _ if self.proof_stale_vs_head => EvidenceApplicability::Stale,
+            (_, AuthoritativeProofState::Incomplete, AuthorityState::NotProvided)
+                if self.events.is_empty() =>
+            {
+                EvidenceApplicability::Unknown
+            }
+            (
+                _,
+                AuthoritativeProofState::Incomplete | AuthoritativeProofState::ClaimedUnverified,
+                _,
+            ) => EvidenceApplicability::Missing,
+            (_, AuthoritativeProofState::Blocked, _) => EvidenceApplicability::Missing,
+            _ => EvidenceApplicability::Unknown,
+        };
+
+        let mut applicable_proof_refs = Vec::new();
+        if let Some(rcpt) = &self.validation_receipt {
+            applicable_proof_refs.push(format!(
+                "receipt:{} (verified={}, pub_ready={}, revoked={})",
+                rcpt.receipt_id, rcpt.verified, rcpt.publication_ready, rcpt.revoked
+            ));
+        }
+        if let Some(ref r) = self.custody.proof.reference
+            && !applicable_proof_refs.iter().any(|x| x.contains(r))
+        {
+            applicable_proof_refs.push(format!("proof:{r}"));
+        }
+        if let Some(ref r) = self.custody.validation.reference
+            && !applicable_proof_refs.iter().any(|x| x.contains(r))
+        {
+            applicable_proof_refs.push(format!("validation:{r}"));
+        }
+        for obs in &self.progress_observations {
+            for r in &obs.evidence_refs {
+                if !applicable_proof_refs.contains(r) {
+                    applicable_proof_refs.push(r.clone());
+                }
+            }
+        }
+        for ren in &self.context_renewals {
+            for r in &ren.verified_evidence_refs {
+                if !applicable_proof_refs.contains(r) {
+                    applicable_proof_refs.push(r.clone());
+                }
+            }
+        }
+
+        let mut exclusions_and_limitations = Vec::new();
+        if self.authority == AuthorityState::Conflicting
+            || self.status == IntentStatus::Conflicting
+            || self.attention == Attention::SourceConflict
+        {
+            exclusions_and_limitations.push(
+                "Conflicting claims detected between sources; requires reconciliation".to_string(),
+            );
+        }
+        if self.proof_stale_vs_head || proof_applicability == EvidenceApplicability::Stale {
+            exclusions_and_limitations
+                .push("Proof evidence is stale relative to current candidate revision".to_string());
+        }
+        if proof_applicability == EvidenceApplicability::Historic {
+            exclusions_and_limitations
+                .push("Recorded proof is historic and does not cover the current HEAD".to_string());
+        }
+        if proof_applicability == EvidenceApplicability::Missing && !self.events.is_empty() {
+            exclusions_and_limitations
+                .push("Authoritative Decapod proof receipt is missing or incomplete".to_string());
+        }
+        if let Some(obs_pub) = &self.observation_publication
+            && obs_pub.coverage != ObservationCoverageStatus::Complete
+        {
+            exclusions_and_limitations.push(format!(
+                "Observation publication coverage is {} (disposition={})",
+                obs_pub.coverage.as_str(),
+                obs_pub.disposition.as_str()
+            ));
+        }
+        for obs in &self.progress_observations {
+            for lim in &obs.limitations {
+                if !exclusions_and_limitations.contains(lim) {
+                    exclusions_and_limitations.push(lim.clone());
+                }
+            }
+        }
+        for ass in &self.assessments {
+            if matches!(
+                ass.applicability,
+                EvidenceApplicability::Stale
+                    | EvidenceApplicability::Historic
+                    | EvidenceApplicability::Unsupported
+                    | EvidenceApplicability::Missing
+                    | EvidenceApplicability::Unavailable
+            ) {
+                let note = format!(
+                    "Assessment {} ({}) applicability={}",
+                    ass.assessment_id,
+                    ass.result,
+                    ass.applicability.as_str()
+                );
+                if !exclusions_and_limitations.contains(&note) {
+                    exclusions_and_limitations.push(note);
+                }
+            }
+            for lim in &ass.limitations {
+                if !exclusions_and_limitations.contains(lim) {
+                    exclusions_and_limitations.push(lim.clone());
+                }
+            }
+        }
+
+        let mut failed_rejected_retested = Vec::new();
+        for attempt in &self.validation_history {
+            if matches!(
+                attempt.state,
+                EvidenceState::Failed | EvidenceState::Conflicting
+            ) {
+                let id = attempt.validation_id.as_deref().unwrap_or("validation");
+                let detail = attempt
+                    .details
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("failed");
+                failed_rejected_retested
+                    .push(format!("validation:{id} [{:?}] — {detail}", attempt.state));
+            }
+        }
+        for denied in &self.denied_actions {
+            failed_rejected_retested.push(format!(
+                "rejected:{} — {}",
+                denied.tool.as_deref().unwrap_or(&denied.action),
+                denied.reason
+            ));
+        }
+        for ass in &self.assessments {
+            if matches!(
+                ass.result.as_str(),
+                "failed" | "rejected" | "retested" | "inconclusive" | "unsupported"
+            ) {
+                failed_rejected_retested.push(format!(
+                    "assessment:{} [{} {}] {}",
+                    ass.assessment_id,
+                    ass.result,
+                    ass.applicability.text_badge(),
+                    ass.criterion.as_deref().unwrap_or(&ass.kind)
+                ));
+            }
+        }
+
+        let mut visual_functional_refs = Vec::new();
+        for ass in &self.assessments {
+            if matches!(
+                ass.kind.as_str(),
+                "visual_observation" | "functional_observation" | "screenshot" | "ui_capture"
+            ) {
+                let reference = ass
+                    .evidence_refs
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| ass.assessment_id.clone());
+                let observation = ass
+                    .criterion
+                    .clone()
+                    .unwrap_or_else(|| format!("{} ({})", ass.kind, ass.result));
+                visual_functional_refs.push(VisualFunctionalObservation {
+                    reference,
+                    observation,
+                    applicability: ass.applicability,
+                    proves_correctness: false,
+                });
+            }
+        }
+
+        let activity_class = if self.events.is_empty()
+            && self.progress_observations.is_empty()
+            && self.context_renewals.is_empty()
+            && self.assessments.is_empty()
+        {
+            QuietActivityClass::EmptyHistory
+        } else if self.is_verified_delivery() || self.has_authoritative_ready_evidence() {
+            QuietActivityClass::VerifiedCompletion
+        } else if self.has_unresolved_external_blocker()
+            || self.operational_state == OperationalState::ExternalBlocker
+        {
+            QuietActivityClass::ExternalPrerequisite
+        } else if self.status == IntentStatus::Interrupted || !self.context_renewals.is_empty() {
+            QuietActivityClass::InterruptedResumed
+        } else if self.automated_remediation_active
+            || self.operational_state == OperationalState::AutonomousRepair
+            || self
+                .progress_observations
+                .iter()
+                .any(|o| o.kind == ProgressObservationKind::CorrectiveIteration)
+        {
+            QuietActivityClass::CorrectionRetry
+        } else if self.operational_state == OperationalState::AuthoritativePendingProof
+            || self.status == IntentStatus::AuthoritativePendingProof
+            || self.status == IntentStatus::WaitingForEvidence
+        {
+            QuietActivityClass::VerificationPending
+        } else {
+            QuietActivityClass::AutonomousActivity
+        };
+
+        let next_action = match activity_class {
+            QuietActivityClass::ExternalPrerequisite => self
+                .external_blockers
+                .iter()
+                .find(|b| !b.resolved)
+                .map(|b| {
+                    format!(
+                        "Resolve external prerequisite: {} ({})",
+                        b.prerequisite, b.reason
+                    )
+                }),
+            QuietActivityClass::VerifiedCompletion => None,
+            QuietActivityClass::EmptyHistory => {
+                Some("No events observed yet; waiting for Pincher/Decapod observations".to_string())
+            }
+            QuietActivityClass::InterruptedResumed => Some(
+                "Review renewed custody/evidence or resume via Pincher if still paused".to_string(),
+            ),
+            QuietActivityClass::VerificationPending => {
+                Some("Awaiting authoritative Decapod validation/proof readback".to_string())
+            }
+            QuietActivityClass::CorrectionRetry | QuietActivityClass::AutonomousActivity => {
+                if self.authority == AuthorityState::Conflicting {
+                    Some(
+                        "Reconcile conflicting source claims before relying on readiness"
+                            .to_string(),
+                    )
+                } else if self.proof_stale_vs_head {
+                    Some("Re-run authoritative validation on current candidate HEAD".to_string())
+                } else {
+                    None
+                }
+            }
+        };
+
+        EvidenceCompletionSummary {
+            intent_id: self.intent_id.clone(),
+            original_outcome: self.title.clone(),
+            activity_class,
+            proof_applicability,
+            material_changes,
+            observed_facts,
+            applicable_proof_refs,
+            exclusions_and_limitations,
+            failed_rejected_retested,
+            visual_functional_refs,
+            next_action,
+        }
     }
 }
 
@@ -2518,6 +2830,15 @@ impl Reducer {
             }
             "comparison.citations" => {
                 handle_comparison_citations(projection, &event);
+            }
+            "progress.observed" => {
+                handle_progress_observed(projection, &event);
+            }
+            "context.renewed" => {
+                handle_context_renewed(projection, &event);
+            }
+            "assessment.observed" => {
+                handle_assessment_observed(projection, &event);
             }
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
@@ -3979,6 +4300,212 @@ fn handle_validation_result(
         "Validation failed"
     };
     add_activity(projection, event, text, true);
+}
+
+fn handle_progress_observed(projection: &mut IntentProjection, event: &SourceEvent) {
+    let kind = event
+        .payload
+        .get("kind")
+        .and_then(|v| serde_json::from_value::<ProgressObservationKind>(v.clone()).ok())
+        .unwrap_or(ProgressObservationKind::ObservedCheck);
+    let delta = event
+        .payload
+        .get("delta")
+        .and_then(|v| serde_json::from_value::<ProgressDeltaKind>(v.clone()).ok())
+        .unwrap_or(ProgressDeltaKind::NewVerifiedFact);
+    let attempt = event
+        .payload
+        .get("attempt")
+        .and_then(Value::as_u64)
+        .unwrap_or(1) as u32;
+    let summary = event
+        .payload_string("summary")
+        .unwrap_or_else(|| format!("{} ({})", kind.as_str(), delta.as_str()));
+    let candidate_sha = event
+        .payload_string("candidate_sha")
+        .or_else(|| event.candidate_sha.clone());
+    let evidence_refs: Vec<String> = event
+        .payload
+        .get("evidence_refs")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    let limitations: Vec<String> = event
+        .payload
+        .get("limitations")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+
+    let rec = ProgressObservationRecord {
+        event_id: event.event_id.clone(),
+        timestamp: event.source_timestamp.clone(),
+        kind,
+        delta,
+        attempt,
+        summary: summary.clone(),
+        candidate_sha,
+        evidence_refs,
+        limitations,
+        grants_readiness: false, // Observational events NEVER grant readiness.
+    };
+    if !projection
+        .progress_observations
+        .iter()
+        .any(|existing| existing.event_id == rec.event_id)
+    {
+        projection.progress_observations.push(rec);
+        projection.progress_observations.sort_by(|a, b| {
+            a.timestamp
+                .cmp(&b.timestamp)
+                .then(a.event_id.cmp(&b.event_id))
+        });
+    }
+    add_activity(
+        projection,
+        event,
+        &format!("{} {}", kind.text_badge(), summarize_line(&summary, 72)),
+        true,
+    );
+}
+
+fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent) {
+    let renewal_id = event
+        .payload_string("renewal_id")
+        .unwrap_or_else(|| event.event_id.clone());
+    let reason = event
+        .payload_string("reason")
+        .unwrap_or_else(|| "resume".to_string());
+    let rec = ContextRenewalRecord {
+        renewal_id: renewal_id.clone(),
+        timestamp: event.source_timestamp.clone(),
+        reason: reason.clone(),
+        custody_task_id: event.payload_string("custody_task_id"),
+        accepted_base_sha: event.payload_string("accepted_base_sha"),
+        worktree_head_sha: event.payload_string("worktree_head_sha"),
+        path_scope: event
+            .payload
+            .get("path_scope")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        outstanding_criteria: event
+            .payload
+            .get("outstanding_criteria")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        verified_evidence_refs: event
+            .payload
+            .get("verified_evidence_refs")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        skipped_completed_effects: event
+            .payload
+            .get("skipped_completed_effects")
+            .and_then(Value::as_u64)
+            .unwrap_or(0) as usize,
+        stale_context_rejected: event
+            .payload
+            .get("stale_context_rejected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        stale_reason: event.payload_string("stale_reason"),
+    };
+    if let Some(existing) = projection
+        .context_renewals
+        .iter_mut()
+        .find(|r| r.renewal_id == renewal_id)
+    {
+        for ev_ref in rec.verified_evidence_refs {
+            if !existing.verified_evidence_refs.contains(&ev_ref) {
+                existing.verified_evidence_refs.push(ev_ref);
+            }
+        }
+        existing.stale_context_rejected |= rec.stale_context_rejected;
+        if existing.stale_reason.is_none() {
+            existing.stale_reason = rec.stale_reason;
+        }
+    } else {
+        projection.context_renewals.push(rec);
+        projection.context_renewals.sort_by(|a, b| {
+            a.timestamp
+                .cmp(&b.timestamp)
+                .then(a.renewal_id.cmp(&b.renewal_id))
+        });
+    }
+    add_activity(
+        projection,
+        event,
+        &format!("Context renewed ({renewal_id}: {reason})"),
+        true,
+    );
+}
+
+fn handle_assessment_observed(projection: &mut IntentProjection, event: &SourceEvent) {
+    let assessment_id = event
+        .payload_string("assessment_id")
+        .unwrap_or_else(|| event.event_id.clone());
+    let kind = event
+        .payload_string("kind")
+        .unwrap_or_else(|| "independent_check".to_string());
+    let result = event
+        .payload_string("result")
+        .unwrap_or_else(|| "unknown".to_string());
+    let applicability = event
+        .payload_string("applicability")
+        .map(|s| EvidenceApplicability::parse(&s))
+        .unwrap_or(EvidenceApplicability::Unknown);
+    let rec = AssessmentFindingRecord {
+        assessment_id: assessment_id.clone(),
+        timestamp: event.source_timestamp.clone(),
+        subject_sha: event
+            .payload_string("subject_sha")
+            .or_else(|| event.candidate_sha.clone()),
+        criterion: event.payload_string("criterion"),
+        kind: kind.clone(),
+        result: result.clone(),
+        applicability,
+        evidence_refs: event
+            .payload
+            .get("evidence_refs")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        limitations: event
+            .payload
+            .get("limitations")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        grants_readiness: false, // Independent observations NEVER self-grant readiness.
+    };
+    if let Some(existing) = projection
+        .assessments
+        .iter_mut()
+        .find(|a| a.assessment_id == assessment_id)
+    {
+        for r in rec.evidence_refs {
+            if !existing.evidence_refs.contains(&r) {
+                existing.evidence_refs.push(r);
+            }
+        }
+        for l in rec.limitations {
+            if !existing.limitations.contains(&l) {
+                existing.limitations.push(l);
+            }
+        }
+    } else {
+        projection.assessments.push(rec);
+        projection.assessments.sort_by(|a, b| {
+            a.timestamp
+                .cmp(&b.timestamp)
+                .then(a.assessment_id.cmp(&b.assessment_id))
+        });
+    }
+    add_activity(
+        projection,
+        event,
+        &format!(
+            "Assessment observed: {assessment_id} ({kind}={result}, {})",
+            applicability.text_badge()
+        ),
+        true,
+    );
 }
 
 fn handle_comparison_bound(projection: &mut IntentProjection, event: &SourceEvent) {
