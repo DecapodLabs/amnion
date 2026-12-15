@@ -1,5 +1,5 @@
-<!-- decapod-release: 0.192.0 -->
-<!-- decapod-fingerprint: 0eebe9e9ede7c15e0334e7de2790e18c538eeb0246e25f28987d976f673f12c8 -->
+<!-- decapod-release: 0.193.0 -->
+<!-- decapod-fingerprint: 30a4312056f2e59b1ab612088e2f2c4ab67df5d6e2f00a442a63ec0e144a195f -->
 # GEMINI.md - Agent Entrypoint
 
 You are working in a Decapod-managed repository.

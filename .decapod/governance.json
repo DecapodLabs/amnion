@@ -49,6 +49,11 @@
       "id": "cp-h1-wave1-initial",
       "summary": "Implement Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), read-only Inquisition & SDLC enrichment + Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
       "input_digest": "sha256:39fd3ac5a7ae361675024912c1f3f6b3af9d8e3b08224037860ae50794fc0629"
+    },
+    {
+      "id": "cp-h1-wave1-release-bundle",
+      "summary": "Refresh 0.193.0 release-bound entrypoints, Dockerfile pin, specs manifest, and approved plan",
+      "input_digest": "sha256:4b64a7167e4e7391d5ac2d2242706f135d120fc81791b8e6709994a047d944dc"
     }
   ],
   "intents": {
@@ -76,18 +81,27 @@
   },
   "sections": {
     "plan": {
-      "constraints": {},
+      "constraints": {
+        "file_touch_budget": null,
+        "forbidden_paths": []
+      },
+      "deferred_questions": [],
+      "human_questions": [],
       "intent": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
+      "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "state": "DRAFT",
+      "state": "APPROVED",
+      "stop_conditions": [],
       "title": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
       "todo_ids": [
         "bugs_01m9xgncwv25fp3a"
       ],
-      "updated_at": "1797360665Z"
+      "unknowns": [],
+      "unresolved_contradictions": [],
+      "updated_at": "1797361991Z"
     },
     "trajectory": {
       "active_boundaries": [
