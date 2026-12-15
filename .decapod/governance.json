@@ -73,6 +73,14 @@
         "tests/fleet_portfolio_28.rs",
         "tests/warroom_scorecard_30.rs"
       ]
+    },
+    {
+      "id": "ckpt-wave2-03",
+      "summary": "Resolve git binary path and add read-only .git/HEAD fallback so repo-group discovery and tests pass deterministically under hermetic PATH.",
+      "input_digest": "sha256:e40c83dd9d084c1a2f9a71d92bdd68525f1f8d15d7ecad1f9333d7e003440a14",
+      "proof_refs": [
+        "tests/fleet_portfolio_28.rs"
+      ]
     }
   ],
   "intents": {
@@ -119,33 +127,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Verified architecture spec matches final Wave 2 candidate after secret-literal test hardening",
-          "reviewed_code_fingerprint": "da327596f5a60cd9af98b9075e3fe3c5b59411e99a41462ce958f48865ccf9b6",
-          "reviewed_diff_fingerprint": "310265bec55d09a00f73dc2ca3d1f8e7626a6bfc8b57a7f2bf7189154f085fd2",
+          "reason": "Verified architecture spec matches final hermetic-PATH Wave 2 candidate",
+          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
+          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
           "spec_material_hash": "130015fb27dd52e8cdb595b20cee65bd643468e09f3f21ea7a4ad975c1ac0807"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Verified interfaces spec matches final Wave 2 candidate",
-          "reviewed_code_fingerprint": "da327596f5a60cd9af98b9075e3fe3c5b59411e99a41462ce958f48865ccf9b6",
-          "reviewed_diff_fingerprint": "310265bec55d09a00f73dc2ca3d1f8e7626a6bfc8b57a7f2bf7189154f085fd2",
+          "reason": "Verified interfaces spec matches final hermetic-PATH Wave 2 candidate",
+          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
+          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
           "spec_material_hash": "5573e2690d1fab2e8097ab945c57392289dd77d3b7c1040bbccd2d08000a9efe"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Verified operations spec matches final Wave 2 candidate",
-          "reviewed_code_fingerprint": "da327596f5a60cd9af98b9075e3fe3c5b59411e99a41462ce958f48865ccf9b6",
-          "reviewed_diff_fingerprint": "310265bec55d09a00f73dc2ca3d1f8e7626a6bfc8b57a7f2bf7189154f085fd2",
+          "reason": "Verified operations spec matches final hermetic-PATH Wave 2 candidate",
+          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
+          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
           "spec_material_hash": "37dc5ca1914f0f2f74c2a172b5b2068d4426cebe6d6ebb3f955ffe6f571b5819"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Verified security spec matches final Wave 2 candidate",
-          "reviewed_code_fingerprint": "da327596f5a60cd9af98b9075e3fe3c5b59411e99a41462ce958f48865ccf9b6",
-          "reviewed_diff_fingerprint": "310265bec55d09a00f73dc2ca3d1f8e7626a6bfc8b57a7f2bf7189154f085fd2",
+          "reason": "Verified security spec matches final hermetic-PATH Wave 2 candidate",
+          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
+          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
           "spec_material_hash": "eddd7b975b73e0926bc370f2e3ccbaec1c6ee76b02fcbac8372c2b88edb6010b"
         }
       ],
@@ -159,7 +167,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797366240Z"
+      "updated_at": "1797367040Z"
     },
     "trajectory": {
       "active_boundaries": [

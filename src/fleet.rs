@@ -636,22 +636,85 @@ pub fn inspect_local_repo_readonly(
     }
 }
 
+fn resolve_git_bin() -> Option<PathBuf> {
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("git");
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    for fallback in [
+        "/usr/bin/git",
+        "/usr/local/bin/git",
+        "/opt/homebrew/bin/git",
+    ] {
+        let p = Path::new(fallback);
+        if p.is_file() {
+            return Some(p.to_path_buf());
+        }
+    }
+    None
+}
+
+fn read_git_watermark_from_dotgit(repo_root: &Path, observed_at: &str) -> Option<RepoWatermark> {
+    let head_path = repo_root.join(".git/HEAD");
+    let raw_head = fs::read_to_string(&head_path).ok()?;
+    let trimmed = raw_head.trim();
+    let (branch, commit_sha) = if let Some(ref_rel) = trimmed.strip_prefix("ref:") {
+        let ref_rel = ref_rel.trim();
+        let branch = ref_rel
+            .strip_prefix("refs/heads/")
+            .unwrap_or(ref_rel)
+            .to_string();
+        let ref_file = repo_root.join(".git").join(ref_rel);
+        let sha = fs::read_to_string(ref_file).ok()?.trim().to_string();
+        (branch, sha)
+    } else {
+        ("HEAD".to_string(), trimmed.to_string())
+    };
+    if commit_sha.len() != 40 && commit_sha.len() != 64 {
+        return None;
+    }
+    let hash_alg = if commit_sha.len() == 64 {
+        "sha256".to_string()
+    } else {
+        "sha1".to_string()
+    };
+    Some(RepoWatermark {
+        commit_sha,
+        hash_alg,
+        branch,
+        tag: None,
+        tree_sha: None,
+        observed_at: observed_at.to_string(),
+        dirty: false,
+        observed: true,
+    })
+}
+
 fn read_git_watermark_readonly(repo_root: &Path, observed_at: &str) -> Option<RepoWatermark> {
-    let head = Command::new("git")
+    let Some(git_bin) = resolve_git_bin() else {
+        return read_git_watermark_from_dotgit(repo_root, observed_at)
+            .or_else(|| Some(RepoWatermark::unobserved("unknown", observed_at)));
+    };
+    let head = Command::new(&git_bin)
         .current_dir(repo_root)
         .args(["rev-parse", "HEAD"])
         .output()
-        .ok()?;
-    if !head.status.success() {
-        return Some(RepoWatermark::unobserved("unknown", observed_at));
-    }
+        .ok();
+    let Some(head) = head.filter(|o| o.status.success()) else {
+        return read_git_watermark_from_dotgit(repo_root, observed_at)
+            .or_else(|| Some(RepoWatermark::unobserved("unknown", observed_at)));
+    };
     let commit_sha = String::from_utf8_lossy(&head.stdout).trim().to_string();
     let hash_alg = if commit_sha.len() == 64 {
         "sha256".to_string()
     } else {
         "sha1".to_string()
     };
-    let branch = Command::new("git")
+    let branch = Command::new(&git_bin)
         .current_dir(repo_root)
         .args(["rev-parse", "--abbrev-ref", "HEAD"])
         .output()
@@ -660,7 +723,7 @@ fn read_git_watermark_readonly(repo_root: &Path, observed_at: &str) -> Option<Re
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "HEAD".to_string());
-    let tree_sha = Command::new("git")
+    let tree_sha = Command::new(&git_bin)
         .current_dir(repo_root)
         .args(["rev-parse", "HEAD^{tree}"])
         .output()
@@ -668,7 +731,7 @@ fn read_git_watermark_readonly(repo_root: &Path, observed_at: &str) -> Option<Re
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
-    let tag = Command::new("git")
+    let tag = Command::new(&git_bin)
         .current_dir(repo_root)
         .args(["describe", "--tags", "--exact-match", "HEAD"])
         .output()
@@ -676,7 +739,7 @@ fn read_git_watermark_readonly(repo_root: &Path, observed_at: &str) -> Option<Re
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .filter(|s| !s.is_empty());
-    let dirty = Command::new("git")
+    let dirty = Command::new(&git_bin)
         .current_dir(repo_root)
         .args(["status", "--porcelain"])
         .output()

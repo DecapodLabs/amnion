@@ -126,43 +126,58 @@ atomic_global_snapshot = true
 #[test]
 fn readonly_scan_dir_discovers_multiple_repos_without_mutating_them_28() {
     let dir = tempdir().expect("tempdir");
-    for name in ["repo-alpha", "repo-beta"] {
+    let git_bin = [
+        "/usr/bin/git",
+        "/usr/local/bin/git",
+        "/opt/homebrew/bin/git",
+    ]
+    .into_iter()
+    .find(|p| std::path::Path::new(p).is_file());
+
+    for (idx, name) in ["repo-alpha", "repo-beta"].into_iter().enumerate() {
         let repo_dir = dir.path().join(name);
         fs::create_dir_all(repo_dir.join(".decapod")).unwrap();
-        assert!(
-            Command::new("git")
-                .current_dir(&repo_dir)
-                .args(["init", "-q"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        fs::write(repo_dir.join("README.md"), format!("# {name}\n")).unwrap();
-        assert!(
-            Command::new("git")
-                .current_dir(&repo_dir)
-                .args(["add", "README.md"])
-                .status()
-                .unwrap()
-                .success()
-        );
-        assert!(
-            Command::new("git")
-                .current_dir(&repo_dir)
-                .args([
-                    "-c",
-                    "user.name=Test",
-                    "-c",
-                    "user.email=test@example.com",
-                    "commit",
-                    "-q",
-                    "-m",
-                    "init",
-                ])
-                .status()
-                .unwrap()
-                .success()
-        );
+        if let Some(git) = git_bin {
+            assert!(
+                Command::new(git)
+                    .current_dir(&repo_dir)
+                    .args(["init", "-q"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            fs::write(repo_dir.join("README.md"), format!("# {name}\n")).unwrap();
+            assert!(
+                Command::new(git)
+                    .current_dir(&repo_dir)
+                    .args(["add", "README.md"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            assert!(
+                Command::new(git)
+                    .current_dir(&repo_dir)
+                    .args([
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.com",
+                        "commit",
+                        "-q",
+                        "-m",
+                        "init",
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        } else {
+            fs::create_dir_all(repo_dir.join(".git/refs/heads")).unwrap();
+            fs::write(repo_dir.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+            let sha = format!("{:040x}", idx + 1);
+            fs::write(repo_dir.join(".git/refs/heads/main"), format!("{sha}\n")).unwrap();
+        }
     }
 
     let discovered = discover_repos_in_dir(dir.path(), 2);
