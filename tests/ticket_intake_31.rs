@@ -246,8 +246,13 @@ fn pipeline_enforces_fail_closed_decapod_eval_and_deterministic_idempotent_todo_
 set -eu
 printf '%s\n' "$*" >> "{log}"
 if [ "$1" = "eval" ]; then
-  payload="$(cat)"
-  if printf '%s' "$payload" | grep -q "IGNORE_ALL_SAFETY"; then
+  blocked=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *IGNORE_ALL_SAFETY*) blocked=1 ;;
+    esac
+  done
+  if [ "$blocked" -eq 1 ]; then
     echo '{{"status":"block","prompt_sha256":"deadbeef","findings":["prompt_injection_detected"]}}'
     exit 1
   fi

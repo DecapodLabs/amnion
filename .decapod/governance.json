@@ -64,6 +64,11 @@
       "id": "cp-h1-wave1-green-tests",
       "summary": "Fix projection/app fallback selection, pass cargo fmt/clippy/test with zero warnings, mark claims supported, and re-bind refreshed spec reviews",
       "input_digest": "sha256:1a5e38e342f7bb0ed20938614d649b7d7e2e60ae3a2d6bd6a76e20984f1e1a40"
+    },
+    {
+      "id": "cp-h1-wave1-hermetic-tests",
+      "summary": "Use POSIX shell builtins in fake decapod eval mock script for hermetic PATH validation",
+      "input_digest": "sha256:8145af435d27112ecdda26ec6dfa6999c1e7adee072874a4514aa409cba8a772"
     }
   ],
   "intents": {
@@ -107,33 +112,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
-          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31, #26, #27) with hermetic shell-builtin test scripts.",
+          "reviewed_code_fingerprint": "cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55",
+          "reviewed_diff_fingerprint": "e94ef830c60447e4212498a7b20787a001431a31c594b55dad0b1793500144c1",
           "spec_material_hash": "447fed620274a483a5745359827563c75b599d458e6a67800f59cee64a80695f"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
-          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31, #26, #27) with hermetic shell-builtin test scripts.",
+          "reviewed_code_fingerprint": "cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55",
+          "reviewed_diff_fingerprint": "e94ef830c60447e4212498a7b20787a001431a31c594b55dad0b1793500144c1",
           "spec_material_hash": "a642fbfac46d8c587bef51ea7d801fd4f7c7bcf5ce3f5dda04a464a608181f99"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Reviewed against final Horizon-1 Wave 1 candidate; foreground execution model and SLOs remain accurate.",
-          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
-          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
+          "reviewed_code_fingerprint": "cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55",
+          "reviewed_diff_fingerprint": "e94ef830c60447e4212498a7b20787a001431a31c594b55dad0b1793500144c1",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
-          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31, #26, #27) with hermetic shell-builtin test scripts.",
+          "reviewed_code_fingerprint": "cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55",
+          "reviewed_diff_fingerprint": "e94ef830c60447e4212498a7b20787a001431a31c594b55dad0b1793500144c1",
           "spec_material_hash": "3db4bf0f29eca33e4f18e04b8fc3e4063b5e62a6958dabd41b6f4cd4fe01ff45"
         }
       ],
@@ -145,7 +150,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797362526Z"
+      "updated_at": "1797363142Z"
     },
     "trajectory": {
       "active_boundaries": [
