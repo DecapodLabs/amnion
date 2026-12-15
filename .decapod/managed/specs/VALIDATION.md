@@ -13,6 +13,9 @@
 - Negative tests enforce that `ReadOnly` mode blocks all mutating dispatches locally (`submit_intent`, `send_message`, `pause_run`, `cancel_run`, `resume_run`, `handoff_accept`, `handoff_reject`), selection contexts cannot escalate authority or leak secrets/raw source, legacy `'a'`/`'x'` keys and `approval.requested` events never open mandatory approval or WebAuthn passkey UI gates, kernel-denied operations (`DeniedOrInvalidOperation`) and genuine external prerequisites (`ExternalBlocker`) are never converted into approval prompts, optimistic non-canonical Pincher `run.ready`/`validation.receipt` claims cannot establish `VerifiedDelivery`, and replayed/duplicate/late/stale/revoked/wrong-repo/wrong-session/expired/post-timeout receipts fail closed.
 - Narrow-terminal (`80x24`, `40x12`), monochrome badge, and terminal-escape injection tests prevent layout panics and escape leakage.
 - `tests/evidence_completion_19.rs` enforces deterministic replay coverage for `assessment.observed` across mixed subjects (forward, reversed, cold reload, exact duplicate retry), changed criterion, contradictory verdicts with and without canonical supersession, invalid self-supersession, explicit abstentions with empty limitations remaining visible as unresolved and distinct from observed failures with `grants_readiness = false`, monochrome Summary/Detailed/Validation UI rendering, and adjacent reducer subject/revision isolation (`context.renewed`, `comparison.citations`, `observation.publication.*`).
+- `tests/ticket_intake_31.rs` verifies canonical `decapod.intent.intake.v1` normalization across GitHub Issues, Jira (including ADF), Linear, GitLab Issues, Shortcut, and zero-tracker Manual adapters, secret redaction and zero persisted credentials, fail-closed `decapod eval` prompt safety gating, deterministic `--operation-id` deduplication, proof-backed outbound status mirroring, and CLI `--json` roundtrips.
+- `tests/inquisition_lens_26.rs` verifies full `inquisition.*` and `observe.*` parsing, `grants_current_readiness = false` clamping, graceful `CapabilityUnavailable`/`Stale` degradation with `0.192.0` read-only fallbacks, monochrome & narrow-width Terminal Inquisition Lens rendering (`DetailTab::Inquisition`), and CLI `amnion inquisition --fixture --json` / `--degraded` exports.
+- `tests/sdlc_postmortem_todos_27.rs` verifies all 6 SDLC/compliance `SelectionEntityKind` variants with canonical `sdlc:`/`xrepo:` refs and exact `RevisionAnchor` (`grants_authority = false`), secret-redacted deterministic `DecapodTodoDraft::from_sdlc_selection` and `from_postmortem` (`decapod.postmortem.v1`) hardening plans, fail-closed Remote backend handling, TUI one-key confirmation modal (`InputMode::ConfirmSdlcTodo`), and CLI `amnion todo from-sdlc` / `from-postmortem`.
 
 ## Evidence Artifacts
 - Governed plan, falsifiable claims, checkpoints, and proof references live in `.decapod/governance.json` and `.decapod/managed/.manifest.json`.
@@ -32,14 +35,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (1): `.github/workflows/decapod-validate.yml`
-- Integration test targets (8): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/human_action_routing.rs`, `tests/observation_publication_19.rs`, `tests/projection_replay.rs`, `tests/session_native_autonomy.rs`
+- Integration test targets (11): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/observation_publication_19.rs`, `tests/projection_replay.rs`, `tests/sdlc_postmortem_todos_27.rs`, `tests/session_native_autonomy.rs`, `tests/ticket_intake_31.rs`
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (12 files), `tests/` (8 files)
+- Repository signal fingerprint: `cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (13 files), `tests/` (11 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

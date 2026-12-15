@@ -10,11 +10,15 @@ Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.2, editi
 ## Topology
 ```mermaid
 flowchart LR
+  TM[External Ticket Managers / Direct Prompt<br/>GitHub, Jira, Linear, GitLab, Shortcut, Manual] --> TI[TicketIntakeAdapter & Pipeline<br/>src/ticket_intake.rs]
+  TI -->|decapod eval + todo add| D[Decapod Control Plane<br/>read-only CLI RPC / governance.json]
   P[Pincher Runtime<br/>pincher.host.v1 JSONL / HTTP / CLI] --> PA[PincherSourceAdapter<br/>src/pincher_adapter.rs]
-  D[Decapod Control Plane<br/>read-only CLI RPC / governance.json] --> DE[DecapodEnrichmentAdapter<br/>src/decapod_enrichment.rs]
+  D --> DE[DecapodEnrichmentAdapter<br/>src/decapod_enrichment.rs]
   PA --> R[Deterministic Reducer<br/>src/projection.rs]
-  DE --> R
-  R --> A[App State & UI<br/>src/app.rs, src/ui.rs]
+  DE -->|workspace, timeline, state, inquisition.* & observe.*| R
+  R --> A[App State & Terminal Lens UI<br/>src/app.rs, src/ui.rs]
+  A -->|SDLC/Postmortem Todo Drafts| TD[DecapodTodoDraft<br/>src/decapod_todo.rs]
+  TD -->|decapod todo add --ref --operation-id| D
   A -->|Optional Session Controls| AR[PincherActionRouter<br/>src/actions.rs]
   AR -->|ActionReceipt| P
 ```
@@ -46,6 +50,8 @@ flowchart LR
 - **Cross-subject, cross-revision, and silent-abstention evidence contamination on replay (#19):** Mitigated in `src/projection.rs` (`handle_assessment_observed`, `reconcile_assessments`, `handle_context_renewed`, `handle_comparison_citations`, `attach_comparison_answer_if_present`, `handle_observation_publication_event`) by matching assessment deduplication only on exact `(assessment_id, subject_sha, criterion, kind, result, applicability, supersedes_assessment_id)`, honoring order-independent canonical supersession (`supersedes_assessment_id`/`supersedes`), surfacing typed `AssessmentIdentityConflict` (`SubjectMismatch`, `CriterionMismatch`, `ContradictoryVerdict`, `SelfSupersession`) without ever attaching subject B's receipt to subject A's outcome, preserving silent abstentions (`result = "abstained"`) in `unresolved_abstentions` and `exclusions_and_limitations` distinctly from observed failures, keying `context.renewed` by `(renewal_id, custody_task_id, accepted_base_sha, worktree_head_sha)`, and rejecting ambiguous `comparison.citations` when multiple `pair_fingerprint`s share a `comparison_id` without specifying `pair_fingerprint`.
 - **Context drift and citation ambiguity during comparison turns (#18):** Mitigated by snapshotting ordered `ComparisonContext` pairs (`pair_fingerprint`) at send time (`App::submit_comparison_question`, `Reducer` `comparison.bound`/`comparison.citations`), clamping completeness on missing/truncated/superseded/unresolved inputs, and saving/restoring `SavedWorkFocus` on citation follow/return without mutating governed work.
 - **Silent backend downgrade or CLI flag injection during Decapod todo authoring (#24):** Mitigated in `src/decapod_todo.rs` by parsing `[repo].backend` from `.decapod/config.toml` read-only, classifying remote failures as `DecapodTodoError::RemoteBackendFailed` with preserved `operation_id` and zero silent local SQLite fallback, validating allowlisted priorities and bounded title/meta inputs, and always placing `--` before `<TITLE>` in `decapod todo add --format json --headless` argv.
+- **Older Decapod binary capability skew or fabricated readiness during Inquisition & SDLC enrichment (#26):** Mitigated in `src/decapod_enrichment.rs` and `src/projection.rs` by classifying `unknown_op` / `unsupported_no_recovery` responses into typed `InquisitionCapabilityState::CapabilityUnavailable` / `Unsupported` badges, surfacing `Stale` badges and explicit `None` (`unavailable`) telemetry rather than synthetic percentages or zeros, harvesting read-only `0.192.0` fallback signals (`observe.supervisory`, `observe.telemetry`, `observe.validation_plan`, `observe.specs`), and unconditionally clamping `grants_current_readiness = false` in `InquisitionProjection::clamp_non_authoritative` and `handle_inquisition_observed`.
+- **Secret leakage, authority escalation, or duplicate todos in ticket intake and SDLC/postmortem workflows (#27, #31):** Mitigated in `src/events.rs`, `src/decapod_todo.rs`, and `src/ticket_intake.rs` by running `redact_secrets` across all untrusted ticket/SDLC/postmortem text, rejecting raw tokens in `TicketAdapterConfig::validate_no_persisted_secrets`, enforcing host-only env var credential lookup and `opt_in_live_network = false` defaults, gating all ticket intake through fail-closed `DecapodEvalSafetyGate` (`decapod eval --stdin --format json`), enforcing `grants_authority = false` and canonical `sdlc:`/`xrepo:` refs, computing SHA-256 deterministic `--operation-id` (`intake_*`, `sdlc_*`, `pm_*`) and mirror deduplication digests (`<!-- decapod-mirror:... -->`), and rejecting unverified status transitions lacking exact `(commit_sha, branch, receipt_id)`.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -61,7 +67,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Core modules (12): `actions`, `app`, `decapod_enrichment`, `decapod_todo`, `events`, `fixtures`, `lib`, `main`, `pincher_adapter`, `projection`, `sources`, `ui`
+- Core modules (13): `actions`, `app`, `decapod_enrichment`, `decapod_todo`, `events`, `fixtures`, `lib`, `main`, `pincher_adapter`, `projection`, `sources`, `ticket_intake`, `ui`
 - Plugin/extension modules (0): none detected
 - Build manifests (1): `Cargo.toml`
 <!-- decapod:codebase-contract:end -->
@@ -70,7 +76,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (12 files), `tests/` (8 files)
+- Repository signal fingerprint: `cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (13 files), `tests/` (11 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

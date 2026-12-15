@@ -37,9 +37,22 @@ cargo run -- --repo . --pincher-bin pincher
 # Deterministic fixture/demo mode (13 representative contract states)
 cargo run -- --fixture
 
-# Headless JSON projection snapshot (includes `projections`, `inbox`, and `selection_context`)
+# Headless JSON projection snapshot (includes `projections`, `inbox`, `selection_context`, and `inquisition`)
 cargo run -- --json
 cargo run -- --fixture --json
+
+# Terminal Inquisition Lens (read-only Decapod Inquisition & SDLC enrichment)
+cargo run -- inquisition --fixture --json
+cargo run -- inquisition --fixture --degraded --json
+
+# Evidence-anchored SDLC & closed-loop postmortem Decapod todo authoring
+cargo run -- todo from-sdlc --kind ci_run --ref sdlc:ci/run-42 --commit-sha abcdef123456 --title "Fix failing CI check" --summary "Observed exit code 1" --dry-run --json
+cargo run -- todo from-postmortem --file postmortem.json --dry-run --json
+
+# Ticket-manager-agnostic intent intake & verified status mirroring (GitHub, Jira, Linear, GitLab, Shortcut, Manual)
+cargo run -- intake normalize --provider github --file issue.json --json
+cargo run -- intake submit --provider manual --title "Harden parser" --prompt "Add negative tests" --dry-run --json
+cargo run -- intake mirror --provider github --file issue.json --state validated --todo-id feat_123 --commit-sha abcdef123456 --branch agent/work --receipt-id rcpt-1 --dry-run --json
 
 # Monochrome / screen-reader friendly output (also honors NO_COLOR)
 cargo run -- --monochrome
@@ -47,18 +60,20 @@ cargo run -- --monochrome
 
 ### Terminal controls
 
-- `↑` / `↓` or `k` / `j`: move between governed intents (or inbox items when on the Inbox tab)
-- `[` / `]`: move between portfolio attention inbox items
-- `1`–`6`, `i`, or `Tab` / `Shift-Tab`: switch progressive drill-down tabs
-  (`1` Summary/Custody, `2` Conversation, `3` Workspace & Files, `4` Validation & Proofs, `5` Events/Raw, `6`/`i` Portfolio Inbox)
+- `↑` / `↓` or `k` / `j`: move between governed intents (or inbox items / Inquisition SDLC signals when on Inbox / Inquisition tabs)
+- `[` / `]`: move between portfolio attention inbox items, comparison citations, or Inquisition SDLC signals
+- `1`–`7`, `i`, `I`, or `Tab` / `Shift-Tab`: switch progressive drill-down tabs
+  (`1` Summary/Custody, `2` Conversation, `3` Workspace & Files, `4` Validation & Proofs, `5` Events/Raw, `6`/`i` Portfolio Inbox, `7`/`I` Terminal Inquisition Lens)
+- `t` / `w`: author a direct Decapod todo (`'t'`), or pre-populate a one-confirmation evidence-anchored SDLC todo when an Inquisition Lens signal is selected (`'t'`/`'w'`)
 - `e`: ask / explain in `ReadOnly` mode with explicit `selection.context.v1` chip and user-editable scope (`Tab` switches prompt/scope fields)
 - `m`: toggle `RequestMode` between `ReadOnly` (`[MODE:RO]`, default) and `GovernedChange` (`[MODE:GOV]`)
 - `R` / `C`: re-anchor or clear the active selection context
 - `Enter` or `d`: toggle expanded detail
 - `v`: cycle `Quiet` → `Summary` → `Detailed` → `Debug`
 - `n`: compose a contextual prompt (`ReadOnly`) or fresh governed intent (`GovernedChange`)
-- `a` / `x` / `r`: confirm approve, deny, or reply to a pending decision / run (requires `GovernedChange` mode)
-- `c` / `u`: confirm cancel or resume an interrupted run (requires `GovernedChange` mode)
+- `r`: optional conversation reply to an active run (requires `GovernedChange` mode)
+- `c` / `p` / `u`: confirm cancel, pause, or resume a run (requires `GovernedChange` mode)
+- `h` / `H`: optional handoff accept/reject (requires `GovernedChange` mode)
 - `q` or `Esc`: quit (saves ephemeral UI preferences in `~/.cache/amnion/ui-state.json`)
 
 Verbosity changes presentation only. Read-only mode locally blocks all mutating

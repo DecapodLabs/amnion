@@ -1,5 +1,8 @@
+use crate::events::{RevisionAnchor, SelectionEntityKind, is_canonical_sdlc_ref, redact_secrets};
+use crate::pincher_adapter::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,6 +12,7 @@ pub const MAX_TODO_TITLE_LEN: usize = 256;
 pub const MAX_TODO_DESCRIPTION_LEN: usize = 16_384;
 pub const MAX_TODO_META_LEN: usize = 512;
 pub const MAX_OPERATION_ID_LEN: usize = 128;
+pub const POSTMORTEM_BUNDLE_SCHEMA_V1: &str = "decapod.postmortem.v1";
 
 pub const ALLOWED_TODO_PRIORITIES: [&str; 4] = ["critical", "high", "medium", "low"];
 
@@ -190,6 +194,203 @@ impl DecapodTodoDraft {
         self
     }
 
+    /// Authors a deterministic, secret-redacted Decapod todo draft anchored to an
+    /// observed SDLC or compliance signal (#27).
+    ///
+    /// Enforces `grants_authority == false`, canonical `sdlc:` / `xrepo:` ref syntax,
+    /// exact `(commit_sha, branch, tag)` revision binding, and deterministic
+    /// `--operation-id` deduplication across Local and Remote backends.
+    pub fn from_sdlc_selection(
+        selection: &SdlcEvidenceSelection,
+    ) -> Result<Self, DecapodTodoError> {
+        if selection.grants_authority {
+            return Err(DecapodTodoError::Validation(
+                "SDLC evidence selection cannot grant authority (grants_authority must be false)"
+                    .to_string(),
+            ));
+        }
+        if !selection.entity_kind.is_sdlc_or_compliance() {
+            return Err(DecapodTodoError::Validation(format!(
+                "Entity kind '{}' is not an SDLC or compliance signal kind",
+                selection.entity_kind.label()
+            )));
+        }
+        let canonical_ref = selection.canonical_ref.trim();
+        if !is_canonical_sdlc_ref(canonical_ref) {
+            return Err(DecapodTodoError::Validation(format!(
+                "SDLC reference '{canonical_ref}' must be a canonical sdlc: or xrepo: URI without whitespace"
+            )));
+        }
+        selection.anchor.validate().map_err(|field| {
+            DecapodTodoError::Validation(format!(
+                "SDLC revision anchor has invalid or missing {field}"
+            ))
+        })?;
+
+        let redacted_title = sanitize_single_line(&redact_secrets(&selection.title));
+        if redacted_title.is_empty() {
+            return Err(DecapodTodoError::Validation(
+                "SDLC selection title cannot be empty".to_string(),
+            ));
+        }
+        let title = truncate_chars(&redacted_title, MAX_TODO_TITLE_LEN);
+
+        let redacted_summary = redact_secrets(selection.empirical_summary.trim());
+        let redacted_sig = selection
+            .failure_signature
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| sanitize_single_line(&redact_secrets(s)));
+        let redacted_check = selection
+            .artifact_or_check_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| sanitize_single_line(&redact_secrets(s)));
+
+        let priority = match selection.priority.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().to_ascii_lowercase(),
+            _ => match selection.entity_kind {
+                SelectionEntityKind::CiRun
+                | SelectionEntityKind::SupplyChainFinding
+                | SelectionEntityKind::ComplianceGap => "high".to_string(),
+                _ => "medium".to_string(),
+            },
+        };
+
+        let scope = selection
+            .scope
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| sanitize_single_line(&redact_secrets(s)))
+            .unwrap_or_else(|| format!("sdlc:{}", selection.entity_kind.label()));
+        let scope = truncate_chars(&scope, MAX_TODO_META_LEN);
+
+        let mut tags = BTreeSet::new();
+        tags.insert("sdlc".to_string());
+        tags.insert(selection.entity_kind.label().to_string());
+        for tag in &selection.extra_tags {
+            let clean = sanitize_tag(&redact_secrets(tag));
+            if !clean.is_empty() {
+                tags.insert(clean);
+            }
+        }
+        let tags_csv = truncate_chars(
+            &tags.into_iter().collect::<Vec<_>>().join(","),
+            MAX_TODO_META_LEN,
+        );
+
+        let operation_id = selection.deterministic_operation_id();
+
+        let mut desc_lines = vec![
+            format!("Evidence Ref: {canonical_ref}"),
+            format!("Entity Kind: {}", selection.entity_kind.label()),
+            format!("Revision Anchor: {}", selection.anchor.compact_label()),
+        ];
+        if let Some(check_id) = &redacted_check {
+            desc_lines.push(format!("Artifact/Check ID: {check_id}"));
+        }
+        if let Some(sig) = &redacted_sig {
+            desc_lines.push(format!("Failure Signature: {sig}"));
+        }
+        desc_lines.push(
+            "Authority: grants_authority=false (evidence-anchored trigger; proof still required via decapod validate)".to_string(),
+        );
+        if !redacted_summary.is_empty() {
+            desc_lines.push(String::new());
+            desc_lines.push(format!("Empirical Summary:\n{redacted_summary}"));
+        }
+        let description = truncate_chars(&desc_lines.join("\n"), MAX_TODO_DESCRIPTION_LEN);
+
+        let draft = Self::new(title)
+            .with_description(description)
+            .with_priority(priority)
+            .with_tags(tags_csv)
+            .with_scope(scope)
+            .with_ref(canonical_ref)
+            .with_operation_id(operation_id);
+        draft.validate()?;
+        Ok(draft)
+    }
+
+    /// Authors a deterministic, secret-redacted remediation Decapod todo draft from
+    /// an accepted `decapod.postmortem.v1` bundle (#27).
+    pub fn from_postmortem(bundle: &PostmortemBundleV1) -> Result<Self, DecapodTodoError> {
+        bundle.validate()?;
+        let redacted_title = sanitize_single_line(&redact_secrets(&bundle.title));
+        let title = truncate_chars(
+            &format!("Postmortem hardening: {redacted_title}"),
+            MAX_TODO_TITLE_LEN,
+        );
+        let redacted_root_cause = redact_secrets(bundle.root_cause_summary.trim());
+        let redacted_sig = sanitize_single_line(&redact_secrets(bundle.failure_signature.trim()));
+        let redacted_counterexample = bundle
+            .regression_counterexample
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(redact_secrets);
+
+        let priority = match bundle.priority.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => raw.trim().to_ascii_lowercase(),
+            _ if bundle.recurring_count >= 2 => "critical".to_string(),
+            _ => "high".to_string(),
+        };
+
+        let scope = if bundle.affected_paths.is_empty() {
+            "postmortem".to_string()
+        } else {
+            truncate_chars(&bundle.affected_paths.join(","), MAX_TODO_META_LEN)
+        };
+
+        let mut tags = BTreeSet::new();
+        tags.insert("postmortem".to_string());
+        tags.insert("regression-hardening".to_string());
+        tags.insert("sdlc".to_string());
+        if bundle.recurring_count >= 2 {
+            tags.insert("recurring-failure".to_string());
+        }
+        let tags_csv = tags.into_iter().collect::<Vec<_>>().join(",");
+        let operation_id = bundle.deterministic_operation_id();
+
+        let mut desc_lines = vec![
+            format!("Postmortem ID: {}", bundle.postmortem_id.trim()),
+            format!("Incident Ref: {}", bundle.incident_ref.trim()),
+            format!("Failure Signature: {redacted_sig}"),
+            format!("Recurring Count: {}", bundle.recurring_count.max(1)),
+            format!("Revision Anchor: {}", bundle.anchor.compact_label()),
+            "Authority: grants_authority=false (closed-loop postmortem proposal; requires Decapod validation proof)".to_string(),
+            String::new(),
+            format!("Root Cause Summary:\n{redacted_root_cause}"),
+        ];
+        if let Some(ce) = &redacted_counterexample {
+            desc_lines.push(String::new());
+            desc_lines.push(format!("Regression Counterexample:\n{ce}"));
+        }
+        if !bundle.artifact_ids.is_empty() {
+            desc_lines.push(format!("Artifacts: {}", bundle.artifact_ids.join(", ")));
+        }
+        if !bundle.affected_specs.is_empty() {
+            desc_lines.push(format!(
+                "Living Spec Proposals: {}",
+                bundle.affected_specs.join(", ")
+            ));
+        }
+        let description = truncate_chars(&desc_lines.join("\n"), MAX_TODO_DESCRIPTION_LEN);
+
+        let draft = Self::new(title)
+            .with_description(description)
+            .with_priority(priority)
+            .with_tags(tags_csv)
+            .with_scope(scope)
+            .with_ref(bundle.incident_ref.trim())
+            .with_operation_id(operation_id);
+        draft.validate()?;
+        Ok(draft)
+    }
+
     pub fn validate(&self) -> Result<ValidatedTodoDraft, DecapodTodoError> {
         let title = self.title.trim();
         if title.is_empty() {
@@ -274,6 +475,371 @@ pub struct ValidatedTodoDraft {
     pub scope: Option<String>,
     pub reference: Option<String>,
     pub operation_id: Option<String>,
+}
+
+/// Evidence-anchored SDLC or compliance signal selected for Decapod todo authoring (#27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SdlcEvidenceSelection {
+    pub entity_kind: SelectionEntityKind,
+    pub canonical_ref: String,
+    pub anchor: RevisionAnchor,
+    pub title: String,
+    pub empirical_summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_or_check_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_tags: Vec<String>,
+    /// Evidence selections NEVER grant authority (`false` enforced fail-closed).
+    #[serde(default)]
+    pub grants_authority: bool,
+}
+
+impl SdlcEvidenceSelection {
+    pub fn new(
+        entity_kind: SelectionEntityKind,
+        canonical_ref: impl Into<String>,
+        anchor: RevisionAnchor,
+        title: impl Into<String>,
+        empirical_summary: impl Into<String>,
+    ) -> Self {
+        Self {
+            entity_kind,
+            canonical_ref: canonical_ref.into(),
+            anchor,
+            title: title.into(),
+            empirical_summary: empirical_summary.into(),
+            artifact_or_check_id: None,
+            failure_signature: None,
+            priority: None,
+            scope: None,
+            extra_tags: Vec::new(),
+            grants_authority: false,
+        }
+    }
+
+    pub fn with_artifact_or_check_id(mut self, id: impl Into<String>) -> Self {
+        self.artifact_or_check_id = Some(id.into());
+        self
+    }
+
+    pub fn with_failure_signature(mut self, sig: impl Into<String>) -> Self {
+        self.failure_signature = Some(sig.into());
+        self
+    }
+
+    pub fn with_priority(mut self, priority: impl Into<String>) -> Self {
+        self.priority = Some(priority.into());
+        self
+    }
+
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    pub fn with_extra_tags(mut self, tags: Vec<String>) -> Self {
+        self.extra_tags = tags;
+        self
+    }
+
+    /// Deterministic deduplication operation ID keyed on exact evidence ref,
+    /// revision anchor, artifact/check ID, and failure signature.
+    pub fn deterministic_operation_id(&self) -> String {
+        let canonical = format!(
+            "sdlc-todo-v1|{}|{}|{}|{}|{}|{}|{}",
+            self.entity_kind.label(),
+            self.canonical_ref.trim(),
+            self.anchor.commit_sha.trim(),
+            self.anchor.branch.as_deref().unwrap_or("").trim(),
+            self.anchor.tag.as_deref().unwrap_or("").trim(),
+            self.artifact_or_check_id.as_deref().unwrap_or("").trim(),
+            self.failure_signature.as_deref().unwrap_or("").trim(),
+        );
+        let digest = sha256_hex(canonical.as_bytes());
+        format!("sdlc_{}", &digest[..24])
+    }
+}
+
+/// Accepted `decapod.postmortem.v1` bundle for closed-loop postmortem hardening (#27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmortemBundleV1 {
+    pub schema_version: String,
+    pub postmortem_id: String,
+    pub incident_ref: String,
+    pub title: String,
+    pub root_cause_summary: String,
+    pub failure_signature: String,
+    pub anchor: RevisionAnchor,
+    #[serde(default)]
+    pub affected_paths: Vec<String>,
+    #[serde(default)]
+    pub affected_specs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regression_counterexample: Option<String>,
+    #[serde(default)]
+    pub artifact_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub accepted: bool,
+    #[serde(default = "default_recurring_one")]
+    pub recurring_count: u32,
+}
+
+fn default_recurring_one() -> u32 {
+    1
+}
+
+impl PostmortemBundleV1 {
+    pub fn validate(&self) -> Result<(), DecapodTodoError> {
+        if self.schema_version.trim() != POSTMORTEM_BUNDLE_SCHEMA_V1 {
+            return Err(DecapodTodoError::Validation(format!(
+                "Unsupported postmortem bundle schema '{}'; expected '{POSTMORTEM_BUNDLE_SCHEMA_V1}'",
+                self.schema_version
+            )));
+        }
+        if !self.accepted {
+            return Err(DecapodTodoError::Validation(
+                "Postmortem bundle must be accepted before generating closed-loop hardening drafts"
+                    .to_string(),
+            ));
+        }
+        if self.postmortem_id.trim().is_empty() {
+            return Err(DecapodTodoError::Validation(
+                "Postmortem bundle is missing postmortem_id".to_string(),
+            ));
+        }
+        if !is_canonical_sdlc_ref(&self.incident_ref) {
+            return Err(DecapodTodoError::Validation(format!(
+                "Postmortem incident_ref '{}' must be a canonical sdlc: or xrepo: URI",
+                self.incident_ref
+            )));
+        }
+        if self.title.trim().is_empty() {
+            return Err(DecapodTodoError::Validation(
+                "Postmortem bundle is missing title".to_string(),
+            ));
+        }
+        if self.failure_signature.trim().is_empty() {
+            return Err(DecapodTodoError::Validation(
+                "Postmortem bundle is missing failure_signature".to_string(),
+            ));
+        }
+        self.anchor.validate().map_err(|field| {
+            DecapodTodoError::Validation(format!(
+                "Postmortem revision anchor has invalid or missing {field}"
+            ))
+        })?;
+        Ok(())
+    }
+
+    pub fn deterministic_operation_id(&self) -> String {
+        let canonical = format!(
+            "postmortem-v1|{}|{}|{}|{}|{}|{}",
+            self.postmortem_id.trim(),
+            self.incident_ref.trim(),
+            self.failure_signature.trim(),
+            self.anchor.commit_sha.trim(),
+            self.anchor.branch.as_deref().unwrap_or("").trim(),
+            self.anchor.tag.as_deref().unwrap_or("").trim(),
+        );
+        let digest = sha256_hex(canonical.as_bytes());
+        format!("pm_{}", &digest[..24])
+    }
+}
+
+/// Falsifiable regression claim proposal derived from an accepted `decapod.postmortem.v1` bundle.
+/// Proposal-only (`grants_readiness: false`); requires independent test & `decapod validate` proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegressionClaimDraft {
+    pub claim_id: String,
+    pub statement: String,
+    pub falsifier: String,
+    pub failure_signature: String,
+    pub anchor: RevisionAnchor,
+    pub proof_refs: Vec<String>,
+    pub grants_readiness: bool,
+    pub cli_command_hint: String,
+}
+
+/// Targeted living-spec hardening proposal derived from an accepted `decapod.postmortem.v1` bundle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LivingSpecProposalDraft {
+    pub spec_path: String,
+    pub section: String,
+    pub proposed_guardrail: String,
+    pub affected_paths: Vec<String>,
+    pub incident_ref: String,
+}
+
+/// Durable knowledge record proposal linking a recurring failure signature to its
+/// closed-loop remediation todo operation ID without fabricating proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmortemKnowledgeDraft {
+    pub knowledge_id: String,
+    pub postmortem_id: String,
+    pub incident_ref: String,
+    pub failure_signature: String,
+    pub recurring_count: u32,
+    pub remediation_operation_id: String,
+    pub anchor: RevisionAnchor,
+    pub lesson_summary: String,
+    pub grants_readiness: bool,
+}
+
+/// Complete closed-loop hardening output for an accepted `decapod.postmortem.v1` bundle (#27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostmortemHardeningPlan {
+    pub schema_version: String,
+    pub postmortem_id: String,
+    pub remediation_todo: DecapodTodoDraft,
+    pub regression_claim_draft: RegressionClaimDraft,
+    pub living_spec_proposals: Vec<LivingSpecProposalDraft>,
+    pub knowledge_artifact_draft: PostmortemKnowledgeDraft,
+}
+
+impl PostmortemHardeningPlan {
+    pub fn from_bundle(bundle: &PostmortemBundleV1) -> Result<Self, DecapodTodoError> {
+        let remediation_todo = DecapodTodoDraft::from_postmortem(bundle)?;
+        let redacted_sig = sanitize_single_line(&redact_secrets(bundle.failure_signature.trim()));
+        let redacted_root = redact_secrets(bundle.root_cause_summary.trim());
+        let redacted_title = sanitize_single_line(&redact_secrets(bundle.title.trim()));
+        let operation_id = bundle.deterministic_operation_id();
+
+        let claim_digest = sha256_hex(
+            format!("claim|{}|{}", bundle.postmortem_id.trim(), redacted_sig).as_bytes(),
+        );
+        let claim_id = format!("claim-pm-{}", &claim_digest[..12]);
+        let mut proof_refs = vec![bundle.incident_ref.trim().to_string()];
+        proof_refs.extend(bundle.artifact_ids.iter().cloned());
+        let statement = format!(
+            "Regression guard prevents recurrence of '{}' ({}) anchored at {}",
+            redacted_sig,
+            bundle.incident_ref.trim(),
+            bundle.anchor.compact_label()
+        );
+        let falsifier = format!(
+            "Replaying failure signature '{}' or its regression counterexample reproduces the incident or fails decapod validate.",
+            redacted_sig
+        );
+        let cli_command_hint = format!(
+            "decapod govern artifacts claim --id {claim_id} --status open --proof-ref {}",
+            bundle.incident_ref.trim()
+        );
+
+        let regression_claim_draft = RegressionClaimDraft {
+            claim_id,
+            statement,
+            falsifier,
+            failure_signature: redacted_sig.clone(),
+            anchor: bundle.anchor.clone(),
+            proof_refs,
+            grants_readiness: false,
+            cli_command_hint,
+        };
+
+        let target_specs: Vec<String> = if bundle.affected_specs.is_empty() {
+            vec![
+                ".decapod/managed/specs/ARCHITECTURE.md".to_string(),
+                ".decapod/managed/specs/INTERFACES.md".to_string(),
+            ]
+        } else {
+            bundle.affected_specs.clone()
+        };
+        let living_spec_proposals = target_specs
+            .into_iter()
+            .map(|spec_path| {
+                let section = if spec_path.ends_with("INTENT.md") {
+                    "Acceptance Criteria".to_string()
+                } else if spec_path.ends_with("ARCHITECTURE.md") {
+                    "Risks and Mitigations".to_string()
+                } else {
+                    "Failure Semantics".to_string()
+                };
+                LivingSpecProposalDraft {
+                    spec_path,
+                    section,
+                    proposed_guardrail: format!(
+                        "Guard against '{}' ({}): {}",
+                        redacted_sig, redacted_title, redacted_root
+                    ),
+                    affected_paths: bundle.affected_paths.clone(),
+                    incident_ref: bundle.incident_ref.trim().to_string(),
+                }
+            })
+            .collect();
+
+        let knowledge_digest = sha256_hex(
+            format!("knowledge|{}|{}", redacted_sig, bundle.incident_ref.trim()).as_bytes(),
+        );
+        let knowledge_artifact_draft = PostmortemKnowledgeDraft {
+            knowledge_id: format!("know_pm_{}", &knowledge_digest[..16]),
+            postmortem_id: bundle.postmortem_id.trim().to_string(),
+            incident_ref: bundle.incident_ref.trim().to_string(),
+            failure_signature: redacted_sig,
+            recurring_count: bundle.recurring_count.max(1),
+            remediation_operation_id: operation_id,
+            anchor: bundle.anchor.clone(),
+            lesson_summary: redacted_root,
+            grants_readiness: false,
+        };
+
+        Ok(Self {
+            schema_version: "amnion.postmortem_hardening.v1".to_string(),
+            postmortem_id: bundle.postmortem_id.trim().to_string(),
+            remediation_todo,
+            regression_claim_draft,
+            living_spec_proposals,
+            knowledge_artifact_draft,
+        })
+    }
+}
+
+fn sanitize_single_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_was_space = false;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !last_was_space && !out.is_empty() {
+                out.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_was_space = false;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn sanitize_tag(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':' | '.') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        text.to_string()
+    } else {
+        text.chars().take(max_chars).collect()
+    }
 }
 
 fn validate_optional_meta(

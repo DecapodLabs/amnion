@@ -3,7 +3,8 @@ use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::decapod_todo::ALLOWED_TODO_PRIORITIES;
 use crate::events::RequestMode;
 use crate::projection::{
-    Attention, AttentionCategory, AuthoritativeProofState, IntentProjection, OperationalState,
+    Attention, AttentionCategory, AuthoritativeProofState, DeliveryLinkState,
+    InquisitionCapabilityState, InquisitionProjection, IntentProjection, OperationalState,
 };
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
@@ -297,7 +298,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
         Line::from(vec![
             Span::styled("j/k", palette.key()),
             Span::raw(" nav "),
-            Span::styled("1-6/i", palette.key()),
+            Span::styled("1-7/i/I", palette.key()),
             Span::raw(" tab "),
             Span::styled("m", palette.key()),
             Span::raw(" mode "),
@@ -314,11 +315,11 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
         Line::from(vec![
             Span::styled("j/k", palette.key()),
             Span::raw(" nav  "),
-            Span::styled("1-6/i", palette.key()),
+            Span::styled("1-7/i/I", palette.key()),
             Span::raw(" tabs  "),
             Span::styled("e/n", palette.key()),
             Span::raw(" ask/new  "),
-            Span::styled("t", palette.key()),
+            Span::styled("t/w", palette.key()),
             Span::raw(" todo  "),
             Span::styled("m", palette.key()),
             Span::raw(" mode  "),
@@ -421,6 +422,24 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
         return;
     }
 
+    if app.active_tab == DetailTab::Inquisition {
+        let lines = build_inquisition_tab(app, palette);
+        let unavail_count = app
+            .active_inquisition()
+            .map(InquisitionProjection::unavailable_capability_count)
+            .unwrap_or(10);
+        let title =
+            format!(" Terminal Inquisition Lens (read-only · unavailable={unavail_count}) ");
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            vertical[1],
+        );
+        return;
+    }
+
     let Some(projection) = app.selected_projection() else {
         let mut empty_lines = vec![Line::from(
             "No governed intents available. Press 't' to author a Decapod todo (no LLM required), 'e' to ask, or 'm' then 'n' to compose.",
@@ -460,7 +479,7 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
         DetailTab::Workspace => build_workspace_tab(projection, palette),
         DetailTab::Validation => build_validation_tab(projection, palette),
         DetailTab::Events => build_events_tab(app, projection),
-        DetailTab::Inbox => unreachable!(),
+        DetailTab::Inbox | DetailTab::Inquisition => unreachable!(),
     };
 
     let title = format!(
@@ -1631,6 +1650,432 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     lines
 }
 
+fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let Some(inq) = app.active_inquisition() else {
+        return vec![
+            Line::from(Span::styled(
+                "[INQ:UNAVAIL] Terminal Inquisition Lens — No Decapod inquisition observations loaded.",
+                palette.attention(),
+            )),
+            Line::from(
+                "Run with live Decapod RPC (`amnion`) or deterministic fixtures (`amnion --fixture`).",
+            ),
+        ];
+    };
+
+    let anchor_str = inq
+        .commit_anchor
+        .as_ref()
+        .map(|a| sanitize(&a.compact_label()))
+        .unwrap_or_else(|| "(unpinned)".to_string());
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled("Terminal Inquisition Lens ", palette.brand()),
+            Span::raw(format!(
+                "Anchor: {anchor_str} | Freshness: {} | grants_current_readiness={}",
+                sanitize(&inq.overall_freshness.label()),
+                inq.grants_current_readiness,
+            )),
+        ]),
+        Line::from(format!(
+            "Capabilities: impact={} cov={} rca={} chain={} handoff={} | sdlc={} sc={} env={} meter={} cmp={}",
+            inq.impact.status.text_badge(),
+            inq.coverage.status.text_badge(),
+            inq.root_cause.status.text_badge(),
+            inq.delivery_chain.status.text_badge(),
+            inq.handoff.status.text_badge(),
+            inq.sdlc.sdlc_status.text_badge(),
+            inq.sdlc.supply_chain_status.text_badge(),
+            inq.sdlc.verification_envelopes_status.text_badge(),
+            inq.sdlc.resource_accounting_status.text_badge(),
+            inq.sdlc.compliance_status.text_badge(),
+        )),
+        Line::from(""),
+    ];
+
+    // 1. 8-Link Delivery Custody Chain with explicit `first_broken_link`.
+    lines.push(Line::from(vec![
+        Span::styled(
+            "1. Delivery Custody Chain ",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            inq.delivery_chain.status.text_badge(),
+            inquisition_status_style(&inq.delivery_chain.status, palette),
+        ),
+    ]));
+    if let Some(ref broken) = inq.delivery_chain.first_broken_link {
+        lines.push(Line::from(Span::styled(
+            format!("  [BROKEN:FIRST] first_broken_link={}", sanitize(broken)),
+            palette.attention(),
+        )));
+    }
+    if inq.delivery_chain.links.is_empty() {
+        lines.push(Line::from(format!(
+            "  {}",
+            sanitize(&inq.delivery_chain.status.label())
+        )));
+    } else {
+        for link in &inq.delivery_chain.links {
+            let first_tag =
+                if inq.delivery_chain.first_broken_link.as_deref() == Some(link.link_id.as_str()) {
+                    " [BROKEN:FIRST]"
+                } else {
+                    ""
+                };
+            let detail = link
+                .detail
+                .as_deref()
+                .map(|d| format!(" — {}", sanitize(d)))
+                .unwrap_or_default();
+            let ev_ref = link
+                .evidence_ref
+                .as_deref()
+                .map(|r| format!(" ref={}", sanitize(r)))
+                .unwrap_or_default();
+            let style = match link.state {
+                DeliveryLinkState::Broken => palette.attention(),
+                _ => Style::default(),
+            };
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  {}. {} {}{}{}{}",
+                    link.index,
+                    link.state.text_badge(),
+                    sanitize(&link.label),
+                    first_tag,
+                    ev_ref,
+                    detail,
+                ),
+                style,
+            )));
+        }
+    }
+
+    // 2. Blast-Radius Rings & Unmapped Paths (`inquisition.impact`).
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "2. Blast-Radius Impact ",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            inq.impact.status.text_badge(),
+            inquisition_status_style(&inq.impact.status, palette),
+        ),
+    ]));
+    if inq.impact.blast_radius_rings.is_empty() {
+        lines.push(Line::from(format!(
+            "  {}",
+            sanitize(&inq.impact.status.label())
+        )));
+    } else {
+        for ring in &inq.impact.blast_radius_rings {
+            lines.push(Line::from(format!(
+                "  {} {}: {}",
+                sanitize(&ring.risk_badge),
+                sanitize(&ring.category),
+                ring.targets
+                    .iter()
+                    .map(|t| sanitize(t))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )));
+        }
+    }
+    if inq.impact.structural_observation_absent {
+        lines.push(Line::from(Span::styled(
+            "  ! [BLIND:STRUCT] STRUCTURAL_OBSERVATION_ABSENT",
+            palette.attention(),
+        )));
+    }
+    if !inq.impact.unmapped_changed_paths.is_empty() {
+        lines.push(Line::from(format!(
+            "  ! unmapped_changed_paths: {}",
+            inq.impact
+                .unmapped_changed_paths
+                .iter()
+                .map(|p| sanitize(p))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )));
+    }
+
+    // 3. Epistemic Coverage & Zero-Evidence Blind Spots (never synthetic %).
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "3. Epistemic Coverage (no synthetic %) ",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            inq.coverage.status.text_badge(),
+            inquisition_status_style(&inq.coverage.status, palette),
+        ),
+    ]));
+    if inq.coverage.status.is_unavailable() {
+        lines.push(Line::from(format!(
+            "  {}",
+            sanitize(&inq.coverage.status.label())
+        )));
+    } else {
+        lines.push(Line::from(format!(
+            "  verified_current={} | asserted_unproven={} | stale_or_drifted={} | contradicted={} | abstained={} | zero_evidence_blind_spots={}",
+            inq.coverage.verified_current.len(),
+            inq.coverage.asserted_unproven.len(),
+            inq.coverage.stale_or_drifted.len(),
+            inq.coverage.contradicted_or_counterexampled.len(),
+            inq.coverage.abstained_or_inaccessible.len(),
+            inq.coverage.zero_evidence_blind_spots.len(),
+        )));
+        if !inq.coverage.zero_evidence_blind_spots.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  ! [BLIND:ZERO-EV] {}",
+                    inq.coverage
+                        .zero_evidence_blind_spots
+                        .iter()
+                        .map(|s| sanitize(s))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                ),
+                palette.attention(),
+            )));
+        }
+    }
+
+    // 4. Competing Root-Cause Hypotheses & Stale Assumptions.
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "4. Competing Root-Cause Hypotheses ",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            inq.root_cause.status.text_badge(),
+            inquisition_status_style(&inq.root_cause.status, palette),
+        ),
+    ]));
+    if inq.root_cause.cause_unknown {
+        lines.push(Line::from(Span::styled(
+            "  [CAUSE:UNKNOWN] Counterfactual humility: causal attribution unresolved",
+            palette.attention(),
+        )));
+    }
+    if inq.root_cause.hypotheses.is_empty() && !inq.root_cause.cause_unknown {
+        lines.push(Line::from(format!(
+            "  {}",
+            sanitize(&inq.root_cause.status.label())
+        )));
+    } else {
+        for hyp in &inq.root_cause.hypotheses {
+            let tag = if hyp.retracted {
+                "[RETRACTED]"
+            } else {
+                "[ACTIVE]"
+            };
+            lines.push(Line::from(format!(
+                "  #{} {} [{}] {} ({})",
+                hyp.rank,
+                tag,
+                sanitize(&hyp.domain),
+                sanitize(&hyp.summary),
+                sanitize(&hyp.confidence_class),
+            )));
+            if let Some(ref note) = hyp.counterfactual_note {
+                lines.push(Line::from(format!(
+                    "     counterfactual: {}",
+                    sanitize(note)
+                )));
+            }
+        }
+    }
+
+    let mut all_stale = inq.root_cause.broken_assumptions.clone();
+    for a in &inq.handoff.stale_assumptions {
+        if !all_stale.iter().any(|x| x.assumption_id == a.assumption_id) {
+            all_stale.push(a.clone());
+        }
+    }
+    for a in &inq.sdlc.stale_assumptions {
+        if !all_stale.iter().any(|x| x.assumption_id == a.assumption_id) {
+            all_stale.push(a.clone());
+        }
+    }
+    if !all_stale.is_empty() {
+        lines.push(Line::from("  Stale / Broken Assumptions:"));
+        for assump in &all_stale {
+            lines.push(Line::from(format!(
+                "    ! [ASSUMP:STALE] {}: {} ({})",
+                sanitize(&assump.assumption_id),
+                sanitize(&assump.summary),
+                sanitize(&assump.stale_reason),
+            )));
+        }
+    }
+
+    // 5. Verification, Supply-Chain, Migration, CBOM & Compliance Blockers.
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "5. SDLC, Supply-Chain, Verification & Compliance Blockers",
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if let Some(ref tier) = inq.sdlc.supply_chain_provenance_tier {
+        lines.push(Line::from(format!(
+            "  Supply-Chain Provenance: [SC:{}]",
+            sanitize(&tier.to_ascii_uppercase())
+        )));
+    }
+    for flake in &inq.sdlc.flaky_checks {
+        let badge = if flake.retry_pass_masked {
+            "[FLAKY:MASKED]"
+        } else {
+            "[FLAKY]"
+        };
+        lines.push(Line::from(format!(
+            "  ! {badge} {} ({}) — {}",
+            sanitize(&flake.check_name),
+            sanitize(&flake.classification),
+            sanitize(&flake.detail),
+        )));
+    }
+    for dr in &inq.sdlc.stale_dr_drills {
+        lines.push(Line::from(format!(
+            "  ! [DR:STALE] {} state={} rpo={} rto={}",
+            sanitize(&dr.drill_id),
+            sanitize(&dr.state),
+            sanitize(dr.rpo_measured.as_deref().unwrap_or("-")),
+            sanitize(dr.rto_measured.as_deref().unwrap_or("-")),
+        )));
+    }
+    for mig in &inq.sdlc.migration_blockers {
+        lines.push(Line::from(format!(
+            "  ! [MIG:BREAK] {} ({}) — {}",
+            sanitize(&mig.migration_ref),
+            sanitize(&mig.classification),
+            sanitize(&mig.detail),
+        )));
+    }
+    for cbom in &inq.sdlc.cbom_blockers {
+        lines.push(Line::from(format!(
+            "  ! [CBOM:GAP] {} {} @{} ({}) — {}",
+            sanitize(&cbom.finding_id),
+            sanitize(&cbom.algorithm),
+            sanitize(&cbom.location),
+            sanitize(&cbom.posture),
+            sanitize(&cbom.detail),
+        )));
+    }
+    for cmp in &inq.sdlc.compliance_verdicts {
+        lines.push(Line::from(format!(
+            "  * {} {}/{} — {}",
+            cmp.text_badge(),
+            sanitize(&cmp.framework),
+            sanitize(&cmp.control_id),
+            sanitize(&cmp.summary),
+        )));
+    }
+
+    // 6. Live Token & Retry Burn (exact numeric; unavailable preserved as `unavailable`).
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "6. Resource & Retry Burn ",
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            inq.sdlc.resource_accounting_status.text_badge(),
+            inquisition_status_style(&inq.sdlc.resource_accounting_status, palette),
+        ),
+    ]));
+    let burn = &inq.sdlc.resource_burn;
+    let fmt_opt = |v: Option<u64>| {
+        v.map(|n| n.to_string())
+            .unwrap_or_else(|| "unavailable".to_string())
+    };
+    lines.push(Line::from(format!(
+        "  [BURN] tokens={} (in={} out={}) | retries={} | ci_flake_waste_s={} | src={}",
+        fmt_opt(burn.total_tokens),
+        fmt_opt(burn.input_tokens),
+        fmt_opt(burn.output_tokens),
+        fmt_opt(burn.retry_count),
+        fmt_opt(burn.ci_flake_waste_seconds),
+        if burn.telemetry_source.is_empty() {
+            "unavailable"
+        } else {
+            burn.telemetry_source.as_str()
+        },
+    )));
+    if !burn.regression_flags.is_empty() {
+        lines.push(Line::from(format!(
+            "  ! [BURN:REGRESS] {}",
+            burn.regression_flags
+                .iter()
+                .map(|f| sanitize(f))
+                .collect::<Vec<_>>()
+                .join(", "),
+        )));
+    }
+
+    // 7. Selectable SDLC / Compliance Signals -> One-Key Todo Authoring (#27).
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "7. Evidence-Anchored SDLC Signals ({}) — j/k select, 't'/'w' author Decapod todo",
+            inq.sdlc.signals.len()
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if inq.sdlc.signals.is_empty() {
+        lines.push(Line::from(
+            "  No actionable SDLC/compliance signals observed.",
+        ));
+    } else {
+        for (idx, sig) in inq.sdlc.signals.iter().enumerate() {
+            let cursor = if idx == app.inquisition_signal_selected {
+                ">"
+            } else {
+                " "
+            };
+            let style = if idx == app.inquisition_signal_selected {
+                palette.selected()
+            } else {
+                Style::default()
+            };
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "  {cursor} [{}] {} ({}) {}",
+                    sanitize(sig.entity_kind.label()),
+                    sanitize(&sig.title),
+                    sanitize(&sig.canonical_ref),
+                    sanitize(&sig.anchor.compact_label()),
+                ),
+                style,
+            )));
+        }
+    }
+
+    if !inq.diagnostics.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled("Diagnostics:", palette.muted())));
+        for diag in inq.diagnostics.iter().take(6) {
+            lines.push(Line::from(format!("  - {}", sanitize(diag))));
+        }
+    }
+
+    lines
+}
+
+fn inquisition_status_style(state: &InquisitionCapabilityState, palette: &Palette) -> Style {
+    match state {
+        InquisitionCapabilityState::Available => palette.key(),
+        InquisitionCapabilityState::Stale { .. }
+        | InquisitionCapabilityState::CapabilityUnavailable { .. }
+        | InquisitionCapabilityState::Unsupported { .. }
+        | InquisitionCapabilityState::Degraded => palette.attention(),
+    }
+}
+
 fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
     vec![
         Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
@@ -1670,7 +2115,7 @@ fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
 
 fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
     let (max_w, max_h) = match app.input_mode {
-        InputMode::AuthorTodo { .. } => (72, 13),
+        InputMode::AuthorTodo { .. } | InputMode::ConfirmSdlcTodo { .. } => (76, 14),
         _ => (68, 10),
     };
     let modal_width = area
@@ -1731,6 +2176,40 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                 ],
             )
         }
+        InputMode::ConfirmSdlcTodo {
+            draft,
+            signal_ref,
+            commit_anchor,
+        } => (
+            " Author Evidence-Anchored Decapod Todo [grants_authority=false] ",
+            vec![
+                Line::from(format!(
+                    "Backend: {} {}   Anchor: {}",
+                    sanitize(&app.repo_backend.text_badge()),
+                    sanitize(&app.repo_backend.label()),
+                    sanitize(commit_anchor),
+                )),
+                Line::from(format!("Title: {}", sanitize(&draft.title))),
+                Line::from(format!(
+                    "Ref: {}   Scope: {}   Priority: {}",
+                    sanitize(signal_ref),
+                    sanitize(draft.scope.as_deref().unwrap_or("-")),
+                    sanitize(draft.priority.as_deref().unwrap_or("medium")),
+                )),
+                Line::from(format!(
+                    "Operation ID (idempotent): {}",
+                    sanitize(draft.operation_id.as_deref().unwrap_or("-")),
+                )),
+                Line::from(format!(
+                    "Tags: {}",
+                    sanitize(draft.tags.as_deref().unwrap_or("-")),
+                )),
+                Line::from(
+                    "Redacted empirical summary will persist via `decapod todo add --format json --headless`.",
+                ),
+                Line::from("Enter: confirm & author todo   Esc: cancel"),
+            ],
+        ),
         InputMode::ContextualPrompt {
             mode,
             buffer,

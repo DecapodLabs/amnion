@@ -13,7 +13,8 @@ use crate::events::{
     SelectionScope, SourceFreshness, SourceType, now_iso8601,
 };
 use crate::projection::{
-    Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, IntentProjection, Reducer,
+    Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, InquisitionProjection,
+    IntentProjection, Reducer, SdlcSignalItem,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::{Deserialize, Serialize};
@@ -62,10 +63,11 @@ pub enum DetailTab {
     Validation,
     Events,
     Inbox,
+    Inquisition,
 }
 
 impl DetailTab {
-    pub fn all() -> [Self; 6] {
+    pub fn all() -> [Self; 7] {
         [
             Self::Summary,
             Self::Conversation,
@@ -73,6 +75,7 @@ impl DetailTab {
             Self::Validation,
             Self::Events,
             Self::Inbox,
+            Self::Inquisition,
         ]
     }
 
@@ -84,6 +87,7 @@ impl DetailTab {
             Self::Validation => 4,
             Self::Events => 5,
             Self::Inbox => 6,
+            Self::Inquisition => 7,
         }
     }
 
@@ -95,6 +99,7 @@ impl DetailTab {
             Self::Validation => "Validation",
             Self::Events => "Events",
             Self::Inbox => "Inbox",
+            Self::Inquisition => "Inquisition",
         }
     }
 
@@ -105,18 +110,20 @@ impl DetailTab {
             Self::Workspace => Self::Validation,
             Self::Validation => Self::Events,
             Self::Events => Self::Inbox,
-            Self::Inbox => Self::Summary,
+            Self::Inbox => Self::Inquisition,
+            Self::Inquisition => Self::Summary,
         }
     }
 
     pub fn previous(self) -> Self {
         match self {
-            Self::Summary => Self::Inbox,
+            Self::Summary => Self::Inquisition,
             Self::Conversation => Self::Summary,
             Self::Workspace => Self::Conversation,
             Self::Validation => Self::Workspace,
             Self::Events => Self::Validation,
             Self::Inbox => Self::Events,
+            Self::Inquisition => Self::Inbox,
         }
     }
 }
@@ -133,6 +140,11 @@ pub enum InputMode {
         description: String,
         priority_index: usize,
         active_field: u8,
+    },
+    ConfirmSdlcTodo {
+        draft: DecapodTodoDraft,
+        signal_ref: String,
+        commit_anchor: String,
     },
     ContextualPrompt {
         mode: RequestMode,
@@ -235,6 +247,8 @@ pub struct App {
     pub decapod_bin: Option<PathBuf>,
     pub repo_backend: DecapodBackendPosture,
     pub last_authored_todo: Option<AuthoredDecapodTodo>,
+    pub inquisition_override: Option<InquisitionProjection>,
+    pub inquisition_signal_selected: usize,
     pub status_notice: Option<String>,
     pub should_quit: bool,
 }
@@ -297,6 +311,8 @@ impl App {
             decapod_bin: None,
             repo_backend: DecapodBackendPosture::Local,
             last_authored_todo: None,
+            inquisition_override: None,
+            inquisition_signal_selected: 0,
             status_notice: None,
             should_quit: false,
         }
@@ -309,6 +325,122 @@ impl App {
     ) {
         self.repo_backend = repo_backend;
         self.decapod_bin = decapod_bin;
+    }
+
+    pub fn set_inquisition_override(&mut self, inquisition: Option<InquisitionProjection>) {
+        self.inquisition_override = inquisition;
+        self.clamp_inquisition_signal_index();
+    }
+
+    /// Returns the active Terminal Inquisition Lens projection: prefers the currently
+    /// selected intent's inquisition, then `inquisition_override`, then the richest
+    /// intent carrying an inquisition projection.
+    pub fn active_inquisition(&self) -> Option<&InquisitionProjection> {
+        self.selected_projection()
+            .and_then(|p| p.inquisition.as_ref())
+            .or(self.inquisition_override.as_ref())
+            .or_else(|| {
+                self.projections
+                    .iter()
+                    .filter_map(|p| p.inquisition.as_ref())
+                    .find(|inq| {
+                        !inq.sdlc.signals.is_empty() || inq.unavailable_capability_count() == 0
+                    })
+            })
+            .or_else(|| self.projections.iter().find_map(|p| p.inquisition.as_ref()))
+    }
+
+    pub fn selected_sdlc_signal(&self) -> Option<&SdlcSignalItem> {
+        let inq = self.active_inquisition()?;
+        inq.sdlc.signals.get(self.inquisition_signal_selected)
+    }
+
+    fn clamp_inquisition_signal_index(&mut self) {
+        let count = self
+            .active_inquisition()
+            .map(|inq| inq.sdlc.signals.len())
+            .unwrap_or(0);
+        if count == 0 {
+            self.inquisition_signal_selected = 0;
+        } else if self.inquisition_signal_selected >= count {
+            self.inquisition_signal_selected = count - 1;
+        }
+    }
+
+    pub fn next_inquisition_signal(&mut self) {
+        let count = self
+            .active_inquisition()
+            .map(|inq| inq.sdlc.signals.len())
+            .unwrap_or(0);
+        if count > 0 {
+            self.inquisition_signal_selected = (self.inquisition_signal_selected + 1) % count;
+            self.sync_selection_from_sdlc_signal();
+        }
+    }
+
+    pub fn previous_inquisition_signal(&mut self) {
+        let count = self
+            .active_inquisition()
+            .map(|inq| inq.sdlc.signals.len())
+            .unwrap_or(0);
+        if count > 0 {
+            self.inquisition_signal_selected = self
+                .inquisition_signal_selected
+                .checked_sub(1)
+                .unwrap_or(count - 1);
+            self.sync_selection_from_sdlc_signal();
+        }
+    }
+
+    fn sync_selection_from_sdlc_signal(&mut self) {
+        let Some(sig) = self.selected_sdlc_signal().cloned() else {
+            return;
+        };
+        let repo_id = self
+            .selected_projection()
+            .and_then(|p| p.repo_id.clone())
+            .unwrap_or_else(|| self.default_repo_id.clone());
+        let provenance = SelectionProvenance {
+            source: SourceType::Decapod,
+            transport: Some("decapod/inquisition".to_string()),
+            observed_at: now_iso8601(),
+            authoritative: false,
+        };
+        if let Ok(ctx) = SelectionContext::for_sdlc_signal(
+            repo_id,
+            sig.entity_kind,
+            sig.canonical_ref,
+            sig.title,
+            &sig.anchor,
+            provenance,
+        ) {
+            self.selection_context = Some(ctx);
+            self.selection_notice = None;
+        }
+    }
+
+    /// Pre-populates a one-confirmation evidence-anchored Decapod todo modal from the
+    /// currently selected SDLC/compliance signal in the Terminal Inquisition Lens (#27).
+    pub fn open_sdlc_todo_modal(&mut self, repo: &Path) -> bool {
+        let Some(sig) = self.selected_sdlc_signal().cloned() else {
+            return false;
+        };
+        self.repo_backend = detect_repo_backend(repo);
+        let selection = sig.to_evidence_selection();
+        match DecapodTodoDraft::from_sdlc_selection(&selection) {
+            Ok(draft) => {
+                self.input_mode = InputMode::ConfirmSdlcTodo {
+                    draft,
+                    signal_ref: sig.canonical_ref,
+                    commit_anchor: sig.anchor.compact_label(),
+                };
+                true
+            }
+            Err(err) => {
+                self.status_notice = Some(format!("Cannot draft SDLC todo: {err}"));
+                false
+            }
+        }
     }
 
     /// Authors a Decapod todo directly via `decapod todo add --format json --headless`
@@ -912,6 +1044,12 @@ impl App {
             KeyCode::Down | KeyCode::Char('j') => {
                 if self.active_tab == DetailTab::Inbox {
                     self.next_inbox_item();
+                } else if self.active_tab == DetailTab::Inquisition
+                    && self
+                        .active_inquisition()
+                        .is_some_and(|inq| !inq.sdlc.signals.is_empty())
+                {
+                    self.next_inquisition_signal();
                 } else {
                     self.next_intent();
                 }
@@ -919,6 +1057,12 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => {
                 if self.active_tab == DetailTab::Inbox {
                     self.previous_inbox_item();
+                } else if self.active_tab == DetailTab::Inquisition
+                    && self
+                        .active_inquisition()
+                        .is_some_and(|inq| !inq.sdlc.signals.is_empty())
+                {
+                    self.previous_inquisition_signal();
                 } else {
                     self.previous_intent();
                 }
@@ -926,6 +1070,8 @@ impl App {
             KeyCode::Char(']') => {
                 if self.active_tab == DetailTab::Conversation {
                     self.cycle_citation(true);
+                } else if self.active_tab == DetailTab::Inquisition {
+                    self.next_inquisition_signal();
                 } else {
                     self.next_inbox_item();
                 }
@@ -933,6 +1079,8 @@ impl App {
             KeyCode::Char('[') => {
                 if self.active_tab == DetailTab::Conversation {
                     self.cycle_citation(false);
+                } else if self.active_tab == DetailTab::Inquisition {
+                    self.previous_inquisition_signal();
                 } else {
                     self.previous_inbox_item();
                 }
@@ -979,6 +1127,11 @@ impl App {
             KeyCode::Char('6') | KeyCode::Char('i') => {
                 self.active_tab = DetailTab::Inbox;
                 self.detail_scroll = 0;
+            }
+            KeyCode::Char('7') | KeyCode::Char('I') => {
+                self.active_tab = DetailTab::Inquisition;
+                self.detail_scroll = 0;
+                self.clamp_inquisition_signal_index();
             }
             KeyCode::Tab => {
                 self.active_tab = self.active_tab.next();
@@ -1027,6 +1180,9 @@ impl App {
                 }
             }
             KeyCode::Char('t') => {
+                if self.active_tab == DetailTab::Inquisition && self.open_sdlc_todo_modal(repo) {
+                    return;
+                }
                 self.repo_backend = detect_repo_backend(repo);
                 self.input_mode = InputMode::AuthorTodo {
                     title: String::new(),
@@ -1034,6 +1190,14 @@ impl App {
                     priority_index: 2,
                     active_field: 0,
                 };
+            }
+            KeyCode::Char('w') => {
+                if !self.open_sdlc_todo_modal(repo) {
+                    self.status_notice = Some(
+                        "No SDLC/compliance signal selected; open tab 7 (Inquisition) first"
+                            .to_string(),
+                    );
+                }
             }
             KeyCode::Char('T') => {
                 if self.guard_mutating_key("submit_intent") {
@@ -1350,6 +1514,10 @@ impl App {
                         let _ = self.author_todo(repo, &draft);
                         return;
                     }
+                    InputMode::ConfirmSdlcTodo { draft, .. } => {
+                        let _ = self.author_todo(repo, &draft);
+                        return;
+                    }
                     InputMode::ContextualPrompt {
                         mode: req_mode,
                         buffer,
@@ -1532,6 +1700,7 @@ impl App {
                 }
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
+                | InputMode::ConfirmSdlcTodo { .. }
                 | InputMode::Normal => {}
             },
             KeyCode::Char(ch) => match &mut self.input_mode {
@@ -1570,6 +1739,7 @@ impl App {
                 }
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
+                | InputMode::ConfirmSdlcTodo { .. }
                 | InputMode::Normal => {}
             },
             _ => {}
