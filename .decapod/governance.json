@@ -1,35 +1,58 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "8b654faf8ae40195fb6432c161f90409f51e78bb"
+    "accepted_commit": "7add8c001fbf336e8d2bfb0ce206d58597ba85c4",
+    "unresolved": {
+      "claim:claim-amnion-24-decapod-todo-authoring": {
+        "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
+        "proof_refs": [
+          "tests/decapod_todo_authoring_24.rs"
+        ],
+        "statement": "Amnion authors and lists structured Decapod todos directly via decapod todo add/list --format json --headless without requiring an LLM provider, enforces -- title separation and fail-closed remote backend handling preserving operation_id, and supports optional todo_id handoff to Pincher.",
+        "status": "open"
+      }
+    }
   },
   "change": {
-    "id": "change_01M9TEVGB8SZEHAP9GX27Q5VQA",
-    "base_commit": "8b654faf8ae40195fb6432c161f90409f51e78bb",
+    "id": "change_01M9XGPGS13ZFCKWSNS44NNK23",
+    "base_commit": "7add8c001fbf336e8d2bfb0ce206d58597ba85c4",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-24-decapod-todo-authoring": {
-      "statement": "Amnion authors and lists structured Decapod todos directly via decapod todo add/list --format json --headless without requiring an LLM provider, enforces -- title separation and fail-closed remote backend handling preserving operation_id, and supports optional todo_id handoff to Pincher.",
-      "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
+    "claim-amnion-26-inquisition-lens": {
+      "statement": "Amnion consumes read-only Decapod inquisition.* and observe.{sdlc,supply_chain,verification_envelopes,resource_accounting,compliance} surfaces with typed CapabilityUnavailable/Stale graceful degradation on older binaries and renders a monochrome-safe Terminal Inquisition Lens with deterministic --fixture states and --json export.",
+      "falsifier": "Unsupported Decapod ops crash or fabricate verdicts, synthetic percentages hide zero-evidence blind spots, first_broken_link or non-color badges are missing, or inquisition data mutates authoritative proof readiness.",
       "status": "open",
       "proof_refs": [
-        "tests/decapod_todo_authoring_24.rs"
+        "tests/inquisition_lens_26.rs"
+      ]
+    },
+    "claim-amnion-27-sdlc-postmortem-todos": {
+      "statement": "Amnion extends SelectionEntityKind with CiRun, IacStack, RuntimeService, TelemetrySignal, SupplyChainFinding, and ComplianceGap anchored to canonical sdlc:/xrepo: refs and exact (commit_sha, branch, tag) with grants_authority=false, and provides DecapodTodoDraft::from_sdlc_selection and from_postmortem with secret redaction, deterministic operation_id deduplication, and closed-loop postmortem hardening drafts.",
+      "falsifier": "Any SDLC/postmortem todo allows grants_authority=true, drops canonical refs or revision anchors, leaks secrets into drafted descriptions, fails closed-loop dedupe, or fabricates proof.",
+      "status": "open",
+      "proof_refs": [
+        "tests/sdlc_postmortem_todos_27.rs"
+      ]
+    },
+    "claim-amnion-31-ticket-intake": {
+      "statement": "Amnion provides ticket-manager-agnostic intent intake and proof-backed status mirroring adapters (GitHub Issues, Jira, Linear, GitLab Issues, Shortcut, and zero-tracker Manual) implementing decapod.intent.intake.v1 with fail-closed decapod eval gating, deterministic operation_id deduplication, host-only credentials, and zero raw secret persistence.",
+      "falsifier": "Any adapter fails normalization/idempotency/redaction/mirror tests, bypasses prompt safety evaluation, fabricates unverified status transitions, or persists credentials in .decapod/.",
+      "status": "open",
+      "proof_refs": [
+        "tests/ticket_intake_31.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "ckpt-amnion-24-impl",
-      "summary": "Implement direct Decapod todo authoring in Amnion CLI, TUI, and library (#24) with tests and updated living specs",
-      "input_digest": "sha256:a05a97fece04477f3bd9023fdd8d3f0c6981c09e06c4cc7f5f46e16f49c7b804",
-      "proof_refs": [
-        "tests/decapod_todo_authoring_24.rs"
-      ]
+      "id": "cp-h1-wave1-initial",
+      "summary": "Implement Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), read-only Inquisition & SDLC enrichment + Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
+      "input_digest": "sha256:39fd3ac5a7ae361675024912c1f3f6b3af9d8e3b08224037860ae50794fc0629"
     }
   ],
   "intents": {
-    "intent:change_01M9TEVGB8SZEHAP9GX27Q5VQA": {
+    "intent:change_01M9XGPGS13ZFCKWSNS44NNK23": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -39,119 +62,178 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9TEVGB8SZEHAP9GX27Q5VQA",
+      "id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Author Decapod todos directly from Amnion (#24)\n\nImplement direct Decapod todo authoring in Amnion (#24) with local/remote backend detection, fail-closed remote errors, safe argument construction, CLI and TUI/action support, tests, and living specs.",
-      "refined_intent": "Author Decapod todos directly from Amnion (#24)\n\nImplement direct Decapod todo authoring in Amnion (#24) with local/remote backend detection, fail-closed remote errors, safe argument construction, CLI and TUI/action support, tests, and living specs.",
+      "raw_intent": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
+      "refined_intent": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
       "status": "refined",
       "updated_sequence": 3
     }
   },
   "sections": {
     "plan": {
-      "constraints": {
-        "file_touch_budget": null,
-        "forbidden_paths": []
-      },
-      "deferred_questions": [],
-      "human_questions": [],
-      "intent": "Author Decapod todos directly from Amnion (#24)\n\nImplement direct Decapod todo authoring in Amnion (#24) with local/remote backend detection, fail-closed remote errors, safe argument construction, CLI and TUI/action support, tests, and living specs.",
-      "phases": [],
+      "constraints": {},
+      "intent": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
       "proof_hooks": [
         "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented src/decapod_todo.rs execution path, CLI/TUI authoring flow, and remote fail-closed / flag-separation mitigations",
-          "reviewed_code_fingerprint": "900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d",
-          "reviewed_diff_fingerprint": "ab82907d8a31188c05c848782e158ae8ad47a20969ea5f86d5350096084a75bf",
-          "spec_material_hash": "5ebd7dd69b21d848b608d9150cfa89434581be65fa872553a4594930c606213a"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented Decapod todo library API, amnion todo add/list CLI subcommands, TUI AuthorTodo modal, and submit_intent_for_todo Pincher handoff",
-          "reviewed_code_fingerprint": "900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d",
-          "reviewed_diff_fingerprint": "ab82907d8a31188c05c848782e158ae8ad47a20969ea5f86d5350096084a75bf",
-          "spec_material_hash": "6866cd6dd897085366627e29a5e8eca624c16c73199e5c4a98f541b0dea72015"
-        },
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Foreground daemonless operating model and SLO boundaries remain unchanged by direct CLI/TUI Decapod todo delegation",
-          "reviewed_code_fingerprint": "900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d",
-          "reviewed_diff_fingerprint": "ab82907d8a31188c05c848782e158ae8ad47a20969ea5f86d5350096084a75bf",
-          "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
-        },
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Existing threat model and authority boundaries already forbid shadow databases and shell injection; direct todo delegation uses safe argv with -- separation and fail-closed remote posture",
-          "reviewed_code_fingerprint": "900fde9e3e0ea0c654fe27d38b85984062293b26c0c1088040e1ef0b0554595d",
-          "reviewed_diff_fingerprint": "ab82907d8a31188c05c848782e158ae8ad47a20969ea5f86d5350096084a75bf",
-          "spec_material_hash": "ccfd6f0c63c72b02db5f9e039c1eea97bbc5fd51e3bc2bc949f6f34e87db82d0"
-        }
-      ],
-      "state": "APPROVED",
-      "stop_conditions": [],
-      "title": "Author Decapod todos directly from Amnion (#24)",
+      "state": "DRAFT",
+      "title": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
       "todo_ids": [
-        "secu_01m9tetj1pab9qvj"
+        "bugs_01m9xgncwv25fp3a"
       ],
-      "unknowns": [],
-      "unresolved_contradictions": [],
-      "updated_at": "1797258418Z"
+      "updated_at": "1797360665Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:34d8df7dde36f6d44396da6cf9ee44c1fdba6db5d88cb2a36921bbe2924506fc",
+      "artifact_hash": "sha256:45418f8b17440b91dd1541e0389c9a00a49750620dac2d4491a96481fe2ccc9a",
       "checks": [],
-      "current_phase": "intent",
+      "current_phase": "verification",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9TEVGB8SZEHAP9GX27Q5VQA",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9TEVGB8SZEHAP9GX27Q5VQA",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
             "kind": "refined",
             "sequence": 3
+          },
+          {
+            "detail": "trajectory:branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY",
+            "event_id": "event:4",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
+            "kind": "trajectory_step_recorded",
+            "sequence": 4
+          },
+          {
+            "detail": "trajectory:branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY",
+            "event_id": "event:5",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
+            "kind": "trajectory_step_recorded",
+            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 3,
+        "next_sequence": 5,
         "schema_version": "1.1.0",
-        "trajectories": {}
+        "trajectories": {
+          "branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY": {
+            "evidence_only": true,
+            "id": "branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
+            "steps": [
+              {
+                "action": "planning",
+                "custody_event_id": "event:4",
+                "observations": [
+                  "Cargo.toml",
+                  "src/lib.rs",
+                  "src/main.rs",
+                  "src/events.rs",
+                  "src/decapod_todo.rs",
+                  "src/decapod_enrichment.rs",
+                  "src/projection.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/fixtures.rs"
+                ],
+                "proof_refs": [],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 4,
+                "validation_findings": []
+              },
+              {
+                "action": "verification",
+                "custody_event_id": "event:5",
+                "observations": [
+                  "src/events.rs",
+                  "src/decapod_todo.rs",
+                  "src/ticket_intake.rs",
+                  "src/projection.rs",
+                  "src/decapod_enrichment.rs",
+                  "src/fixtures.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/lib.rs",
+                  "src/main.rs",
+                  "README.md",
+                  "tests/ticket_intake_31.rs",
+                  "tests/inquisition_lens_26.rs",
+                  "tests/sdlc_postmortem_todos_27.rs",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md"
+                ],
+                "proof_refs": [],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 5,
+                "validation_findings": []
+              }
+            ]
+          }
+        }
       },
       "declared_commands": [],
       "destination": "pull request",
       "evidence": [],
-      "inspected_files": [],
-      "intent_id": "intent:change_01M9TEVGB8SZEHAP9GX27Q5VQA",
-      "modified_files": [],
+      "inspected_files": [
+        "Cargo.toml",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/decapod_todo.rs",
+        "src/events.rs",
+        "src/fixtures.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/projection.rs",
+        "src/ui.rs"
+      ],
+      "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
+      "modified_files": [
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        "README.md",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/decapod_todo.rs",
+        "src/events.rs",
+        "src/fixtures.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/projection.rs",
+        "src/ticket_intake.rs",
+        "src/ui.rs",
+        "tests/inquisition_lens_26.rs",
+        "tests/sdlc_postmortem_todos_27.rs",
+        "tests/ticket_intake_31.rs"
+      ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9TEVGFYD4V0G1DJEE855Q2T",
+      "run_id": "branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "secu_01m9tetj1pab9qvj",
+      "task_id": "bugs_01m9xgncwv25fp3a",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

@@ -361,6 +361,12 @@ pub enum SelectionEntityKind {
     Proof,
     Run,
     Workspace,
+    CiRun,
+    IacStack,
+    RuntimeService,
+    TelemetrySignal,
+    SupplyChainFinding,
+    ComplianceGap,
     Unknown(String),
 }
 
@@ -378,9 +384,128 @@ impl SelectionEntityKind {
             Self::Proof => "proof",
             Self::Run => "run",
             Self::Workspace => "workspace",
+            Self::CiRun => "ci_run",
+            Self::IacStack => "iac_stack",
+            Self::RuntimeService => "runtime_service",
+            Self::TelemetrySignal => "telemetry_signal",
+            Self::SupplyChainFinding => "supply_chain_finding",
+            Self::ComplianceGap => "compliance_gap",
             Self::Unknown(value) => value.as_str(),
         }
     }
+
+    pub fn is_sdlc_or_compliance(&self) -> bool {
+        matches!(
+            self,
+            Self::CiRun
+                | Self::IacStack
+                | Self::RuntimeService
+                | Self::TelemetrySignal
+                | Self::SupplyChainFinding
+                | Self::ComplianceGap
+        )
+    }
+
+    pub fn parse_sdlc_kind(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "ci_run" | "ci-run" | "ci" => Some(Self::CiRun),
+            "iac_stack" | "iac-stack" | "iac" => Some(Self::IacStack),
+            "runtime_service" | "runtime-service" | "runtime" => Some(Self::RuntimeService),
+            "telemetry_signal" | "telemetry-signal" | "telemetry" => Some(Self::TelemetrySignal),
+            "supply_chain_finding" | "supply-chain-finding" | "supply_chain" | "cve" => {
+                Some(Self::SupplyChainFinding)
+            }
+            "compliance_gap" | "compliance-gap" | "compliance" => Some(Self::ComplianceGap),
+            _ => None,
+        }
+    }
+}
+
+/// Exact Git revision anchor `(commit_sha, branch, tag)` binding SDLC, compliance,
+/// inquisition, and postmortem signals to immutable repository state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionAnchor {
+    pub commit_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl RevisionAnchor {
+    pub fn new(commit_sha: impl Into<String>) -> Self {
+        Self {
+            commit_sha: commit_sha.into(),
+            branch: None,
+            tag: None,
+        }
+    }
+
+    pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
+        let trimmed = branch.into().trim().to_string();
+        self.branch = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self
+    }
+
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        let trimmed = tag.into().trim().to_string();
+        self.tag = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let sha = self.commit_sha.trim();
+        if sha.is_empty()
+            || sha.len() > 64
+            || sha.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+            || sha.starts_with('-')
+        {
+            return Err("commit_sha");
+        }
+        if let Some(br) = &self.branch
+            && (br.trim().is_empty() || br.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
+        {
+            return Err("branch");
+        }
+        if let Some(tag) = &self.tag
+            && (tag.trim().is_empty()
+                || tag.chars().any(|ch| ch.is_whitespace() || ch.is_control()))
+        {
+            return Err("tag");
+        }
+        Ok(())
+    }
+
+    pub fn compact_label(&self) -> String {
+        let short_sha: String = self.commit_sha.chars().take(12).collect();
+        let br = self.branch.as_deref().unwrap_or("-");
+        let tag = self.tag.as_deref().unwrap_or("-");
+        format!("({short_sha}, branch={br}, tag={tag})")
+    }
+}
+
+/// Returns true iff `reference` is a well-formed canonical `sdlc:` or `xrepo:` handle.
+pub fn is_canonical_sdlc_ref(reference: &str) -> bool {
+    let trimmed = reference.trim();
+    let body = trimmed
+        .strip_prefix("sdlc:")
+        .or_else(|| trimmed.strip_prefix("xrepo:"));
+    let Some(body) = body else {
+        return false;
+    };
+    !body.is_empty()
+        && !trimmed.starts_with('-')
+        && !trimmed
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -537,6 +662,60 @@ impl SelectionContext {
     pub fn with_source_refs(mut self, refs: Vec<String>) -> Self {
         self.source_refs = refs;
         self
+    }
+
+    /// Constructs a selection context anchored to an SDLC or compliance signal (#27).
+    ///
+    /// Enforces canonical `sdlc:` / `xrepo:` ref syntax, exact `(commit_sha, branch, tag)`
+    /// revision binding, and `grants_authority: false` / `include_raw_source: false`.
+    pub fn for_sdlc_signal(
+        repo_id: impl Into<String>,
+        entity_kind: SelectionEntityKind,
+        canonical_ref: impl Into<String>,
+        label: impl Into<String>,
+        anchor: &RevisionAnchor,
+        provenance: SelectionProvenance,
+    ) -> Result<Self, SelectionContextError> {
+        if !entity_kind.is_sdlc_or_compliance() {
+            return Err(SelectionContextError::MissingField("sdlc_entity_kind"));
+        }
+        let canonical_ref = canonical_ref.into();
+        if !is_canonical_sdlc_ref(&canonical_ref) {
+            return Err(SelectionContextError::MissingField(
+                "canonical sdlc:/xrepo: ref",
+            ));
+        }
+        anchor
+            .validate()
+            .map_err(SelectionContextError::MissingField)?;
+
+        let mut source_refs = vec![
+            canonical_ref.clone(),
+            format!("commit:{}", anchor.commit_sha.trim()),
+        ];
+        if let Some(ref br) = anchor.branch {
+            source_refs.push(format!("branch:{}", br.trim()));
+        }
+        if let Some(ref tag) = anchor.tag {
+            source_refs.push(format!("tag:{}", tag.trim()));
+        }
+
+        let mut ctx = Self::new(
+            repo_id,
+            entity_kind,
+            canonical_ref,
+            redact_secrets(&label.into()),
+            provenance,
+        )
+        .with_accepted_rev(anchor.commit_sha.trim())
+        .with_source_refs(source_refs);
+        if let Some(ref br) = anchor.branch {
+            ctx = ctx.with_workspace_branch(br.trim());
+        }
+        ctx.scope.grants_authority = false;
+        ctx.scope.include_raw_source = false;
+        ctx.validate_for_dispatch(RequestMode::ReadOnly)?;
+        Ok(ctx)
     }
 
     pub fn is_stale(&self) -> bool {
@@ -1497,7 +1676,13 @@ pub fn contains_sensitive_material(text: &str) -> bool {
         "pincher_auth_token",
         "decapod_session_password",
         "ghp_",
+        "gho_",
         "github_pat_",
+        "glpat-",
+        "lin_api_",
+        "atatt",
+        "shortcut-token:",
+        "private-token:",
         "sk-ant-",
         "sk-proj-",
         "akia",
@@ -1506,6 +1691,202 @@ pub fn contains_sensitive_material(text: &str) -> bool {
         "localstorage",
     ];
     markers.iter().any(|marker| lower.contains(marker))
+}
+
+/// Deterministic secret redactor for human-facing empirical summaries, ticket intake
+/// bodies, and postmortem/todo descriptions.
+///
+/// Replaces PEM private key blocks, Authorization/Bearer tokens, provider API tokens
+/// (`ghp_`, `github_pat_`, `glpat-`, `lin_api_`, `ATATT`, `sk-`, `AKIA`, `xox*`),
+/// URL embedded credentials (`scheme://user:pass@host`), and common `key=value` secret
+/// assignments with `[REDACTED]`.
+pub fn redact_secrets(input: &str) -> String {
+    let mut text = input.to_string();
+
+    // 1. Scrub PEM private key blocks end-to-end.
+    while let Some(start) = find_ascii_case_insensitive(&text, "-----BEGIN ") {
+        let rest = &text[start..];
+        let is_private_key = find_ascii_case_insensitive(rest, "PRIVATE KEY-----").is_some();
+        if !is_private_key {
+            break;
+        }
+        let end = find_ascii_case_insensitive(rest, "-----END ")
+            .and_then(|rel_end| {
+                let tail = &rest[rel_end..];
+                tail.find("-----").and_then(|first| {
+                    tail[first + 5..]
+                        .find("-----")
+                        .map(|second| start + rel_end + first + 5 + second + 5)
+                })
+            })
+            .unwrap_or(text.len());
+        text.replace_range(start..end, "[REDACTED_PRIVATE_KEY]");
+    }
+
+    // 2. Scrub URLs containing embedded basic-auth credentials (`https://user:pass@host`).
+    text = redact_url_credentials(&text);
+
+    // 3. Scrub line-by-line header/key=value patterns and token prefixes.
+    let mut out_lines = Vec::new();
+    for line in text.lines() {
+        out_lines.push(redact_line_secrets(line));
+    }
+    let mut joined = out_lines.join("\n");
+    if text.ends_with('\n') && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
+}
+
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    let h_lower = haystack.to_ascii_lowercase();
+    let n_lower = needle.to_ascii_lowercase();
+    h_lower.find(&n_lower)
+}
+
+fn redact_url_credentials(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while let Some(rel) = input[cursor..].find("://") {
+        let scheme_end = cursor + rel + 3;
+        out.push_str(&input[cursor..scheme_end]);
+        let after = &input[scheme_end..];
+        let token_end = after
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '>' | ']'))
+            .unwrap_or(after.len());
+        let segment = &after[..token_end];
+        if let Some(at_pos) = segment.find('@') {
+            let authority_prefix = &segment[..at_pos];
+            if !authority_prefix.contains('/') {
+                out.push_str("[REDACTED]@");
+                out.push_str(&segment[at_pos + 1..]);
+                cursor = scheme_end + token_end;
+                continue;
+            }
+        }
+        out.push_str(segment);
+        cursor = scheme_end + token_end;
+    }
+    out.push_str(&input[cursor..]);
+    out
+}
+
+fn redact_line_secrets(line: &str) -> String {
+    let lower = line.to_ascii_lowercase();
+    for header in [
+        "authorization:",
+        "x-api-key:",
+        "private-token:",
+        "shortcut-token:",
+        "cookie:",
+        "set-cookie:",
+    ] {
+        if let Some(pos) = lower.find(header) {
+            let prefix = line[..pos].trim_end();
+            if prefix.is_empty() {
+                return "[REDACTED_HEADER]".to_string();
+            }
+            return format!("{prefix} [REDACTED_HEADER]");
+        }
+    }
+
+    let mut result = String::with_capacity(line.len());
+    let mut tokens = line.split_inclusive(char::is_whitespace).peekable();
+    while let Some(chunk) = tokens.next() {
+        let trimmed = chunk.trim_end_matches(char::is_whitespace);
+        let ws = &chunk[trimmed.len()..];
+        let lower_tok = trimmed.to_ascii_lowercase();
+
+        if lower_tok == "bearer" || lower_tok == "basic" {
+            if let Some(next_chunk) = tokens.next() {
+                let next_trimmed = next_chunk.trim_end_matches(char::is_whitespace);
+                let next_ws = &next_chunk[next_trimmed.len()..];
+                result.push_str("[REDACTED_AUTH]");
+                result.push_str(next_ws);
+            } else {
+                result.push_str("[REDACTED_AUTH]");
+                result.push_str(ws);
+            }
+            continue;
+        }
+
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            let lhs_lower = lhs.to_ascii_lowercase();
+            let sensitive_key = [
+                "token",
+                "password",
+                "passwd",
+                "secret",
+                "api_key",
+                "apikey",
+                "access_key",
+                "private_key",
+                "session_password",
+                "auth_token",
+                "credential",
+            ]
+            .iter()
+            .any(|k| lhs_lower.contains(k));
+            if sensitive_key && !rhs.is_empty() {
+                if lhs_lower.contains("decapod_session_password")
+                    || lhs_lower.contains("pincher_auth_token")
+                {
+                    result.push_str("[REDACTED_ENV_SECRET]");
+                } else {
+                    result.push_str(lhs);
+                    result.push_str("=[REDACTED]");
+                }
+                result.push_str(ws);
+                continue;
+            }
+        }
+
+        if looks_like_secret_token(trimmed) {
+            result.push_str("[REDACTED]");
+            result.push_str(ws);
+        } else {
+            result.push_str(chunk);
+        }
+    }
+    result
+}
+
+fn looks_like_secret_token(token: &str) -> bool {
+    let cleaned = token.trim_matches(|c: char| {
+        matches!(
+            c,
+            '"' | '\'' | ',' | ';' | ')' | '(' | '[' | ']' | '{' | '}' | '<' | '>' | '.'
+        )
+    });
+    let lower = cleaned.to_ascii_lowercase();
+    let prefixes = [
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "lin_api_",
+        "atatt",
+        "sk-ant-",
+        "sk-proj-",
+        "sk-live-",
+        "sk-test-",
+        "akia",
+        "asia",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "decapod_session_password",
+        "pincher_auth_token",
+    ];
+    prefixes
+        .iter()
+        .any(|p| lower.starts_with(p) && cleaned.len() > p.len() + 3)
 }
 
 fn is_sensitive_path(path: &str) -> bool {

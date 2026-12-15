@@ -4,12 +4,20 @@ use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodSourceMode,
 };
 use amnion::decapod_todo::{
-    DecapodBackendPosture, DecapodTodoDraft, DecapodTodoRecord, author_decapod_todo,
+    DecapodBackendPosture, DecapodTodoDraft, DecapodTodoRecord, PostmortemBundleV1,
+    PostmortemHardeningPlan, SdlcEvidenceSelection, author_decapod_todo, build_todo_add_args,
     detect_repo_backend, list_decapod_todos_with_status,
 };
-use amnion::events::{SelectionContext, SourceFreshness, now_iso8601};
+use amnion::events::{
+    RevisionAnchor, SelectionContext, SelectionEntityKind, SourceFreshness, now_iso8601,
+};
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
-use amnion::projection::{AttentionInbox, IntentProjection, Reducer};
+use amnion::projection::{AttentionInbox, InquisitionProjection, IntentProjection, Reducer};
+use amnion::ticket_intake::{
+    CanonicalIntentEnvelope, DecapodEvalSafetyGate, IntentIntakePipeline, IntentSyncPolicy,
+    ManualIntentAdapter, MirrorOptions, TicketAdapterConfig, TicketProviderKind,
+    VerifiedStatusTransition, adapter_for_provider,
+};
 use amnion::{fixtures, ui};
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event};
@@ -20,6 +28,8 @@ use crossterm::terminal::{
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use serde::Serialize;
+use serde_json::Value;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -52,7 +62,7 @@ struct Cli {
     decapod_bin: Option<PathBuf>,
 
     /// Use deterministic local fixture scenarios instead of live Pincher/Decapod sources
-    #[arg(long)]
+    #[arg(long, global = true)]
     fixture: bool,
 
     /// Disable colors (also honored automatically when NO_COLOR is set)
@@ -73,6 +83,17 @@ enum Commands {
     Todo {
         #[command(subcommand)]
         action: TodoCommand,
+    },
+    /// Inspect read-only Decapod Inquisition & SDLC enrichment (Terminal Inquisition Lens)
+    Inquisition {
+        /// Render the deterministic degraded-binary fixture state (requires --fixture)
+        #[arg(long)]
+        degraded: bool,
+    },
+    /// Ticket-manager-agnostic intent intake & verified status mirroring (decapod.intent.intake.v1)
+    Intake {
+        #[command(subcommand)]
+        action: IntakeCommand,
     },
 }
 
@@ -117,6 +138,192 @@ enum TodoCommand {
         #[arg(long)]
         status: Option<String>,
     },
+    /// Author an evidence-anchored Decapod todo from an SDLC or compliance signal (#27)
+    FromSdlc {
+        /// Signal kind (ci_run, iac_stack, runtime_service, telemetry_signal, supply_chain_finding, compliance_gap)
+        #[arg(long)]
+        kind: String,
+
+        /// Canonical `sdlc:` or `xrepo:` reference
+        #[arg(long = "ref")]
+        reference: String,
+
+        /// Exact Git commit SHA anchoring the signal
+        #[arg(long)]
+        commit_sha: String,
+
+        /// Optional Git branch anchoring the signal
+        #[arg(long)]
+        branch: Option<String>,
+
+        /// Optional Git tag anchoring the signal
+        #[arg(long)]
+        tag: Option<String>,
+
+        /// Task title
+        #[arg(long)]
+        title: String,
+
+        /// Empirical summary (automatically secret-redacted before persistence)
+        #[arg(long)]
+        summary: String,
+
+        /// Optional artifact or check identifier
+        #[arg(long)]
+        check_id: Option<String>,
+
+        /// Optional failure signature for deduplication
+        #[arg(long)]
+        failure_signature: Option<String>,
+
+        /// Optional priority override (critical, high, medium, low)
+        #[arg(long)]
+        priority: Option<String>,
+
+        /// Optional scope override
+        #[arg(long)]
+        scope: Option<String>,
+
+        /// Preview deterministic draft and argv without calling Decapod
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Generate closed-loop remediation todo, regression claim, and living-spec drafts from an accepted `decapod.postmortem.v1` JSON file (#27)
+    FromPostmortem {
+        /// Path to an accepted `decapod.postmortem.v1` JSON bundle
+        #[arg(long)]
+        file: PathBuf,
+
+        /// Preview hardening plan without persisting the todo to Decapod
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum IntakeCommand {
+    /// Normalize an external ticket JSON payload or direct prompt into `decapod.intent.intake.v1`
+    Normalize {
+        /// Ticket provider (github, jira, linear, gitlab, shortcut, manual)
+        #[arg(long)]
+        provider: String,
+
+        /// Path to a raw provider API/webhook JSON payload
+        #[arg(long)]
+        file: Option<PathBuf>,
+
+        /// Direct human prompt text (for zero-tracker `manual` mode)
+        #[arg(long)]
+        prompt: Option<String>,
+
+        /// Optional title (for `manual` mode)
+        #[arg(long)]
+        title: Option<String>,
+
+        /// Optional repository/project slug (`owner/repo` for GitHub, `group/project` for GitLab)
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Sync policy (intake_only | mirror_verified_status)
+        #[arg(long, default_value = "intake_only")]
+        sync_policy: String,
+    },
+    /// Normalize, run fail-closed `decapod eval`, and author an idempotent Decapod todo
+    Submit {
+        /// Ticket provider (github, jira, linear, gitlab, shortcut, manual)
+        #[arg(long)]
+        provider: String,
+
+        /// Path to a raw provider API/webhook JSON payload
+        #[arg(long)]
+        file: Option<PathBuf>,
+
+        /// Direct human prompt text (for zero-tracker `manual` mode)
+        #[arg(long)]
+        prompt: Option<String>,
+
+        /// Optional title (for `manual` mode)
+        #[arg(long)]
+        title: Option<String>,
+
+        /// Optional repository/project slug
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Sync policy (intake_only | mirror_verified_status)
+        #[arg(long, default_value = "intake_only")]
+        sync_policy: String,
+
+        /// Run `decapod eval` and build exact args without persisting to Decapod
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Mirror a verified Decapod state transition back to the originating ticket manager
+    Mirror {
+        /// Ticket provider (github, jira, linear, gitlab, shortcut, manual)
+        #[arg(long)]
+        provider: String,
+
+        /// Path to a normalized `decapod.intent.intake.v1` JSON file or raw ticket JSON
+        #[arg(long)]
+        file: PathBuf,
+
+        /// Verified transition state (claimed | validated | merged | blocked)
+        #[arg(long)]
+        state: String,
+
+        /// Authoritative Decapod todo ID
+        #[arg(long)]
+        todo_id: String,
+
+        /// Agent ID (for `claimed`)
+        #[arg(long)]
+        agent_id: Option<String>,
+
+        /// Exact commit SHA (required for `validated` and `merged`)
+        #[arg(long)]
+        commit_sha: Option<String>,
+
+        /// Exact branch (required for `validated` and `merged`)
+        #[arg(long)]
+        branch: Option<String>,
+
+        /// Optional Git tag
+        #[arg(long)]
+        tag: Option<String>,
+
+        /// Decapod validation receipt ID (required for `validated` and `merged`)
+        #[arg(long)]
+        receipt_id: Option<String>,
+
+        /// Optional PR URL
+        #[arg(long)]
+        pr_url: Option<String>,
+
+        /// Reason code (required for `blocked`)
+        #[arg(long)]
+        reason_code: Option<String>,
+
+        /// Concise escalation summary (required for `blocked`)
+        #[arg(long)]
+        summary: Option<String>,
+
+        /// Optional repository/project slug
+        #[arg(long)]
+        project: Option<String>,
+
+        /// Optional provider API base URL
+        #[arg(long)]
+        base_url: Option<String>,
+
+        /// Preview outbound comment and endpoint without sending network requests
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Explicitly opt in to live outbound HTTP mirroring using host environment credentials
+        #[arg(long)]
+        opt_in_live: bool,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -158,6 +365,8 @@ struct ProjectionSnapshot {
     projections: Vec<IntentProjection>,
     inbox: AttentionInbox,
     selection_context: Option<SelectionContext>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inquisition: Option<InquisitionProjection>,
     diagnostics: Vec<String>,
 }
 
@@ -169,6 +378,7 @@ struct LiveRuntime {
     pincher_freshness: SourceFreshness,
     decapod_freshness: SourceFreshness,
     decapod_mode: DecapodSourceMode,
+    latest_inquisition: Option<InquisitionProjection>,
     diagnostics: Vec<String>,
 }
 
@@ -198,6 +408,7 @@ impl LiveRuntime {
             pincher_freshness: SourceFreshness::Unknown,
             decapod_freshness: SourceFreshness::Unknown,
             decapod_mode: DecapodSourceMode::Unavailable,
+            latest_inquisition: None,
             diagnostics: Vec::new(),
         }
     }
@@ -215,6 +426,7 @@ impl LiveRuntime {
         let enrich = self.decapod.enrich(&current);
         self.decapod_freshness = enrich.freshness;
         self.decapod_mode = enrich.source_mode;
+        self.latest_inquisition = enrich.inquisition;
         self.diagnostics.extend(enrich.diagnostics);
         if !enrich.events.is_empty() {
             self.reducer.apply_batch(enrich.events);
@@ -235,8 +447,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
-    if let Some(Commands::Todo { action }) = &cli.command {
-        return run_todo_command(&cli, &repo, action);
+    match &cli.command {
+        Some(Commands::Todo { action }) => return run_todo_command(&cli, &repo, action),
+        Some(Commands::Inquisition { degraded }) => {
+            return run_inquisition_command(&cli, &repo, *degraded);
+        }
+        Some(Commands::Intake { action }) => return run_intake_command(&cli, &repo, action),
+        None => {}
     }
 
     if cli.json {
@@ -261,6 +478,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut app = App::new(projections);
             app.set_default_repo_id(canonical_repo_id(&repo));
             app.set_decapod_config(detect_repo_backend(&repo), cli.decapod_bin.clone());
+            app.set_inquisition_override(runtime.latest_inquisition.clone());
             app.set_source_metadata(
                 runtime.source_label(),
                 runtime.pincher_freshness.clone(),
@@ -444,7 +662,415 @@ fn run_todo_command(
                 }
             }
         }
+        TodoCommand::FromSdlc {
+            kind,
+            reference,
+            commit_sha,
+            branch,
+            tag,
+            title,
+            summary,
+            check_id,
+            failure_signature,
+            priority,
+            scope,
+            dry_run,
+        } => {
+            let entity_kind = SelectionEntityKind::parse_sdlc_kind(kind).ok_or_else(|| {
+                format!(
+                    "unknown SDLC kind '{kind}'; expected one of ci_run, iac_stack, runtime_service, telemetry_signal, supply_chain_finding, compliance_gap"
+                )
+            })?;
+            let mut anchor = RevisionAnchor::new(commit_sha);
+            if let Some(br) = branch {
+                anchor = anchor.with_branch(br);
+            }
+            if let Some(t) = tag {
+                anchor = anchor.with_tag(t);
+            }
+            let mut selection =
+                SdlcEvidenceSelection::new(entity_kind, reference, anchor, title, summary);
+            if let Some(cid) = check_id {
+                selection = selection.with_artifact_or_check_id(cid);
+            }
+            if let Some(sig) = failure_signature {
+                selection = selection.with_failure_signature(sig);
+            }
+            if let Some(prio) = priority {
+                selection = selection.with_priority(prio);
+            }
+            if let Some(sc) = scope {
+                selection = selection.with_scope(sc);
+            }
+            let draft = DecapodTodoDraft::from_sdlc_selection(&selection)?;
+            let args = build_todo_add_args(&draft)?;
+            if *dry_run {
+                if cli.json {
+                    let payload = serde_json::json!({
+                        "schema_version": "amnion.sdlc_todo_draft.v1",
+                        "dry_run": true,
+                        "grants_authority": false,
+                        "draft": draft,
+                        "decapod_args": args,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else {
+                    println!("SDLC Todo Draft [dry-run, grants_authority=false]");
+                    println!("Title: {}", draft.title);
+                    println!("Ref: {}", draft.reference.as_deref().unwrap_or("-"));
+                    println!(
+                        "Operation ID: {}",
+                        draft.operation_id.as_deref().unwrap_or("-")
+                    );
+                }
+                return Ok(());
+            }
+            let authored = author_decapod_todo(repo, &draft, cli.decapod_bin.as_deref())?;
+            if cli.json {
+                let payload = TodoAddOutput {
+                    schema_version: "amnion.decapod_todo.v1",
+                    id: authored.id,
+                    title: authored.title,
+                    backend: authored.backend,
+                    handoff_prompt: authored.handoff_prompt,
+                    short_command: authored.short_command,
+                    operation_id: authored.operation_id,
+                    root: authored.root,
+                    pincher_receipt: None,
+                };
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                println!("Created evidence-anchored Decapod todo: {}", authored.id);
+                println!("Agent handoff: {}", authored.handoff_prompt);
+            }
+            Ok(())
+        }
+        TodoCommand::FromPostmortem { file, dry_run } => {
+            let raw = fs::read_to_string(file)?;
+            let bundle: PostmortemBundleV1 = serde_json::from_str(&raw)?;
+            let plan = PostmortemHardeningPlan::from_bundle(&bundle)?;
+            let authored = if *dry_run {
+                None
+            } else {
+                Some(author_decapod_todo(
+                    repo,
+                    &plan.remediation_todo,
+                    cli.decapod_bin.as_deref(),
+                )?)
+            };
+            if cli.json {
+                let payload = serde_json::json!({
+                    "schema_version": "amnion.postmortem_hardening_result.v1",
+                    "dry_run": *dry_run,
+                    "plan": plan,
+                    "authored_todo": authored,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                println!("Postmortem hardening plan for {}", plan.postmortem_id);
+                println!("Remediation title: {}", plan.remediation_todo.title);
+                println!(
+                    "Operation ID: {}",
+                    plan.remediation_todo.operation_id.as_deref().unwrap_or("-")
+                );
+                println!(
+                    "Regression claim proposal: {} (grants_readiness={})",
+                    plan.regression_claim_draft.claim_id,
+                    plan.regression_claim_draft.grants_readiness
+                );
+                println!(
+                    "Living spec proposals: {}",
+                    plan.living_spec_proposals.len()
+                );
+                if let Some(todo) = authored {
+                    println!("Authored Decapod todo: {}", todo.id);
+                }
+            }
+            Ok(())
+        }
     }
+}
+
+fn run_inquisition_command(
+    cli: &Cli,
+    repo: &Path,
+    degraded: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let inquisition = if cli.fixture {
+        if degraded {
+            fixtures::degraded_inquisition_projection()
+        } else {
+            fixtures::demo_inquisition_projection()
+        }
+    } else {
+        let mut cfg = DecapodEnrichmentConfig::for_repo(repo);
+        if let Some(bin) = &cli.decapod_bin {
+            cfg = cfg.with_decapod_bin(bin);
+        }
+        let adapter = DecapodEnrichmentAdapter::new(cfg);
+        adapter.enrich_inquisition(None)
+    };
+
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&inquisition)?);
+    } else {
+        let anchor = inquisition
+            .commit_anchor
+            .as_ref()
+            .map(RevisionAnchor::compact_label)
+            .unwrap_or_else(|| "(unpinned)".to_string());
+        println!(
+            "Terminal Inquisition Lens | Anchor: {anchor} | Freshness: {} | grants_current_readiness={}",
+            inquisition.overall_freshness.label(),
+            inquisition.grants_current_readiness
+        );
+        println!(
+            "Capabilities: impact={} coverage={} root_cause={} delivery_chain={} handoff={}",
+            inquisition.impact.status.text_badge(),
+            inquisition.coverage.status.text_badge(),
+            inquisition.root_cause.status.text_badge(),
+            inquisition.delivery_chain.status.text_badge(),
+            inquisition.handoff.status.text_badge(),
+        );
+        if let Some(ref broken) = inquisition.delivery_chain.first_broken_link {
+            println!("First broken delivery link: [BROKEN:FIRST] {broken}");
+        }
+        println!(
+            "SDLC signals: {} | Flaky checks: {} | Stale DR: {} | Migration blockers: {} | CBOM blockers: {} | Compliance verdicts: {}",
+            inquisition.sdlc.signals.len(),
+            inquisition.sdlc.flaky_checks.len(),
+            inquisition.sdlc.stale_dr_drills.len(),
+            inquisition.sdlc.migration_blockers.len(),
+            inquisition.sdlc.cbom_blockers.len(),
+            inquisition.sdlc.compliance_verdicts.len(),
+        );
+    }
+    Ok(())
+}
+
+fn run_intake_command(
+    cli: &Cli,
+    repo: &Path,
+    action: &IntakeCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        IntakeCommand::Normalize {
+            provider,
+            file,
+            prompt,
+            title,
+            project,
+            sync_policy,
+        } => {
+            let envelope = load_and_normalize_envelope(
+                provider,
+                file.as_deref(),
+                prompt.as_deref(),
+                title.as_deref(),
+                project.as_deref(),
+                sync_policy,
+                None,
+                false,
+            )?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&envelope)?);
+            } else {
+                println!(
+                    "Normalized [{}]: {} ({})",
+                    envelope.provider.label(),
+                    envelope.external_intent_uri,
+                    envelope.title
+                );
+                println!("Operation ID: {}", envelope.deterministic_operation_id());
+                println!("Prompt SHA-256: {}", envelope.intent_prompt_sha256);
+            }
+            Ok(())
+        }
+        IntakeCommand::Submit {
+            provider,
+            file,
+            prompt,
+            title,
+            project,
+            sync_policy,
+            dry_run,
+        } => {
+            let envelope = load_and_normalize_envelope(
+                provider,
+                file.as_deref(),
+                prompt.as_deref(),
+                title.as_deref(),
+                project.as_deref(),
+                sync_policy,
+                None,
+                false,
+            )?;
+            let gate = DecapodEvalSafetyGate::new(cli.decapod_bin.clone());
+            let mut pipeline = IntentIntakePipeline::new(&gate, cli.decapod_bin.clone());
+            let receipt = pipeline.submit_envelope(repo, envelope, *dry_run)?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+            } else {
+                println!(
+                    "Intent intake [dry_run={} dedup={}]: {} (op={})",
+                    receipt.dry_run,
+                    receipt.deduplicated,
+                    receipt.envelope.external_intent_uri,
+                    receipt.operation_id
+                );
+                if let Some(todo) = receipt.authored_todo {
+                    println!("Authored Decapod todo: {}", todo.id);
+                    println!("Agent handoff: {}", todo.handoff_prompt);
+                }
+            }
+            Ok(())
+        }
+        IntakeCommand::Mirror {
+            provider,
+            file,
+            state,
+            todo_id,
+            agent_id,
+            commit_sha,
+            branch,
+            tag,
+            receipt_id,
+            pr_url,
+            reason_code,
+            summary,
+            project,
+            base_url,
+            dry_run,
+            opt_in_live,
+        } => {
+            let prov = TicketProviderKind::parse(provider)
+                .ok_or_else(|| format!("unknown ticket provider '{provider}'"))?;
+            let raw_text = fs::read_to_string(file)?;
+            let raw_val: Value = serde_json::from_str(&raw_text)?;
+            let mut cfg = TicketAdapterConfig::default()
+                .with_sync_policy(IntentSyncPolicy::MirrorVerifiedStatus);
+            if let Some(p) = project {
+                cfg = cfg.with_project_or_repo(p);
+            }
+            if let Some(b) = base_url {
+                cfg = cfg.with_base_url(b);
+            }
+            cfg.opt_in_live_network = *opt_in_live;
+            let adapter = adapter_for_provider(prov, cfg);
+
+            let envelope: CanonicalIntentEnvelope =
+                if raw_val.get("schema_version").and_then(Value::as_str)
+                    == Some("decapod.intent.intake.v1")
+                {
+                    serde_json::from_value(raw_val)?
+                } else {
+                    adapter.normalize_payload(&raw_val)?
+                };
+
+            let now = now_iso8601();
+            let transition = match state.trim().to_ascii_lowercase().as_str() {
+                "claimed" => VerifiedStatusTransition::ClaimedByAgent {
+                    todo_id: todo_id.clone(),
+                    agent_id: agent_id
+                        .clone()
+                        .unwrap_or_else(|| "decapod-agent".to_string()),
+                    workspace_branch: branch.clone(),
+                    claimed_at: now,
+                },
+                "validated" => VerifiedStatusTransition::PrValidated {
+                    todo_id: todo_id.clone(),
+                    commit_sha: commit_sha.clone().unwrap_or_default(),
+                    branch: branch.clone().unwrap_or_default(),
+                    tag: tag.clone(),
+                    validation_epoch: now,
+                    receipt_id: receipt_id.clone().unwrap_or_default(),
+                    pr_url: pr_url.clone(),
+                },
+                "merged" => VerifiedStatusTransition::Merged {
+                    todo_id: todo_id.clone(),
+                    commit_sha: commit_sha.clone().unwrap_or_default(),
+                    branch: branch.clone().unwrap_or_default(),
+                    tag: tag.clone(),
+                    validation_epoch: now,
+                    receipt_id: receipt_id.clone().unwrap_or_default(),
+                    pr_url: pr_url.clone(),
+                },
+                "blocked" => VerifiedStatusTransition::BlockedHumanEscalation {
+                    todo_id: todo_id.clone(),
+                    reason_code: reason_code.clone().unwrap_or_default(),
+                    summary: summary.clone().unwrap_or_default(),
+                    commit_sha: commit_sha.clone(),
+                    escalated_at: now,
+                },
+                other => {
+                    return Err(format!(
+                        "unknown mirror state '{other}'; expected claimed, validated, merged, or blocked"
+                    )
+                    .into());
+                }
+            };
+
+            let receipt = adapter.mirror_status(
+                &envelope,
+                &transition,
+                &MirrorOptions {
+                    dry_run: *dry_run,
+                    read_only: !*opt_in_live && !*dry_run,
+                    ..MirrorOptions::default()
+                },
+            )?;
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&receipt)?);
+            } else {
+                println!(
+                    "Mirror [{} -> {}] applied={} dry_run={} skipped_policy={} skipped_dup={}",
+                    receipt.external_intent_uri,
+                    receipt.transition,
+                    receipt.applied,
+                    receipt.dry_run,
+                    receipt.skipped_policy,
+                    receipt.skipped_duplicate
+                );
+                println!("{}", receipt.detail);
+            }
+            Ok(())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn load_and_normalize_envelope(
+    provider: &str,
+    file: Option<&Path>,
+    prompt: Option<&str>,
+    title: Option<&str>,
+    project: Option<&str>,
+    sync_policy: &str,
+    base_url: Option<&str>,
+    opt_in_live: bool,
+) -> Result<CanonicalIntentEnvelope, Box<dyn std::error::Error>> {
+    let prov = TicketProviderKind::parse(provider)
+        .ok_or_else(|| format!("unknown ticket provider '{provider}'"))?;
+    let policy = IntentSyncPolicy::parse(sync_policy)
+        .ok_or_else(|| format!("unknown sync_policy '{sync_policy}'"))?;
+    if prov == TicketProviderKind::Manual && file.is_none() {
+        let manual = ManualIntentAdapter::new();
+        let env = manual.from_prompt(title.unwrap_or(""), prompt.unwrap_or(""), None, None)?;
+        return Ok(env);
+    }
+    let path = file.ok_or("missing --file <path> for ticket payload normalization")?;
+    let raw_text = fs::read_to_string(path)?;
+    let raw_val: Value = serde_json::from_str(&raw_text)?;
+    let mut cfg = TicketAdapterConfig::default().with_sync_policy(policy);
+    if let Some(p) = project {
+        cfg = cfg.with_project_or_repo(p);
+    }
+    if let Some(b) = base_url {
+        cfg = cfg.with_base_url(b);
+    }
+    cfg.opt_in_live_network = opt_in_live;
+    let adapter = adapter_for_provider(prov, cfg);
+    Ok(adapter.normalize_payload(&raw_val)?)
 }
 
 fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -456,6 +1082,10 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
         let selection_context = projections
             .first()
             .map(|p| p.to_selection_context(&default_repo_id));
+        let inquisition = projections
+            .iter()
+            .find_map(|p| p.inquisition.clone())
+            .or_else(|| Some(fixtures::demo_inquisition_projection()));
         ProjectionSnapshot {
             schema_version: "amnion.projection.v1",
             amnion_version: env!("CARGO_PKG_VERSION"),
@@ -467,6 +1097,7 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             projections,
             inbox,
             selection_context,
+            inquisition,
             diagnostics: state.diagnostics,
         }
     } else {
@@ -478,6 +1109,7 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             .map(|p| p.to_selection_context(&default_repo_id));
         let mut diagnostics = runtime.diagnostics.clone();
         diagnostics.extend(runtime.reducer.state().diagnostics.iter().cloned());
+        let inquisition = runtime.latest_inquisition.clone();
         ProjectionSnapshot {
             schema_version: "amnion.projection.v1",
             amnion_version: env!("CARGO_PKG_VERSION"),
@@ -489,6 +1121,7 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             projections,
             inbox,
             selection_context,
+            inquisition,
             diagnostics,
         }
     };
@@ -526,6 +1159,7 @@ fn run_tui<B: ratatui::backend::Backend>(
             let expired = runtime.reducer.expire_timed_out_actions(&now);
             let projections = runtime.refresh();
             app.update_projections(projections);
+            app.set_inquisition_override(runtime.latest_inquisition.clone());
             app.sync_ack_ledger(runtime.reducer.ack_ledger());
             if !expired.is_empty() {
                 app.expire_timed_out_actions(&now);

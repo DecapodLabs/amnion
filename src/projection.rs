@@ -2,19 +2,23 @@ use crate::actions::{
     ActionAckStatus, ActionOperation, ActionReceiptAck, PendingActionRequest, ReceiptAckLedger,
     ReceiptAckOutcome,
 };
+use crate::decapod_todo::SdlcEvidenceSelection;
 use crate::events::{
     AssessmentConflictKind, AssessmentFindingRecord, AssessmentIdentityConflict,
     ComparisonCitation, ComparisonContext, ComparisonTurnRecord, ComparisonVerdictCompleteness,
     ContextRenewalRecord, EvidenceApplicability, EvidenceCompletionSummary,
     ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
     ProgressDeltaKind, ProgressObservationKind, ProgressObservationRecord,
-    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, RequestMode, RunModelBinding,
-    SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness,
-    SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds, timestamp_is_plausible,
+    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, RequestMode, RevisionAnchor,
+    RunModelBinding, SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent,
+    SourceFreshness, SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds,
+    timestamp_is_plausible,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+pub const INQUISITION_PROJECTION_SCHEMA_V1: &str = "amnion.inquisition.v1";
 
 const MAX_RECENT_ACTIVITY: usize = 30;
 const MAX_OBSERVED_EVENTS: usize = 256;
@@ -1480,6 +1484,8 @@ pub struct IntentProjection {
     pub advisories: Vec<AdvisoryNote>,
     #[serde(default)]
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inquisition: Option<InquisitionProjection>,
     pub events: Vec<ObservedEvent>,
     pub unknown_events: Vec<ObservedEvent>,
     pub diagnostics: Vec<String>,
@@ -1525,6 +1531,7 @@ impl IntentProjection {
             assessment_conflicts: Vec::new(),
             advisories: Vec::new(),
             ack_outcomes: Vec::new(),
+            inquisition: None,
             events: Vec::new(),
             unknown_events: Vec::new(),
             diagnostics: Vec::new(),
@@ -2891,6 +2898,9 @@ impl Reducer {
             }
             "assessment.observed" => {
                 handle_assessment_observed(projection, &event);
+            }
+            "inquisition.observed" => {
+                handle_inquisition_observed(projection, &event);
             }
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
@@ -4514,6 +4524,528 @@ fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent
         &format!("Context renewed ({renewal_id}: {reason})"),
         true,
     );
+}
+
+fn handle_inquisition_observed(projection: &mut IntentProjection, event: &SourceEvent) {
+    let raw = event.payload.get("inquisition").unwrap_or(&event.payload);
+    match serde_json::from_value::<InquisitionProjection>(raw.clone()) {
+        Ok(mut inq) => {
+            // Read-only inquisition observations NEVER grant readiness or mutate proof gates.
+            inq.clamp_non_authoritative();
+            projection.inquisition = Some(inq);
+            add_activity(
+                projection,
+                event,
+                "Inquisition & SDLC enrichment observed (read-only)".to_string(),
+                false,
+            );
+        }
+        Err(err) => {
+            push_diagnostic(
+                projection,
+                format!("Failed to parse inquisition.observed payload: {err}"),
+            );
+        }
+    }
+}
+
+/// Truthful capability availability state for read-only Decapod Inquisition & SDLC surfaces (#26).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum InquisitionCapabilityState {
+    Available,
+    Stale {
+        reason: String,
+    },
+    CapabilityUnavailable {
+        operation: String,
+        reason: String,
+    },
+    Unsupported {
+        operation: String,
+        reason: String,
+    },
+    #[default]
+    Degraded,
+}
+
+impl InquisitionCapabilityState {
+    pub fn text_badge(&self) -> &'static str {
+        match self {
+            Self::Available => "[INQ:OK]",
+            Self::Stale { .. } => "[INQ:STALE]",
+            Self::CapabilityUnavailable { .. } => "[INQ:UNAVAIL]",
+            Self::Unsupported { .. } => "[INQ:UNSUPP]",
+            Self::Degraded => "[INQ:DEGRADED]",
+        }
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            Self::Available => "Available".to_string(),
+            Self::Stale { reason } => format!("Stale ({reason})"),
+            Self::CapabilityUnavailable { operation, reason } => {
+                format!("Unavailable ({operation}: {reason})")
+            }
+            Self::Unsupported { operation, reason } => {
+                format!("Unsupported ({operation}: {reason})")
+            }
+            Self::Degraded => "Degraded (fallback observation)".to_string(),
+        }
+    }
+
+    pub fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+
+    pub fn is_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Self::CapabilityUnavailable { .. } | Self::Unsupported { .. }
+        )
+    }
+
+    pub fn is_stale(&self) -> bool {
+        matches!(self, Self::Stale { .. })
+    }
+}
+
+/// Non-authoritative read-only receipt metadata emitted by Decapod Inquisition RPCs (#26).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InquisitionReceiptMeta {
+    pub operation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bounded_coverage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    pub observed_at: String,
+    /// Strictly false: read-only inquisition receipts never grant validation readiness.
+    #[serde(default)]
+    pub grants_current_readiness: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlastRadiusRing {
+    pub hop: u32,
+    pub category: String,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub risk_badge: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImpactProjection {
+    #[serde(default)]
+    pub status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<InquisitionReceiptMeta>,
+    #[serde(default)]
+    pub blast_radius_rings: Vec<BlastRadiusRing>,
+    #[serde(default)]
+    pub unmapped_changed_paths: Vec<String>,
+    #[serde(default)]
+    pub structural_observation_absent: bool,
+    #[serde(default)]
+    pub blind_spots: Vec<String>,
+}
+
+/// Epistemic coverage matrix (`inquisition.coverage`). Never computes synthetic summary percentages.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CoverageProjection {
+    #[serde(default)]
+    pub status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<InquisitionReceiptMeta>,
+    #[serde(default)]
+    pub verified_current: Vec<String>,
+    #[serde(default)]
+    pub asserted_unproven: Vec<String>,
+    #[serde(default)]
+    pub stale_or_drifted: Vec<String>,
+    #[serde(default)]
+    pub contradicted_or_counterexampled: Vec<String>,
+    #[serde(default)]
+    pub abstained_or_inaccessible: Vec<String>,
+    #[serde(default)]
+    pub zero_evidence_blind_spots: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RootCauseHypothesis {
+    pub hypothesis_id: String,
+    pub rank: u32,
+    pub domain: String,
+    pub summary: String,
+    #[serde(default)]
+    pub warrant_refs: Vec<String>,
+    #[serde(default)]
+    pub retracted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterfactual_note: Option<String>,
+    #[serde(default)]
+    pub confidence_class: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleAssumptionRecord {
+    pub assumption_id: String,
+    pub summary: String,
+    pub stale_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_anchor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RootCauseProjection {
+    #[serde(default)]
+    pub status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<InquisitionReceiptMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_rev: Option<String>,
+    #[serde(default)]
+    pub hypotheses: Vec<RootCauseHypothesis>,
+    #[serde(default)]
+    pub cause_unknown: bool,
+    #[serde(default)]
+    pub broken_assumptions: Vec<StaleAssumptionRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryLinkState {
+    Verified,
+    DegradedStale,
+    Broken,
+    #[default]
+    Unobserved,
+    Unavailable,
+}
+
+impl DeliveryLinkState {
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::Verified => "[LINK:OK]",
+            Self::DegradedStale => "[LINK:STALE]",
+            Self::Broken => "[LINK:BROKEN]",
+            Self::Unobserved => "[LINK:UNOBS]",
+            Self::Unavailable => "[LINK:UNAVAIL]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "verified" | "passed" | "ok" | "satisfied" => Self::Verified,
+            "degraded_stale" | "stale" | "drifted" | "degraded" => Self::DegradedStale,
+            "broken" | "failed" | "missing_required" | "gap" => Self::Broken,
+            "unavailable" | "unsupported" => Self::Unavailable,
+            _ => Self::Unobserved,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryChainLink {
+    pub index: u8,
+    pub link_id: String,
+    pub label: String,
+    pub state: DeliveryLinkState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct DeliveryChainProjection {
+    #[serde(default)]
+    pub status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<InquisitionReceiptMeta>,
+    #[serde(default)]
+    pub links: Vec<DeliveryChainLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_broken_link: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HandoffInquisitionProjection {
+    #[serde(default)]
+    pub status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<InquisitionReceiptMeta>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle_version: Option<String>,
+    #[serde(default)]
+    pub rejected_alternatives: Vec<String>,
+    #[serde(default)]
+    pub open_epistemic_unknowns: Vec<String>,
+    #[serde(default)]
+    pub stale_assumptions: Vec<StaleAssumptionRecord>,
+    #[serde(default)]
+    pub pending_lesson_tasks: Vec<String>,
+}
+
+/// Selectable SDLC or compliance finding surfaced in the Terminal Inquisition Lens
+/// and directly authorable as an evidence-anchored Decapod todo (#26, #27).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SdlcSignalItem {
+    pub signal_id: String,
+    pub entity_kind: SelectionEntityKind,
+    pub canonical_ref: String,
+    pub title: String,
+    pub summary: String,
+    pub severity: String,
+    pub anchor: RevisionAnchor,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_or_check_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_hint: Option<String>,
+    #[serde(default)]
+    pub freshness: SourceFreshness,
+}
+
+impl SdlcSignalItem {
+    pub fn to_evidence_selection(&self) -> SdlcEvidenceSelection {
+        let mut sel = SdlcEvidenceSelection::new(
+            self.entity_kind.clone(),
+            self.canonical_ref.clone(),
+            self.anchor.clone(),
+            self.title.clone(),
+            self.summary.clone(),
+        );
+        if let Some(ref check_id) = self.artifact_or_check_id {
+            sel = sel.with_artifact_or_check_id(check_id.clone());
+        }
+        if let Some(ref sig) = self.failure_signature {
+            sel = sel.with_failure_signature(sig.clone());
+        }
+        if let Some(ref scope) = self.scope_hint {
+            sel = sel.with_scope(scope.clone());
+        }
+        let prio = match self.severity.trim().to_ascii_lowercase().as_str() {
+            "critical" | "p0" | "sev0" | "sev1" => "critical",
+            "high" | "p1" | "sev2" => "high",
+            "low" | "p3" | "info" => "low",
+            _ => "medium",
+        };
+        sel = sel.with_priority(prio);
+        sel
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlakyCheckBlocker {
+    pub check_name: String,
+    pub classification: String,
+    #[serde(default)]
+    pub retry_pass_masked: bool,
+    pub detail: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StaleDrBlocker {
+    pub drill_id: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpo_measured: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rto_measured: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationBlocker {
+    pub migration_ref: String,
+    pub classification: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CbomBlocker {
+    pub finding_id: String,
+    pub algorithm: String,
+    pub posture: String,
+    pub location: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComplianceControlFinding {
+    pub framework: String,
+    pub control_id: String,
+    pub verdict: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+    pub summary: String,
+}
+
+impl ComplianceControlFinding {
+    pub fn text_badge(&self) -> &'static str {
+        match self.verdict.trim().to_ascii_lowercase().as_str() {
+            "satisfied_independently_observed" => "[CMP:OBS]",
+            "satisfied_asserted_only" => "[CMP:ASSERT]",
+            "degraded_stale" => "[CMP:STALE]",
+            "failed_gap" => "[CMP:GAP]",
+            "out_of_scope_human_process" => "[CMP:HUMAN]",
+            _ => "[CMP:UNK]",
+        }
+    }
+}
+
+/// Neutral exact-numeric token and retry burn summary. Unavailable metrics stay `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ResourceBurnSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci_flake_waste_seconds: Option<u64>,
+    #[serde(default)]
+    pub regression_flags: Vec<String>,
+    #[serde(default)]
+    pub telemetry_source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SdlcEnrichmentProjection {
+    #[serde(default)]
+    pub sdlc_status: InquisitionCapabilityState,
+    #[serde(default)]
+    pub supply_chain_status: InquisitionCapabilityState,
+    #[serde(default)]
+    pub verification_envelopes_status: InquisitionCapabilityState,
+    #[serde(default)]
+    pub resource_accounting_status: InquisitionCapabilityState,
+    #[serde(default)]
+    pub compliance_status: InquisitionCapabilityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supply_chain_provenance_tier: Option<String>,
+    #[serde(default)]
+    pub signals: Vec<SdlcSignalItem>,
+    #[serde(default)]
+    pub flaky_checks: Vec<FlakyCheckBlocker>,
+    #[serde(default)]
+    pub stale_dr_drills: Vec<StaleDrBlocker>,
+    #[serde(default)]
+    pub migration_blockers: Vec<MigrationBlocker>,
+    #[serde(default)]
+    pub cbom_blockers: Vec<CbomBlocker>,
+    #[serde(default)]
+    pub compliance_verdicts: Vec<ComplianceControlFinding>,
+    #[serde(default)]
+    pub resource_burn: ResourceBurnSummary,
+    #[serde(default)]
+    pub stale_assumptions: Vec<StaleAssumptionRecord>,
+}
+
+/// Reconciled read-only Terminal Inquisition & SDLC enrichment projection (`amnion.inquisition.v1`, #26).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InquisitionProjection {
+    pub schema_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_anchor: Option<RevisionAnchor>,
+    #[serde(default)]
+    pub overall_freshness: SourceFreshness,
+    #[serde(default)]
+    pub impact: ImpactProjection,
+    #[serde(default)]
+    pub coverage: CoverageProjection,
+    #[serde(default)]
+    pub root_cause: RootCauseProjection,
+    #[serde(default)]
+    pub delivery_chain: DeliveryChainProjection,
+    #[serde(default)]
+    pub handoff: HandoffInquisitionProjection,
+    #[serde(default)]
+    pub sdlc: SdlcEnrichmentProjection,
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
+    /// Read-only inquisition projections NEVER grant validation or publication readiness.
+    #[serde(default)]
+    pub grants_current_readiness: bool,
+}
+
+impl Default for InquisitionProjection {
+    fn default() -> Self {
+        Self {
+            schema_version: INQUISITION_PROJECTION_SCHEMA_V1.to_string(),
+            commit_anchor: None,
+            overall_freshness: SourceFreshness::Unknown,
+            impact: ImpactProjection::default(),
+            coverage: CoverageProjection::default(),
+            root_cause: RootCauseProjection::default(),
+            delivery_chain: DeliveryChainProjection::default(),
+            handoff: HandoffInquisitionProjection::default(),
+            sdlc: SdlcEnrichmentProjection::default(),
+            diagnostics: Vec::new(),
+            grants_current_readiness: false,
+        }
+    }
+}
+
+impl InquisitionProjection {
+    /// Clamps `grants_current_readiness = false` across this projection and every sub-receipt.
+    pub fn clamp_non_authoritative(&mut self) {
+        self.grants_current_readiness = false;
+        for receipt in [
+            &mut self.impact.receipt,
+            &mut self.coverage.receipt,
+            &mut self.root_cause.receipt,
+            &mut self.delivery_chain.receipt,
+            &mut self.handoff.receipt,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            receipt.grants_current_readiness = false;
+        }
+    }
+
+    pub fn unavailable_capability_count(&self) -> usize {
+        [
+            &self.impact.status,
+            &self.coverage.status,
+            &self.root_cause.status,
+            &self.delivery_chain.status,
+            &self.handoff.status,
+            &self.sdlc.sdlc_status,
+            &self.sdlc.supply_chain_status,
+            &self.sdlc.verification_envelopes_status,
+            &self.sdlc.resource_accounting_status,
+            &self.sdlc.compliance_status,
+        ]
+        .into_iter()
+        .filter(|s| s.is_unavailable())
+        .count()
+    }
 }
 
 fn handle_assessment_observed(projection: &mut IntentProjection, event: &SourceEvent) {
