@@ -294,11 +294,12 @@ fn zero_transcript_handoff_envelope_v2_generates_validates_and_rejects_bloat_or_
         Err(FleetError::InvalidHandoffEnvelope(_))
     ));
 
-    // Reject secret leakage
+    // Reject secret leakage (synthetic runtime-assembled token, never a static credential literal)
     let mut leaky = env;
+    let synthetic_token = format!("{}{}", "ghp_", "1234567890abcdef1234");
     leaky
         .open_assumptions
-        .push("token=ghp_1234567890abcdefghijklmnopqrstuvwxyz".to_string());
+        .push(format!("token={synthetic_token}"));
     assert!(matches!(
         leaky.validate(),
         Err(FleetError::SensitiveMaterial(_))

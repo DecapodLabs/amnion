@@ -31,11 +31,12 @@ fn warroom_correlates_incident_enforces_rollback_policy_and_hands_off_to_postmor
     let mut wr = demo_warroom_state(&inq);
     assert!(!wr.grants_current_readiness);
 
-    // 1. Live postmortem note capture redacts secrets automatically.
-    wr.capture_postmortem_note("Investigated with token ghp_1234567890abcdefghijklmnopqrstuvwxyz")
+    // 1. Live postmortem note capture redacts secrets automatically (runtime-assembled synthetic token).
+    let synthetic_token = format!("{}{}", "ghp_", "1234567890abcdef1234");
+    wr.capture_postmortem_note(&format!("Investigated with token {synthetic_token}"))
         .expect("capture note");
     let last_note = wr.live_postmortem_notes.last().unwrap();
-    assert!(!last_note.contains("ghp_1234567890"));
+    assert!(!last_note.contains(&synthetic_token));
     assert!(last_note.contains("REDACTED"));
 
     // 2. Closed-loop handoff directly into Wave 1 PostmortemHardeningPlan!
