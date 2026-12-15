@@ -3289,6 +3289,24 @@ impl Reducer {
                                 ),
                             );
                         }
+                        ActionOperation::GovernedTodoFanOut
+                        | ActionOperation::DeliveryApprove
+                        | ActionOperation::DeliveryHold
+                        | ActionOperation::DeliveryReject
+                        | ActionOperation::ReviewApprove
+                        | ActionOperation::ReviewRequestRevision
+                        | ActionOperation::ReviewEscalate
+                        | ActionOperation::RollbackAdmit => {
+                            push_synthetic_activity(
+                                projection,
+                                receipt_id,
+                                &ack.issued_at,
+                                &format!(
+                                    "{} acknowledged by canonical receipt {receipt_id}",
+                                    operation.label()
+                                ),
+                            );
+                        }
                     }
                     refresh_derived_state(projection);
                 }

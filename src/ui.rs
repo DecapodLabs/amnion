@@ -2,10 +2,13 @@ use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::decapod_todo::ALLOWED_TODO_PRIORITIES;
 use crate::events::RequestMode;
+use crate::fleet::DeliveryApprovalAlternative;
 use crate::projection::{
     Attention, AttentionCategory, AuthoritativeProofState, DeliveryLinkState,
     InquisitionCapabilityState, InquisitionProjection, IntentProjection, OperationalState,
 };
+use crate::warroom::DimensionVerdict;
+use crate::workbench::PreconditionVerdict;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -298,7 +301,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
         Line::from(vec![
             Span::styled("j/k", palette.key()),
             Span::raw(" nav "),
-            Span::styled("1-7/i/I", palette.key()),
+            Span::styled("1-0/i/I/W", palette.key()),
             Span::raw(" tab "),
             Span::styled("m", palette.key()),
             Span::raw(" mode "),
@@ -315,7 +318,7 @@ fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
         Line::from(vec![
             Span::styled("j/k", palette.key()),
             Span::raw(" nav  "),
-            Span::styled("1-7/i/I", palette.key()),
+            Span::styled("1-0/i/I/W/!/S", palette.key()),
             Span::raw(" tabs  "),
             Span::styled("e/n", palette.key()),
             Span::raw(" ask/new  "),
@@ -407,10 +410,15 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
 
     if app.active_tab == DetailTab::Inbox {
         let lines = build_inbox_tab(app, palette);
+        let fleet_repos = app
+            .fleet_portfolio
+            .as_ref()
+            .map(|f| f.group.repos.len())
+            .unwrap_or(app.inbox.repo_count);
         let title = format!(
-            " Inbox ({} items · {} repos) ",
+            " Portfolio Inbox ({} attn · {} repos) ",
             app.inbox.items.len(),
-            app.inbox.repo_count
+            fleet_repos
         );
         frame.render_widget(
             Paragraph::new(Text::from(lines))
@@ -430,6 +438,48 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
             .unwrap_or(10);
         let title =
             format!(" Terminal Inquisition Lens (read-only · unavailable={unavail_count}) ");
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            vertical[1],
+        );
+        return;
+    }
+
+    if app.active_tab == DetailTab::Review {
+        draw_review_workbench_tab(frame, app, palette, vertical[1]);
+        return;
+    }
+
+    if app.active_tab == DetailTab::WarRoom {
+        let lines = build_warroom_tab(app, palette);
+        let sev = app
+            .warroom
+            .as_ref()
+            .map(|w| w.severity.text_badge())
+            .unwrap_or("[WARROOM:IDLE]");
+        let title = format!(" Terminal Incident War-Room {sev} ");
+        frame.render_widget(
+            Paragraph::new(Text::from(lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            vertical[1],
+        );
+        return;
+    }
+
+    if app.active_tab == DetailTab::Scorecard {
+        let lines = build_scorecard_tab(app, palette);
+        let tier = app
+            .group_scorecard
+            .as_ref()
+            .map(|g| g.effective_group_tier.text_badge())
+            .or_else(|| app.repo_scorecard.as_ref().map(|s| s.tier.text_badge()))
+            .unwrap_or("[TIER:UNSCORED]");
+        let title = format!(" Engineering Maturity Scorecard {tier} ");
         frame.render_widget(
             Paragraph::new(Text::from(lines))
                 .block(Block::default().title(title).borders(Borders::ALL))
@@ -479,7 +529,11 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
         DetailTab::Workspace => build_workspace_tab(projection, palette),
         DetailTab::Validation => build_validation_tab(projection, palette),
         DetailTab::Events => build_events_tab(app, projection),
-        DetailTab::Inbox | DetailTab::Inquisition => unreachable!(),
+        DetailTab::Inbox
+        | DetailTab::Inquisition
+        | DetailTab::Review
+        | DetailTab::WarRoom
+        | DetailTab::Scorecard => unreachable!(),
     };
 
     let title = format!(
@@ -1600,43 +1654,42 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         lines.push(Line::from(
             "Inbox calm: no external blockers, denied operations, stale evidence, or unavailable sources.",
         ));
-        return lines;
-    }
-
-    for (idx, item) in inbox.items.iter().enumerate() {
-        let cursor = if idx == app.inbox_selected { ">" } else { " " };
-        let dup_note = if item.observation_count > 1 {
-            format!(" x{}", item.observation_count)
-        } else {
-            String::new()
-        };
-        let row_style = if idx == app.inbox_selected {
-            palette.selected()
-        } else {
-            Style::default()
-        };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{cursor} "), row_style),
-            Span::styled(item.category.text_badge(), palette.category(item.category)),
-            Span::raw(" "),
-            Span::styled(
-                item.proof_state.text_badge(),
-                palette.proof(item.proof_state),
-            ),
-            Span::styled(
-                format!(
-                    " {} [{}]{dup_note}",
-                    sanitize(&item.title),
-                    sanitize(&item.repo_id)
+    } else {
+        for (idx, item) in inbox.items.iter().enumerate() {
+            let cursor = if idx == app.inbox_selected { ">" } else { " " };
+            let dup_note = if item.observation_count > 1 {
+                format!(" x{}", item.observation_count)
+            } else {
+                String::new()
+            };
+            let row_style = if idx == app.inbox_selected {
+                palette.selected()
+            } else {
+                Style::default()
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{cursor} "), row_style),
+                Span::styled(item.category.text_badge(), palette.category(item.category)),
+                Span::raw(" "),
+                Span::styled(
+                    item.proof_state.text_badge(),
+                    palette.proof(item.proof_state),
                 ),
-                row_style,
-            ),
-        ]));
-        lines.push(Line::from(format!(
-            "    id={} | {}",
-            sanitize(&item.canonical_decision_id),
-            sanitize(&item.reason),
-        )));
+                Span::styled(
+                    format!(
+                        " {} [{}]{dup_note}",
+                        sanitize(&item.title),
+                        sanitize(&item.repo_id)
+                    ),
+                    row_style,
+                ),
+            ]));
+            lines.push(Line::from(format!(
+                "    id={} | {}",
+                sanitize(&item.canonical_decision_id),
+                sanitize(&item.reason),
+            )));
+        }
     }
 
     if inbox.truncated_count > 0 {
@@ -1645,6 +1698,232 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             "... {} additional inbox item(s) truncated at bounded limit.",
             inbox.truncated_count
         )));
+    }
+
+    if let Some(fleet) = &app.fleet_portfolio {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(
+                    "Multi-Repo Group: {} ({}) ",
+                    sanitize(&fleet.group.group_name),
+                    sanitize(&fleet.group.group_id),
+                ),
+                palette.brand(),
+            ),
+            Span::raw(format!(
+                "atomic_global_snapshot={} | drift={} | unobs={} | grants_current_readiness={}",
+                fleet.group.atomic_global_snapshot,
+                fleet.group.drifted_edge_count,
+                fleet.group.unobserved_repo_count,
+                fleet.grants_current_readiness,
+            )),
+        ]));
+        lines.push(Line::from(format!(
+            "Group RPCs: convergence={} blast_radius={} lineage={}   Keys [MODE:GOV]: 'a' approval  'f' per-repo fan-out",
+            fleet.group.convergence_capability.text_badge(),
+            fleet.group.blast_radius_capability.text_badge(),
+            fleet.group.lineage_capability.text_badge(),
+        )));
+
+        for repo in &fleet.group.repos {
+            let wm = repo
+                .watermark
+                .as_ref()
+                .map(|w| {
+                    format!(
+                        "{}@{} ({}{})",
+                        sanitize(&w.branch),
+                        sanitize(&w.short_sha()),
+                        sanitize(&w.hash_alg),
+                        if w.dirty { " dirty" } else { "" }
+                    )
+                })
+                .unwrap_or_else(|| "unobserved".to_string());
+            lines.push(Line::from(format!(
+                "  • [{}] {} — {} (decapod={})",
+                sanitize(&repo.role),
+                sanitize(&repo.canonical_repo),
+                wm,
+                repo.has_decapod_state,
+            )));
+        }
+
+        if !fleet.group.edges.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "Cross-Repo Edges & Convergence Drift:",
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for edge in &fleet.group.edges {
+                let badge = if edge.drifted {
+                    "[EDGE:DRIFT]"
+                } else {
+                    "[EDGE:SYNC]"
+                };
+                lines.push(Line::from(format!(
+                    "  {badge} {} -> {} ({}) ref={}{}",
+                    sanitize(&edge.from_repo),
+                    sanitize(&edge.to_repo),
+                    sanitize(&edge.edge_kind),
+                    sanitize(&edge.pinned_ref),
+                    edge.drift_reason
+                        .as_deref()
+                        .map(|r| format!(" — {}", sanitize(r)))
+                        .unwrap_or_default(),
+                )));
+            }
+        }
+
+        for train in &fleet.group.release_trains {
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "Release Train: {} ({})",
+                    sanitize(&train.name),
+                    sanitize(&train.train_id)
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for stage in &train.stages {
+                lines.push(Line::from(format!(
+                    "  {} {} [repos: {}] grants_downstream_readiness={}{}",
+                    stage.status.text_badge(),
+                    sanitize(&stage.label),
+                    stage.repos.join(", "),
+                    stage.grants_downstream_readiness,
+                    if stage.blocking_reasons.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {}", sanitize(&stage.blocking_reasons.join("; ")))
+                    },
+                )));
+            }
+        }
+
+        if !fleet.disputes.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!("FleetDispute Arena ({}):", fleet.disputes.len()),
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for dispute in &fleet.disputes {
+                lines.push(Line::from(format!(
+                    "  {} {} [{}@{}] {} (grants_readiness={})",
+                    dispute.status.text_badge(),
+                    sanitize(&dispute.dispute_id),
+                    sanitize(&dispute.repo_id),
+                    sanitize(&dispute.candidate_sha.chars().take(7).collect::<String>()),
+                    sanitize(&dispute.summary),
+                    dispute.grants_readiness,
+                )));
+                if !dispute.counterexamples.is_empty() {
+                    lines.push(Line::from(format!(
+                        "    counterexamples: {}",
+                        sanitize(&dispute.counterexamples.join(", "))
+                    )));
+                }
+                if !dispute.conflicting_receipt_refs.is_empty() {
+                    lines.push(Line::from(format!(
+                        "    conflicting_receipts: {}",
+                        sanitize(&dispute.conflicting_receipt_refs.join(", "))
+                    )));
+                }
+                if !dispute.abstentions.is_empty() {
+                    lines.push(Line::from(format!(
+                        "    [ABSTAIN] {}",
+                        sanitize(&dispute.abstentions.join("; "))
+                    )));
+                }
+                if !dispute.unresolved_owners.is_empty() {
+                    lines.push(Line::from(format!(
+                        "    unresolved_owners: {}",
+                        sanitize(&dispute.unresolved_owners.join(", "))
+                    )));
+                }
+            }
+        }
+
+        if !fleet.handoffs.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "Zero-Transcript Handoffs ({}, decapod.handoff-envelope.v2):",
+                    fleet.handoffs.len()
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for h in &fleet.handoffs {
+                lines.push(Line::from(format!(
+                    "  [HANDOFF:V2] {} {}@{} ({} br={}) gen={} yielded={} bytes={} raw_transcript={} grants_readiness={}",
+                    sanitize(&h.handoff_id),
+                    sanitize(&h.repo_id),
+                    sanitize(&h.commit_sha.chars().take(7).collect::<String>()),
+                    sanitize(&h.hash_alg),
+                    sanitize(&h.branch),
+                    h.lease_generation,
+                    h.lease_yielded,
+                    h.encoded_bytes(),
+                    h.contains_raw_transcript,
+                    h.grants_readiness,
+                )));
+                if !h.unresolved_obligations.is_empty() {
+                    lines.push(Line::from(format!(
+                        "    obligations: {}",
+                        sanitize(&h.unresolved_obligations.join("; "))
+                    )));
+                }
+            }
+        }
+
+        if !fleet.delivery_approvals.is_empty() {
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "Scoped Delivery Approvals ({}, gated behind [MODE:GOV]):",
+                    fleet.delivery_approvals.len()
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            )));
+            for req in &fleet.delivery_approvals {
+                lines.push(Line::from(format!(
+                    "  {} {} {} {}@{} env={} verb={} val_verified={} exp={} corr_req={}",
+                    req.decision_state.text_badge(),
+                    req.policy_posture.text_badge(),
+                    sanitize(&req.approval_id),
+                    sanitize(&req.repo_id),
+                    sanitize(&req.commit_sha.chars().take(7).collect::<String>()),
+                    sanitize(&req.environment),
+                    sanitize(&req.action_verb),
+                    req.validation_verified_for_commit,
+                    sanitize(&req.expires_at),
+                    sanitize(req.correlation.request_id.as_deref().unwrap_or("-")),
+                )));
+                for alt in &req.alternatives {
+                    let alt_line = match alt {
+                        DeliveryApprovalAlternative::AutonomousContinue {
+                            summary,
+                            preconditions_met,
+                        } => format!(
+                            "    alt [AutonomousContinue] met={preconditions_met}: {}",
+                            sanitize(summary)
+                        ),
+                        DeliveryApprovalAlternative::Hold { reason } => {
+                            format!("    alt [Hold]: {}", sanitize(reason))
+                        }
+                        DeliveryApprovalAlternative::ScopedApprove { scope, expires_at } => {
+                            format!(
+                                "    alt [ScopedApprove] scope={} exp={}",
+                                sanitize(scope),
+                                sanitize(expires_at)
+                            )
+                        }
+                        DeliveryApprovalAlternative::Reject { reason } => {
+                            format!("    alt [Reject]: {}", sanitize(reason))
+                        }
+                    };
+                    lines.push(Line::from(alt_line));
+                }
+            }
+        }
     }
 
     lines
@@ -2076,6 +2355,465 @@ fn inquisition_status_style(state: &InquisitionCapabilityState, palette: &Palett
     }
 }
 
+fn draw_review_workbench_tab(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
+    let wb_lines = build_review_workbench_lines(app, palette);
+    let drawer_hint = if app.simulation_drawer_open {
+        "SimDrawer:OPEN ('s' close)"
+    } else {
+        "SimDrawer:CLOSED ('s' open)"
+    };
+    let title = format!(" Agent-PR Review Workbench · {drawer_hint} ");
+
+    if app.simulation_drawer_open && area.height >= 12 {
+        let split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Percentage(55), Constraint::Percentage(45)])
+            .split(area);
+        frame.render_widget(
+            Paragraph::new(Text::from(wb_lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            split[0],
+        );
+        let sim_lines = build_simulation_drawer_lines(app, palette);
+        frame.render_widget(
+            Paragraph::new(Text::from(sim_lines))
+                .block(
+                    Block::default()
+                        .title(Span::styled(
+                            " Pre-Merge Simulation Drawer [CounterfactualEstimate · grants_current_readiness=false] ",
+                            palette.attention(),
+                        ))
+                        .borders(Borders::ALL),
+                )
+                .wrap(Wrap { trim: true }),
+            split[1],
+        );
+    } else {
+        frame.render_widget(
+            Paragraph::new(Text::from(wb_lines))
+                .block(Block::default().title(title).borders(Borders::ALL))
+                .wrap(Wrap { trim: true })
+                .scroll((app.detail_scroll, 0)),
+            area,
+        );
+    }
+}
+
+fn build_review_workbench_lines(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let Some(wb) = &app.pr_workbench else {
+        return vec![
+            Line::from(Span::styled(
+                "[PR:UNAVAIL] No Agent-PR Review Workbench projection loaded.",
+                palette.attention(),
+            )),
+            Line::from("Run `amnion --fixture` or `amnion review` inside a Decapod worktree."),
+        ];
+    };
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                format!("PR: {} ", sanitize(&wb.diff.proposed_title)),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                wb.pr_manifest_capability.text_badge(),
+                inquisition_status_style(&wb.pr_manifest_capability, palette),
+            ),
+        ]),
+        Line::from(format!(
+            "Branch: {} -> {} ({}..{}) | Plan: {} | Readiness: {} | Correspondence: {}",
+            sanitize(&wb.diff.included_branch),
+            sanitize(&wb.diff.target_base_branch),
+            sanitize(&wb.diff.target_base_sha.chars().take(7).collect::<String>()),
+            sanitize(&wb.diff.candidate_sha.chars().take(7).collect::<String>()),
+            sanitize(&wb.diff.plan_approval_label),
+            sanitize(&wb.diff.readiness_verdict),
+            sanitize(&wb.diff.correspondence_state),
+        )),
+        Line::from(format!(
+            "Diff Summary: {} changed ({} code, {} living-spec), {} uncommitted | Keys: 's' sim drawer  [MODE:GOV] 'a' approve 'x' revise 'E' escalate",
+            wb.diff.changed_files.len(),
+            wb.diff.code_files_changed.len(),
+            wb.diff.living_spec_files_changed.len(),
+            wb.diff.uncommitted_files.len(),
+        )),
+        Line::from(""),
+    ];
+
+    lines.push(Line::from(Span::styled(
+        format!("Claim-to-Proof Bindings ({}):", wb.claim_bindings.len()),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if wb.claim_bindings.is_empty() {
+        lines.push(Line::from("  No claim-to-proof bindings observed."));
+    } else {
+        for claim in &wb.claim_bindings {
+            lines.push(Line::from(format!(
+                "  {} {} — {} (gate={})",
+                claim.status.text_badge(),
+                sanitize(&claim.claim_id),
+                sanitize(&claim.statement),
+                sanitize(&claim.proof_gate),
+            )));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "Unresolved Assumptions ({}) & IaC/Schema Compatibility {}:",
+            wb.unresolved_assumptions.len(),
+            wb.compatibility.capability_state.text_badge(),
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    for a in &wb.unresolved_assumptions {
+        lines.push(Line::from(format!(
+            "  ! [ASSUMP:STALE] {}: {} ({})",
+            sanitize(&a.assumption_id),
+            sanitize(&a.summary),
+            sanitize(&a.stale_reason),
+        )));
+    }
+    lines.push(Line::from(format!(
+        "  IaC={} | Schema={} | LockRisk={}",
+        sanitize(&wb.compatibility.iac_status),
+        sanitize(&wb.compatibility.schema_status),
+        sanitize(&wb.compatibility.lock_risk),
+    )));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(format!(
+        "Causal Blast-Radius Rings ({}) {} | Scorecard: {} (pass={} fail={} stale={} unobs={})",
+        wb.impact.blast_radius_rings.len(),
+        wb.impact.status.text_badge(),
+        wb.scorecard.tier.text_badge(),
+        wb.scorecard.pass_dimension_count,
+        wb.scorecard.fail_dimension_count,
+        wb.scorecard.stale_dimension_count,
+        wb.scorecard.unobserved_dimension_count,
+    )));
+    for ring in &wb.impact.blast_radius_rings {
+        lines.push(Line::from(format!(
+            "  {} {}: {}",
+            sanitize(&ring.risk_badge),
+            sanitize(&ring.category),
+            sanitize(&ring.targets.join(", ")),
+        )));
+    }
+
+    if !wb.review_receipts.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Recorded Review Dispositions ({}):",
+                wb.review_receipts.len()
+            ),
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for r in wb.review_receipts.iter().rev().take(4) {
+            lines.push(Line::from(format!(
+                "  {} {} actor={} sha={} grants_merge_authority={}",
+                r.disposition.text_badge(),
+                sanitize(&r.receipt_id),
+                sanitize(&r.actor),
+                sanitize(&r.receipt_sha256.chars().take(12).collect::<String>()),
+                r.grants_merge_authority,
+            )));
+        }
+    }
+
+    lines
+}
+
+fn build_simulation_drawer_lines(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let Some(wb) = &app.pr_workbench else {
+        return vec![Line::from(
+            "Simulation unavailable (no PR workbench loaded).",
+        )];
+    };
+    let sim = &wb.simulation;
+    let mut lines = vec![Line::from(vec![
+        Span::styled(sim.overall_estimate.text_badge(), palette.attention()),
+        Span::raw(format!(
+            " {} | source={} | authoritative={} | grants_current_readiness={}",
+            sanitize(&sim.classification),
+            sim.source_capability.text_badge(),
+            sim.authoritative,
+            sim.grants_current_readiness,
+        )),
+    ])];
+    for pre in &sim.preconditions {
+        let style = match pre.verdict {
+            PreconditionVerdict::Pass => palette.key(),
+            _ => palette.attention(),
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {} ", pre.verdict.text_badge()), style),
+            Span::raw(format!(
+                "{}: {}",
+                sanitize(&pre.label),
+                sanitize(&pre.detail),
+            )),
+        ]));
+    }
+    if let Some(ref sc) = sim.scorecard_tier_impact {
+        lines.push(Line::from(format!("  Scorecard impact: {}", sanitize(sc))));
+    }
+    for blind in &sim.blind_spots {
+        lines.push(Line::from(format!("  ! [BLIND] {}", sanitize(blind))));
+    }
+    lines
+}
+
+fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let Some(wr) = &app.warroom else {
+        return vec![
+            Line::from(Span::styled(
+                "[WARROOM:IDLE] No active incident War-Room loaded.",
+                palette.muted(),
+            )),
+            Line::from("Run `amnion --fixture` or `amnion warroom` to inspect incident triage."),
+        ];
+    };
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                format!("{} ", wr.severity.text_badge()),
+                palette.attention(),
+            ),
+            Span::styled(
+                sanitize(&wr.title),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(
+                "  id={} ref={} active={} grants_current_readiness={}",
+                sanitize(&wr.incident_id),
+                sanitize(&wr.incident_ref),
+                wr.active,
+                wr.grants_current_readiness,
+            )),
+        ]),
+        Line::from(
+            "Keys: 'N' capture postmortem note  'P' preview PostmortemHardeningPlan  [MODE:GOV] 'B' rollback admission",
+        ),
+        Line::from(""),
+        Line::from(Span::styled(
+            format!("1. Incident Timeline ({}):", wr.timeline.len()),
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+    ];
+
+    for entry in &wr.timeline {
+        let sha = entry
+            .commit_sha
+            .as_deref()
+            .map(|s| format!(" @{}", sanitize(&s.chars().take(7).collect::<String>())))
+            .unwrap_or_default();
+        lines.push(Line::from(format!(
+            "  {} [{}]{} {}",
+            sanitize(&entry.timestamp),
+            sanitize(&entry.kind.to_ascii_uppercase()),
+            sha,
+            sanitize(&entry.summary),
+        )));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "2. Deployment & Rollback Lineage ({}):",
+            wr.deployment_lineage.len()
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if wr.deployment_lineage.is_empty() {
+        lines.push(Line::from("  [DEP:UNOBS] No deployment lineage observed."));
+    } else {
+        for dep in &wr.deployment_lineage {
+            lines.push(Line::from(format!(
+                "  {} {} {}@{} ({} env={}){}",
+                dep.state.text_badge(),
+                sanitize(&dep.release_id),
+                sanitize(&dep.branch),
+                sanitize(&dep.commit_sha.chars().take(7).collect::<String>()),
+                sanitize(&dep.hash_alg),
+                sanitize(&dep.environment),
+                dep.drift_summary
+                    .as_deref()
+                    .map(|d| format!(" — DRIFT: {}", sanitize(d)))
+                    .unwrap_or_default(),
+            )));
+        }
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!(
+            "3. Competing Root-Cause Hypotheses {} & Blast-Radius {}:",
+            wr.root_cause.status.text_badge(),
+            wr.blast_radius.status.text_badge(),
+        ),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    if wr.root_cause.cause_unknown {
+        lines.push(Line::from(
+            "  [CAUSE:UNKNOWN] Counterfactual humility preserved; root cause unresolved.",
+        ));
+    }
+    for hyp in &wr.root_cause.hypotheses {
+        let tag = if hyp.retracted {
+            "[RETRACTED]"
+        } else {
+            "[ACTIVE]"
+        };
+        lines.push(Line::from(format!(
+            "  #{} {tag} [{}] {}",
+            hyp.rank,
+            sanitize(&hyp.domain),
+            sanitize(&hyp.summary),
+        )));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        format!("4. Active Mitigations ({}):", wr.mitigations.len()),
+        Style::default().add_modifier(Modifier::BOLD),
+    )));
+    for mit in &wr.mitigations {
+        lines.push(Line::from(format!(
+            "  {} {} ({}): {}",
+            mit.status.text_badge(),
+            sanitize(&mit.mitigation_id),
+            sanitize(&mit.owner),
+            sanitize(&mit.summary),
+        )));
+    }
+
+    if let Some(ref prompt) = wr.rollback_prompt {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "5. Governed Rollback ActionAdmissionDecision {} {}:",
+                prompt.admission_status.text_badge(),
+                prompt.delivery_posture.text_badge(),
+            ),
+            palette.attention(),
+        )));
+        lines.push(Line::from(format!(
+            "  {} env={} {} -> {} (readback_required={}) — {}",
+            sanitize(&prompt.decision_id),
+            sanitize(&prompt.environment),
+            sanitize(&prompt.from_commit_sha.chars().take(7).collect::<String>()),
+            sanitize(&prompt.target_commit_sha.chars().take(7).collect::<String>()),
+            prompt.requires_readback_verification,
+            sanitize(&prompt.reason),
+        )));
+    }
+
+    if !wr.live_postmortem_notes.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "6. Live Postmortem Capture ({} notes -> Wave 1 PostmortemHardeningPlan):",
+                wr.live_postmortem_notes.len()
+            ),
+            Style::default().add_modifier(Modifier::BOLD),
+        )));
+        for note in &wr.live_postmortem_notes {
+            lines.push(Line::from(format!("  - {}", sanitize(note))));
+        }
+    }
+
+    lines
+}
+
+fn build_scorecard_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    if let Some(card) = &app.repo_scorecard {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{} ", card.tier.text_badge()), palette.brand()),
+            Span::raw(format!(
+                "{} @{} ({}) | source={} | grants_current_readiness={}",
+                sanitize(&card.repo_id),
+                sanitize(&card.commit_sha.chars().take(7).collect::<String>()),
+                sanitize(&card.branch),
+                card.source_capability.text_badge(),
+                card.grants_current_readiness,
+            )),
+        ]));
+        lines.push(Line::from(format!(
+            "Summary: pass={} fail={} stale={} unobserved={} (zero synthetic % when denominator=0)",
+            card.pass_dimension_count,
+            card.fail_dimension_count,
+            card.stale_dimension_count,
+            card.unobserved_dimension_count,
+        )));
+        lines.push(Line::from(format!(
+            "Tier ceiling: {}",
+            sanitize(&card.tier_ceiling_reason),
+        )));
+        lines.push(Line::from(""));
+        for dim in &card.dimensions {
+            let style = match dim.verdict {
+                DimensionVerdict::Pass => palette.key(),
+                _ => palette.attention(),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {} ", dim.verdict.text_badge()), style),
+                Span::raw(format!(
+                    "{:<24} denom={:<18}{}",
+                    sanitize(&dim.label),
+                    sanitize(&dim.denominator_display()),
+                    dim.remediation_hint
+                        .as_deref()
+                        .map(|h| format!(" | hint: {}", sanitize(h)))
+                        .unwrap_or_default(),
+                )),
+            ]));
+        }
+    } else {
+        lines.push(Line::from(
+            "[TIER:UNSCORED] No repository scorecard observed yet.",
+        ));
+    }
+
+    if let Some(group) = &app.group_scorecard {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!(
+                    "Multi-Repo Group Scorecard Rollup: {} ",
+                    sanitize(&group.group_name),
+                ),
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(group.effective_group_tier.text_badge(), palette.attention()),
+            Span::raw(format!(
+                " (unobserved_repos={} · strict min-tier ceiling)",
+                group.unobserved_repo_count
+            )),
+        ]));
+        for member in &group.repo_scorecards {
+            lines.push(Line::from(format!(
+                "  • {} {} pass={} fail={} stale={} unobs={}",
+                member.tier.text_badge(),
+                sanitize(&member.repo_id),
+                member.pass_dimension_count,
+                member.fail_dimension_count,
+                member.stale_dimension_count,
+                member.unobserved_dimension_count,
+            )));
+        }
+    }
+
+    lines
+}
+
 fn compact_detail_lines(projection: &IntentProjection) -> Vec<Line<'static>> {
     vec![
         Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
@@ -2208,6 +2946,117 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                     "Redacted empirical summary will persist via `decapod todo add --format json --headless`.",
                 ),
                 Line::from("Enter: confirm & author todo   Esc: cancel"),
+            ],
+        ),
+        InputMode::ConfirmDeliveryApproval {
+            approval_id,
+            repo_id,
+            commit_sha,
+            environment,
+            decision_index,
+        } => {
+            let choice = match decision_index {
+                0 => "SCOPED_APPROVE",
+                1 => "AUTONOMOUS_CONTINUE",
+                2 => "HOLD",
+                _ => "REJECT",
+            };
+            (
+                " Scoped Delivery Approval [MODE:GOV · grants_validation_readiness=false] ",
+                vec![
+                    Line::from(format!(
+                        "Approval: {} | Repo: {} | Env: {}",
+                        sanitize(approval_id),
+                        sanitize(repo_id),
+                        sanitize(environment),
+                    )),
+                    Line::from(format!(
+                        "Pinned Commit SHA: {}",
+                        sanitize(&commit_sha.chars().take(12).collect::<String>())
+                    )),
+                    Line::from(format!("Decision: [{choice}] (Left/Right/Space to switch)")),
+                    Line::from(
+                        "Policy-bounded: ObserveOnly/expired/unverified commits fail closed.",
+                    ),
+                    Line::from("Enter: record audit receipt   Esc: cancel"),
+                ],
+            )
+        }
+        InputMode::ConfirmRepoFanOut {
+            title,
+            target_count,
+        } => (
+            " Per-Repo Confirmed GovernedChange Todo Fan-Out [MODE:GOV] ",
+            vec![
+                Line::from(format!(
+                    "Target repositories: {target_count} (independent ActionReceiptAck per repo)"
+                )),
+                Line::from(format!("> Todo title: {}_", sanitize(title))),
+                Line::from("Enter: confirm fan-out   Esc: cancel"),
+            ],
+        ),
+        InputMode::ConfirmReviewDisposition {
+            kind_index,
+            target_ref,
+            note,
+            active_field,
+        } => {
+            let label = match kind_index {
+                0 => "APPROVE",
+                1 => "REQUEST COUNTEREXAMPLE / REVISION",
+                _ => "ESCALATE",
+            };
+            let p_ref = if *active_field == 0 { "> " } else { "  " };
+            let p_note = if *active_field == 1 { "> " } else { "  " };
+            (
+                " PR Review Disposition [MODE:GOV · grants_merge_authority=false] ",
+                vec![
+                    Line::from(format!("Disposition: [{label}]")),
+                    Line::from(format!(
+                        "{p_ref}Target ref / code: {}",
+                        sanitize(target_ref)
+                    )),
+                    Line::from(format!("{p_note}Review note: {}_", sanitize(note))),
+                    Line::from("Tab: switch field   Enter: record receipt   Esc: cancel"),
+                ],
+            )
+        }
+        InputMode::ConfirmRollbackAdmission {
+            decision_id,
+            environment,
+            from_sha,
+            target_sha,
+            approve,
+        } => (
+            " Governed Rollback ActionAdmissionDecision [MODE:GOV] ",
+            vec![
+                Line::from(format!(
+                    "Decision: {} | Env: {}",
+                    sanitize(decision_id),
+                    sanitize(environment)
+                )),
+                Line::from(format!(
+                    "Rollback: {} -> {}",
+                    sanitize(&from_sha.chars().take(7).collect::<String>()),
+                    sanitize(&target_sha.chars().take(7).collect::<String>()),
+                )),
+                Line::from(format!(
+                    "Action: [{}] (Left/Right/Space to toggle; readback required)",
+                    if *approve {
+                        "ADMIT_ROLLBACK"
+                    } else {
+                        "REJECT_ROLLBACK"
+                    }
+                )),
+                Line::from("Enter: confirm decision   Esc: cancel"),
+            ],
+        ),
+        InputMode::CaptureWarRoomNote { buffer } => (
+            " Capture Live War-Room Postmortem Note ",
+            vec![
+                Line::from("Secret-redacted note appended to timeline & PostmortemBundleV1:"),
+                Line::from(format!("> {}_", sanitize(buffer))),
+                Line::from("Enter: record note   Esc: cancel"),
             ],
         ),
         InputMode::ContextualPrompt {

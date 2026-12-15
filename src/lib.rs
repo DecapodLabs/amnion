@@ -14,11 +14,14 @@ pub mod decapod_enrichment;
 pub mod decapod_todo;
 pub mod events;
 pub mod fixtures;
+pub mod fleet;
 pub mod pincher_adapter;
 pub mod projection;
 pub mod sources;
 pub mod ticket_intake;
 pub mod ui;
+pub mod warroom;
+pub mod workbench;
 
 pub use actions::{
     ActionAckStatus, ActionCorrelation, ActionExecutor, ActionOperation, ActionReceipt,
@@ -29,7 +32,8 @@ pub use actions::{
 pub use app::{App, DetailTab, InputMode, SavedWorkFocus, UiPreferences, Verbosity};
 pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
-    InquisitionRpcInputs, RpcOpOutcome, synthesize_inquisition_from_rpc_outputs,
+    InquisitionRpcInputs, RpcOpOutcome, synthesize_from_supervisory_output,
+    synthesize_inquisition_from_rpc_outputs,
 };
 pub use decapod_todo::{
     ALLOWED_TODO_PRIORITIES, AuthoredDecapodTodo, DecapodBackendPosture, DecapodTodoDraft,
@@ -53,6 +57,18 @@ pub use events::{
     SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
     SourceFreshness, SourceType, VisualFunctionalObservation, is_canonical_sdlc_ref,
     redact_secrets,
+};
+pub use fleet::{
+    CrossRepoEdge, CrossRepoReceiptRef, DeliveryApprovalAlternative, DeliveryApprovalDecision,
+    DeliveryApprovalState, DeliveryPolicyPosture, DisputeClaimParty, DisputePartyVerdict,
+    FEDERATION_GROUP_SCHEMA_V1, FLEET_PORTFOLIO_SCHEMA_V1, FleetDispute, FleetDisputeAction,
+    FleetDisputeStatus, FleetDisputeTriageReceipt, FleetError, FleetFanOutReport,
+    FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, GroupMemberRepo,
+    HANDOFF_ENVELOPE_SCHEMA_V2, HandoffEnvelopeV2, MAX_HANDOFF_ENVELOPE_BYTES, PerRepoFanOutResult,
+    ReleaseTrainProjection, ReleaseTrainStage, ReleaseTrainStageStatus, RepoFanOutTarget,
+    RepoWatermark, ScopedDeliveryApprovalRequest, ScopedDeliveryAuditReceipt, demo_fleet_portfolio,
+    discover_repos_in_dir, fan_out_governed_todos, inspect_local_repo_readonly,
+    route_scoped_delivery_approval,
 };
 pub use pincher_adapter::{
     InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
@@ -78,4 +94,18 @@ pub use ticket_intake::{
     PromptSafetyVerdict, ProviderMirrorRequest, ShortcutAdapter, StatusMirrorReceipt,
     TicketAdapterConfig, TicketIntakeAdapter, TicketIntakeError, TicketIntakeQuery,
     TicketProviderKind, VerifiedStatusTransition, adapter_for_provider,
+};
+pub use warroom::{
+    ActiveMitigation, DeploymentLineageNode, DeploymentNodeState, DimensionVerdict,
+    GROUP_SCORECARD_SCHEMA_V1, GroupScorecardRollup, IncidentSeverity, IncidentTimelineEntry,
+    IncidentWarRoomState, MitigationStatus, RepoScorecardV1, RollbackAdmissionPrompt,
+    RollbackAdmissionReceipt, RollbackAdmissionStatus, SCORECARD_SCHEMA_V1, ScorecardDimension,
+    ScorecardTier, WARROOM_SCHEMA_V1, WarRoomError, confirm_rollback_admission,
+    demo_group_scorecard, demo_repo_scorecard, demo_warroom_state,
+};
+pub use workbench::{
+    CandidateDiffSummary, ClaimBindingStatus, ClaimProofBinding, CompatibilityProofSummary,
+    PR_WORKBENCH_SCHEMA_V1, PrReviewWorkbench, PreMergeSimulationDrawer, PreconditionVerdict,
+    ReviewDispositionKind, ReviewDispositionReceipt, SIMULATION_REPORT_SCHEMA_V1,
+    SimulationPrecondition, SimulationVerdict, WorkbenchError, demo_pr_workbench,
 };

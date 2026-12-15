@@ -45,6 +45,19 @@ cargo run -- --fixture --json
 cargo run -- inquisition --fixture --json
 cargo run -- inquisition --fixture --degraded --json
 
+# Multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs & delivery approvals (#28)
+cargo run -- --group decapod-group.toml
+cargo run -- --scan ./workspace-repos
+cargo run -- fleet --fixture --json
+
+# Interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29)
+cargo run -- review --fixture --simulate --json
+
+# Terminal Incident War-Room & Engineering Maturity Scorecard Monitor (#30)
+cargo run -- warroom --fixture --capture-postmortem --json
+cargo run -- scorecard --fixture --json
+cargo run -- scorecard --group decapod-group.toml --json
+
 # Evidence-anchored SDLC & closed-loop postmortem Decapod todo authoring
 cargo run -- todo from-sdlc --kind ci_run --ref sdlc:ci/run-42 --commit-sha abcdef123456 --title "Fix failing CI check" --summary "Observed exit code 1" --dry-run --json
 cargo run -- todo from-postmortem --file postmortem.json --dry-run --json
@@ -62,8 +75,11 @@ cargo run -- --monochrome
 
 - `↑` / `↓` or `k` / `j`: move between governed intents (or inbox items / Inquisition SDLC signals when on Inbox / Inquisition tabs)
 - `[` / `]`: move between portfolio attention inbox items, comparison citations, or Inquisition SDLC signals
-- `1`–`7`, `i`, `I`, or `Tab` / `Shift-Tab`: switch progressive drill-down tabs
-  (`1` Summary/Custody, `2` Conversation, `3` Workspace & Files, `4` Validation & Proofs, `5` Events/Raw, `6`/`i` Portfolio Inbox, `7`/`I` Terminal Inquisition Lens)
+- `1`–`0`, `i`, `I`, `W`, `!`, `S`, or `Tab` / `Shift-Tab`: switch progressive drill-down tabs
+  (`1` Summary/Custody, `2` Conversation, `3` Workspace & Files, `4` Validation & Proofs, `5` Events/Raw, `6`/`i` Portfolio Inbox & Multi-Repo Fleet, `7`/`I` Terminal Inquisition Lens, `8`/`W` PR Review Workbench & Simulation Drawer, `9`/`!` Incident War-Room, `0`/`S` Maturity Scorecard)
+- `s`: toggle Pre-Merge Simulation Drawer on tab `8` (PR Review Workbench)
+- `a` / `f`: scoped delivery approval or per-repo todo fan-out on tab `6` (Inbox, requires `[MODE:GOV]`); `a` / `x` / `E`: receipt-backed PR review dispositions on tab `8` (Review, requires `[MODE:GOV]`)
+- `N` / `P` / `B`: capture live postmortem note, preview `PostmortemHardeningPlan`, or confirm governed rollback admission (`[MODE:GOV]`) on tab `9` (War-Room)
 - `t` / `w`: author a direct Decapod todo (`'t'`), or pre-populate a one-confirmation evidence-anchored SDLC todo when an Inquisition Lens signal is selected (`'t'`/`'w'`)
 - `e`: ask / explain in `ReadOnly` mode with explicit `selection.context.v1` chip and user-editable scope (`Tab` switches prompt/scope fields)
 - `m`: toggle `RequestMode` between `ReadOnly` (`[MODE:RO]`, default) and `GovernedChange` (`[MODE:GOV]`)

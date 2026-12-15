@@ -298,6 +298,14 @@ pub fn is_mutating_action(action_kind: &str) -> bool {
             | "handoff_reject"
             | "handoff.reject"
             | "send_message"
+            | "governed_todo_fan_out"
+            | "delivery_approve"
+            | "delivery_hold"
+            | "delivery_reject"
+            | "review_approve"
+            | "review_request_revision"
+            | "review_escalate"
+            | "rollback_admit"
     )
 }
 
@@ -309,6 +317,14 @@ pub enum ActionOperation {
     Resume,
     HandoffAccept,
     HandoffReject,
+    GovernedTodoFanOut,
+    DeliveryApprove,
+    DeliveryHold,
+    DeliveryReject,
+    ReviewApprove,
+    ReviewRequestRevision,
+    ReviewEscalate,
+    RollbackAdmit,
 }
 
 impl ActionOperation {
@@ -319,6 +335,14 @@ impl ActionOperation {
             Self::Resume => "resume",
             Self::HandoffAccept => "handoff_accept",
             Self::HandoffReject => "handoff_reject",
+            Self::GovernedTodoFanOut => "governed_todo_fan_out",
+            Self::DeliveryApprove => "delivery_approve",
+            Self::DeliveryHold => "delivery_hold",
+            Self::DeliveryReject => "delivery_reject",
+            Self::ReviewApprove => "review_approve",
+            Self::ReviewRequestRevision => "review_request_revision",
+            Self::ReviewEscalate => "review_escalate",
+            Self::RollbackAdmit => "rollback_admit",
         }
     }
 
@@ -329,6 +353,14 @@ impl ActionOperation {
             Self::Resume => "Resume run",
             Self::HandoffAccept => "Accept handoff",
             Self::HandoffReject => "Reject handoff",
+            Self::GovernedTodoFanOut => "Per-repo todo fan-out",
+            Self::DeliveryApprove => "Scoped delivery approval",
+            Self::DeliveryHold => "Hold delivery",
+            Self::DeliveryReject => "Reject delivery",
+            Self::ReviewApprove => "Approve PR review",
+            Self::ReviewRequestRevision => "Request counterexample/revision",
+            Self::ReviewEscalate => "Escalate PR review",
+            Self::RollbackAdmit => "Admit governed rollback",
         }
     }
 
@@ -339,6 +371,14 @@ impl ActionOperation {
             "resume" | "resume_run" => Some(Self::Resume),
             "handoff_accept" | "handoff.accept" | "handoff.accepted" => Some(Self::HandoffAccept),
             "handoff_reject" | "handoff.reject" | "handoff.rejected" => Some(Self::HandoffReject),
+            "governed_todo_fan_out" => Some(Self::GovernedTodoFanOut),
+            "delivery_approve" => Some(Self::DeliveryApprove),
+            "delivery_hold" => Some(Self::DeliveryHold),
+            "delivery_reject" => Some(Self::DeliveryReject),
+            "review_approve" => Some(Self::ReviewApprove),
+            "review_request_revision" => Some(Self::ReviewRequestRevision),
+            "review_escalate" => Some(Self::ReviewEscalate),
+            "rollback_admit" => Some(Self::RollbackAdmit),
             _ => None,
         }
     }

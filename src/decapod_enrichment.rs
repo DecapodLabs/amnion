@@ -114,6 +114,19 @@ impl DecapodEnrichmentAdapter {
                 &observed_at,
             );
             let repo_id = canonical_repo_id(&self.config.repo);
+            let supervisory_rpc = run_decapod_rpc(&bin, &self.config.repo, "observe.supervisory");
+            if let Ok(ref sup_val) = supervisory_rpc
+                && let Some(intent_id) = report
+                    .events
+                    .first()
+                    .and_then(|e| e.intent_id.clone())
+                    .or_else(|| existing.first().map(|p| p.intent_id.clone()))
+            {
+                let (sup_events, sup_diags) =
+                    synthesize_from_supervisory_output(sup_val, &intent_id, &repo_id, &observed_at);
+                report.events.extend(sup_events);
+                report.diagnostics.extend(sup_diags);
+            }
             let anchor = report.events.iter().find_map(|ev| {
                 let sha = ev.candidate_sha.as_deref()?;
                 let mut a = RevisionAnchor::new(sha);
@@ -319,7 +332,7 @@ pub struct InquisitionRpcInputs {
     pub commit_anchor: Option<RevisionAnchor>,
 }
 
-fn run_decapod_rpc_typed(bin: &Path, repo: &Path, op: &str) -> RpcOpOutcome {
+pub(crate) fn run_decapod_rpc_typed(bin: &Path, repo: &Path, op: &str) -> RpcOpOutcome {
     let output = match Command::new(bin)
         .current_dir(repo)
         .arg("rpc")
@@ -2290,6 +2303,218 @@ fn parse_stale_assumptions(val: Option<&Value>) -> Vec<StaleAssumptionRecord> {
                 .map(str::to_owned),
         })
         .collect()
+}
+
+/// Pure synthesizer converting Decapod 0.193.0 `observe.supervisory`
+/// (`decapod.observe-supervisory.v1`, `#2053`/`#2054`) responses into bounded
+/// `SourceEvent`s and honest epistemic diagnostics for `#19`.
+///
+/// Hard invariants:
+/// - Preserves material delegated decisions and assumption deltas as observational
+///   `progress.observed` events (`grants_readiness: false`).
+/// - Surfaces ONLY genuine `actionable_human_dependencies` as `external.blocker`
+///   events — never turns routine autonomous work into a human approval inbox.
+/// - Preserves `epistemic_summary.unknowns` honestly without fabricating causal links.
+pub fn synthesize_from_supervisory_output(
+    supervisory: &Value,
+    intent_id: &str,
+    repo_id: &str,
+    observed_at_iso: &str,
+) -> (Vec<SourceEvent>, Vec<String>) {
+    let mut events = Vec::new();
+    let mut diagnostics = Vec::new();
+    let res = supervisory.get("result").unwrap_or(supervisory);
+
+    let head_commit = res
+        .pointer("/snapshot/worktree/head_commit")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let branch = res
+        .pointer("/snapshot/worktree/branch")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let base_commit = res
+        .pointer("/snapshot/baseline/pinned_commit")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let snapshot_id = res
+        .pointer("/snapshot/snapshot_id")
+        .and_then(Value::as_str)
+        .unwrap_or("supervisory-snap");
+
+    // 1. Material delegated decisions (#2053) -> non-authoritative progress.observed
+    if let Some(decisions) = res.get("material_decisions").and_then(Value::as_array) {
+        for (idx, dec) in decisions.iter().enumerate() {
+            let dec_id = dec
+                .get("decision_id")
+                .or_else(|| dec.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("dec-{}", idx + 1));
+            let summary = redact_secrets(
+                dec.get("summary")
+                    .or_else(|| dec.get("title"))
+                    .or_else(|| dec.get("decision"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Material delegated decision recorded"),
+            );
+            let mut refs = Vec::new();
+            refs.push(format!("decision:{dec_id}"));
+            if let Some(ev_arr) = dec.get("evidence_refs").and_then(Value::as_array) {
+                for r in ev_arr.iter().filter_map(Value::as_str) {
+                    refs.push(r.to_string());
+                }
+            }
+            let mut ev = SourceEvent::new(
+                format!("decapod-sup-dec-{intent_id}-{dec_id}-{snapshot_id}"),
+                "progress.observed",
+                observed_at_iso,
+                SourceType::Decapod,
+                intent_id,
+            )
+            .with_transport("decapod/observe.supervisory")
+            .with_repo_id(repo_id)
+            .with_payload(json!({
+                "kind": "implementation",
+                "delta": "revised_decision",
+                "attempt": 1,
+                "summary": summary,
+                "candidate_sha": head_commit,
+                "evidence_refs": refs,
+                "grants_readiness": false,
+            }));
+            if let Some(ref sha) = head_commit {
+                ev = ev.with_candidate_sha(sha);
+            }
+            if let Some(ref br) = branch {
+                ev = ev.with_workspace_branch(br);
+            }
+            if let Some(ref base) = base_commit {
+                ev = ev.with_accepted_rev(base);
+            }
+            events.push(ev);
+        }
+    }
+
+    // 2. Assumption proof delta (#2053) -> non-authoritative progress.observed
+    if let Some(delta_obj) = res.get("assumption_proof_delta").and_then(Value::as_object) {
+        for (key, val) in delta_obj {
+            let summary = redact_secrets(
+                val.get("summary")
+                    .or_else(|| val.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(key),
+            );
+            let mut ev = SourceEvent::new(
+                format!("decapod-sup-assump-{intent_id}-{key}-{snapshot_id}"),
+                "progress.observed",
+                observed_at_iso,
+                SourceType::Decapod,
+                intent_id,
+            )
+            .with_transport("decapod/observe.supervisory")
+            .with_repo_id(repo_id)
+            .with_payload(json!({
+                "kind": "observed_check",
+                "delta": "new_verified_fact",
+                "attempt": 1,
+                "summary": format!("Assumption delta ({key}): {summary}"),
+                "candidate_sha": head_commit,
+                "evidence_refs": [format!("assumption:{key}")],
+                "grants_readiness": false,
+            }));
+            if let Some(ref sha) = head_commit {
+                ev = ev.with_candidate_sha(sha);
+            }
+            if let Some(ref br) = branch {
+                ev = ev.with_workspace_branch(br);
+            }
+            events.push(ev);
+        }
+    }
+
+    // 3. Actionable human dependencies (#2054) -> genuine external blockers ONLY
+    // (never routine engineering or internal approval ceremony!)
+    if let Some(deps) = res
+        .get("actionable_human_dependencies")
+        .and_then(Value::as_array)
+    {
+        for (idx, dep) in deps.iter().enumerate() {
+            let is_routine = dep
+                .get("routine_admin")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if is_routine {
+                continue;
+            }
+            let dep_id = dep
+                .get("dependency_id")
+                .or_else(|| dep.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("hum-dep-{}", idx + 1));
+            let kind = dep
+                .get("dependency_class")
+                .or_else(|| dep.get("kind"))
+                .and_then(Value::as_str)
+                .unwrap_or("external_prerequisite");
+            let prerequisite = redact_secrets(
+                dep.get("question")
+                    .or_else(|| dep.get("prerequisite"))
+                    .or_else(|| dep.get("summary"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("External human authority or prerequisite required"),
+            );
+            let reason = redact_secrets(
+                dep.get("why_agent_cannot_settle")
+                    .or_else(|| dep.get("reason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Recorded actionable human dependency in observe.supervisory"),
+            );
+            let mut ev = SourceEvent::new(
+                format!("decapod-sup-dep-{intent_id}-{dep_id}-{snapshot_id}"),
+                "external.blocker",
+                observed_at_iso,
+                SourceType::Decapod,
+                intent_id,
+            )
+            .with_transport("decapod/observe.supervisory")
+            .with_repo_id(repo_id)
+            .with_payload(json!({
+                "blocker_id": dep_id,
+                "kind": kind,
+                "prerequisite": prerequisite,
+                "reason": reason,
+            }));
+            if let Some(ref sha) = head_commit {
+                ev = ev.with_candidate_sha(sha);
+            }
+            if let Some(ref br) = branch {
+                ev = ev.with_workspace_branch(br);
+            }
+            events.push(ev);
+        }
+    }
+
+    // 4. Preserve epistemic unknowns honestly without fabricating causal links.
+    if let Some(unknowns) = res
+        .pointer("/epistemic_summary/unknowns")
+        .and_then(Value::as_array)
+    {
+        for unk in unknowns {
+            let code = unk.get("code").and_then(Value::as_str).unwrap_or("unknown");
+            let summary = unk
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("epistemic unknown recorded");
+            diagnostics.push(format!(
+                "observe.supervisory unknown [{code}]: {}",
+                redact_secrets(summary)
+            ));
+        }
+    }
+
+    (events, diagnostics)
 }
 
 fn json_string_array(val: Option<&Value>) -> Vec<String> {
