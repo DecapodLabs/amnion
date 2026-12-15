@@ -8,6 +8,7 @@
 - **Memory & Lint Safety (`Cargo.toml`):** `unsafe_code = "forbid"` and `clippy::all = "deny"`; bounded activity, event, conversation, receipt history, and `AttentionInbox` (128 items) buffers prevent unbounded memory growth.
 - **External Ticket Intake, Secret Redaction & Host-Only Credentials (`src/ticket_intake.rs`, `src/events.rs`, `src/decapod_todo.rs`):** All external ticket adapter configurations (`TicketAdapterConfig`) store only uppercase host environment variable names (`token_env_var`, `email_env_var`) validated by `validate_no_persisted_secrets()`, default to `opt_in_live_network = false`, and never write credentials into `.decapod/`. Every external ticket or direct prompt must pass fail-closed `DecapodEvalSafetyGate` (`decapod eval --stdin --format json`) before `decapod todo add`, and `redact_secrets` scrubs PEM keys, Authorization/Bearer tokens, URL basic auth credentials, and provider API tokens across ticket prompts, SDLC empirical summaries, postmortem descriptions, and outbound mirror comments. External tickets and SDLC/postmortem signals strictly enforce `grants_authority = false`.
 - **Read-Only Inquisition Boundary (`src/decapod_enrichment.rs`, `src/projection.rs`):** Read-only Inquisition and SDLC RPC queries never mutate `.decapod/` state and unconditionally clamp `grants_current_readiness = false` across projections and sub-receipts.
+- **Multi-Repo Isolation, Zero-Transcript Handoffs & Policy-Bounded Delivery/Rollback Gates (`src/fleet.rs`, `src/workbench.rs`, `src/warroom.rs`):** Read-only `--group`/`--scan` discovery never mutates member repos and enforces `atomic_global_snapshot = false` plus `CrossRepoReceiptRef.grants_downstream_readiness = false` (no cross-repo authority spoofing). `HandoffEnvelopeV2` rejects forbidden raw transcript keys (`transcript`, `chat_history`, `raw_messages`, etc.), oversized payloads (`> 256 KiB`), secret material, and `grants_readiness = true`. Scoped delivery approvals, per-repo todo fan-out, PR review dispositions, and War-Room rollback admissions are strictly gated behind `[MODE:GOV]`, fail closed under `DeliveryPolicyPosture::ObserveOnly` (`DELIVERY_EXECUTION_DISABLED`), verify exact commit SHA + expiry + `decapod validate` proof prerequisites, require readback verification on rollbacks, and never fabricate readiness (`grants_validation_readiness = false`, `grants_merge_authority = false`, `grants_current_readiness = false`).
 
 ## Authentication
 - When communicating with a local `pincher serve` instance (`--pincher-url`), Amnion authenticates using `PINCHER_AUTH_TOKEN` sent exclusively via HTTP `Authorization: Bearer` headers (never CLI argv).
@@ -39,7 +40,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (13 files), `tests/` (11 files)
+- Repository signal fingerprint: `29e9c6cbcef5622e38623254e500f556ffab1e046da93f0f577206f60c9efce9`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (14 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

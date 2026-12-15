@@ -15,6 +15,7 @@
 - If Pincher or Decapod becomes unavailable, Amnion preserves last-known observations tagged `Unavailable`/`Stale` and recovers deterministically on reconnect/restart without losing provenance or filtering invariants (`strict_repo_scope`, `Reducer::for_repo`).
 - If an optional session control action (`Pause`, `Resume`, `Cancel`, `HandoffAccept`, `HandoffReject`) times out (`PendingAckLifecycle::TimedOut` / `ReceiptState::TimedOut`) or hits an unsupported/unavailable Pincher endpoint (`404`/`501`/`503` -> `ReceiptState::Unavailable`), Amnion leaves projected governance state unchanged, rejects late receipts for timed-out requests, and links safe retries via `retry_of_request_id`.
 - Genuine external prerequisites (`ExternalBlocker`) are surfaced truthfully in the Summary pane and Portfolio Inbox for external resolution without ever being converted into a mandatory Decapod approval UI.
+- During active incidents when web UIs are unavailable, operators can switch directly to Tab `9` (`DetailTab::WarRoom`) or run `amnion warroom` for monochrome-safe incident timelines, deployment/rollback lineage anchored to commit SHAs, competing hypotheses, governed rollback `ActionAdmissionDecision` prompts (`ObserveOnly` fail-closed), live secret-redacted postmortem notes, and direct handoff into `PostmortemHardeningPlan`, while inspecting single-repo or group-wide `decapod.scorecard.v1` health via Tab `0` (`DetailTab::Scorecard`) or `amnion scorecard`.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -37,7 +38,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (13 files), `tests/` (11 files)
+- Repository signal fingerprint: `29e9c6cbcef5622e38623254e500f556ffab1e046da93f0f577206f60c9efce9`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (14 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

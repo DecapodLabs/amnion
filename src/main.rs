@@ -11,6 +11,9 @@ use amnion::decapod_todo::{
 use amnion::events::{
     RevisionAnchor, SelectionContext, SelectionEntityKind, SourceFreshness, now_iso8601,
 };
+use amnion::fleet::{
+    FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, demo_fleet_portfolio,
+};
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
 use amnion::projection::{AttentionInbox, InquisitionProjection, IntentProjection, Reducer};
 use amnion::ticket_intake::{
@@ -18,6 +21,11 @@ use amnion::ticket_intake::{
     ManualIntentAdapter, MirrorOptions, TicketAdapterConfig, TicketProviderKind,
     VerifiedStatusTransition, adapter_for_provider,
 };
+use amnion::warroom::{
+    GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, demo_group_scorecard,
+    demo_repo_scorecard, demo_warroom_state,
+};
+use amnion::workbench::{PrReviewWorkbench, demo_pr_workbench};
 use amnion::{fixtures, ui};
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event};
@@ -44,6 +52,14 @@ struct Cli {
     /// Repository path to inspect (defaults to current working directory)
     #[arg(long, global = true)]
     repo: Option<PathBuf>,
+
+    /// Path to a `decapod.federation.group.v1` manifest (JSON or TOML) for multi-repo Portfolio Inbox (#28)
+    #[arg(long, global = true)]
+    group: Option<PathBuf>,
+
+    /// Directory to scan read-only for local Decapod repositories (#28)
+    #[arg(long, global = true)]
+    scan: Option<PathBuf>,
 
     /// Path to the Pincher CLI binary
     #[arg(long, global = true)]
@@ -95,6 +111,22 @@ enum Commands {
         #[command(subcommand)]
         action: IntakeCommand,
     },
+    /// Multi-repo group Portfolio Inbox, FleetDispute triage, handoffs & delivery approvals (#28)
+    Fleet,
+    /// Interactive Agent-PR Review Workbench & Pre-Merge Simulation report (#29)
+    Review {
+        /// Emphasize pre-merge counterfactual simulation preconditions in text output
+        #[arg(long)]
+        simulate: bool,
+    },
+    /// Terminal Incident War-Room triage and closed-loop PostmortemHardeningPlan handoff (#30)
+    Warroom {
+        /// Generate and emit a `decapod.postmortem.v1` hardening plan from the War-Room incident
+        #[arg(long)]
+        capture_postmortem: bool,
+    },
+    /// Engineering Maturity Scorecard monitor (`decapod.scorecard.v1`) for repo or group (#30)
+    Scorecard,
 }
 
 #[derive(Debug, Subcommand)]
@@ -367,6 +399,14 @@ struct ProjectionSnapshot {
     selection_context: Option<SelectionContext>,
     #[serde(skip_serializing_if = "Option::is_none")]
     inquisition: Option<InquisitionProjection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fleet_portfolio: Option<FleetPortfolioProjection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pr_workbench: Option<PrReviewWorkbench>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warroom: Option<IncidentWarRoomState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scorecard: Option<RepoScorecardV1>,
     diagnostics: Vec<String>,
 }
 
@@ -453,6 +493,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return run_inquisition_command(&cli, &repo, *degraded);
         }
         Some(Commands::Intake { action }) => return run_intake_command(&cli, &repo, action),
+        Some(Commands::Fleet) => return run_fleet_command(&cli, &repo),
+        Some(Commands::Review { simulate }) => return run_review_command(&cli, &repo, *simulate),
+        Some(Commands::Warroom { capture_postmortem }) => {
+            return run_warroom_command(&cli, &repo, *capture_postmortem);
+        }
+        Some(Commands::Scorecard) => return run_scorecard_command(&cli, &repo),
         None => {}
     }
 
@@ -466,6 +512,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if cli.fixture {
             let state = Reducer::new().reduce(fixtures::demo_events());
             let mut app = App::new(state.projections());
+            let demo_inq = fixtures::demo_inquisition_projection();
+            app.set_fleet_portfolio(Some(demo_fleet_portfolio()));
+            app.set_pr_workbench(Some(demo_pr_workbench(&demo_inq)));
+            app.set_warroom(Some(demo_warroom_state(&demo_inq)));
+            app.set_repo_scorecard(Some(demo_repo_scorecard()));
+            app.set_group_scorecard(Some(demo_group_scorecard()));
             app.set_source_metadata(
                 "fixture/replay",
                 SourceFreshness::Fresh,
@@ -476,9 +528,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut runtime = LiveRuntime::new(&cli, repo.clone());
             let projections = runtime.refresh();
             let mut app = App::new(projections);
-            app.set_default_repo_id(canonical_repo_id(&repo));
+            let repo_id = canonical_repo_id(&repo);
+            app.set_default_repo_id(repo_id.clone());
             app.set_decapod_config(detect_repo_backend(&repo), cli.decapod_bin.clone());
             app.set_inquisition_override(runtime.latest_inquisition.clone());
+            if let Ok(Some(fleet)) = load_fleet_portfolio(&cli, &repo) {
+                let group_sc = GroupScorecardRollup::evaluate_group_live(
+                    &fleet.group,
+                    cli.decapod_bin.as_deref(),
+                );
+                app.set_group_scorecard(Some(group_sc));
+                app.set_fleet_portfolio(Some(fleet));
+            }
+            if let Some(ref inq) = runtime.latest_inquisition {
+                let wb = PrReviewWorkbench::evaluate_live(
+                    &repo,
+                    &repo_id,
+                    inq,
+                    cli.decapod_bin.as_deref(),
+                );
+                app.set_repo_scorecard(Some(wb.scorecard.clone()));
+                app.set_pr_workbench(Some(wb));
+                app.set_warroom(Some(IncidentWarRoomState::from_inquisition(&repo_id, inq)));
+            } else {
+                let sc = RepoScorecardV1::evaluate_live(
+                    &repo,
+                    &repo_id,
+                    None,
+                    cli.decapod_bin.as_deref(),
+                );
+                app.set_repo_scorecard(Some(sc));
+            }
             app.set_source_metadata(
                 runtime.source_label(),
                 runtime.pincher_freshness.clone(),
@@ -1101,6 +1181,10 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             inbox,
             selection_context,
             inquisition,
+            fleet_portfolio: Some(demo_fleet_portfolio()),
+            pr_workbench: Some(demo_pr_workbench(&fixtures::demo_inquisition_projection())),
+            warroom: Some(demo_warroom_state(&fixtures::demo_inquisition_projection())),
+            scorecard: Some(demo_repo_scorecard()),
             diagnostics: state.diagnostics,
         }
     } else {
@@ -1113,6 +1197,29 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
         let mut diagnostics = runtime.diagnostics.clone();
         diagnostics.extend(runtime.reducer.state().diagnostics.iter().cloned());
         let inquisition = runtime.latest_inquisition.clone();
+        let fleet_portfolio = load_fleet_portfolio(cli, repo).ok().flatten();
+        let pr_workbench = inquisition.as_ref().map(|inq| {
+            PrReviewWorkbench::evaluate_live(
+                repo,
+                &default_repo_id,
+                inq,
+                cli.decapod_bin.as_deref(),
+            )
+        });
+        let warroom = inquisition
+            .as_ref()
+            .map(|inq| IncidentWarRoomState::from_inquisition(&default_repo_id, inq));
+        let scorecard = pr_workbench
+            .as_ref()
+            .map(|wb| wb.scorecard.clone())
+            .or_else(|| {
+                Some(RepoScorecardV1::evaluate_live(
+                    repo,
+                    &default_repo_id,
+                    inquisition.as_ref(),
+                    cli.decapod_bin.as_deref(),
+                ))
+            });
         ProjectionSnapshot {
             schema_version: "amnion.projection.v1",
             amnion_version: env!("CARGO_PKG_VERSION"),
@@ -1125,6 +1232,10 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             inbox,
             selection_context,
             inquisition,
+            fleet_portfolio,
+            pr_workbench,
+            warroom,
+            scorecard,
             diagnostics,
         }
     };
@@ -1173,6 +1284,237 @@ fn run_tui<B: ratatui::backend::Backend>(
                 runtime.decapod_freshness.clone(),
             );
             last_refresh = Instant::now();
+        }
+    }
+    Ok(())
+}
+
+fn load_fleet_portfolio(
+    cli: &Cli,
+    repo: &Path,
+) -> Result<Option<FleetPortfolioProjection>, Box<dyn std::error::Error>> {
+    if let Some(ref manifest_path) = cli.group {
+        let manifest = GroupManifestV1::load_from_path(manifest_path)?;
+        let group = GroupConvergenceProjection::from_manifest_and_rpcs(
+            manifest,
+            cli.decapod_bin.as_deref(),
+            repo,
+        );
+        return Ok(Some(FleetPortfolioProjection::from_group(group)));
+    }
+    if let Some(ref scan_dir) = cli.scan {
+        let group = GroupConvergenceProjection::from_scan_dir(scan_dir, cli.decapod_bin.as_deref());
+        return Ok(Some(FleetPortfolioProjection::from_group(group)));
+    }
+    Ok(None)
+}
+
+fn run_fleet_command(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let fleet = if cli.fixture {
+        demo_fleet_portfolio()
+    } else if let Some(loaded) = load_fleet_portfolio(cli, repo)? {
+        loaded
+    } else {
+        let group = GroupConvergenceProjection::from_scan_dir(repo, cli.decapod_bin.as_deref());
+        FleetPortfolioProjection::from_group(group)
+    };
+
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&fleet)?);
+    } else {
+        println!(
+            "Fleet Portfolio: {} ({}) | repos={} drift={} unobs={} disputes={} handoffs={} approvals={} | atomic_global_snapshot={}",
+            fleet.group.group_name,
+            fleet.group.group_id,
+            fleet.group.repos.len(),
+            fleet.group.drifted_edge_count,
+            fleet.group.unobserved_repo_count,
+            fleet.disputes.len(),
+            fleet.handoffs.len(),
+            fleet.delivery_approvals.len(),
+            fleet.group.atomic_global_snapshot,
+        );
+        for m in &fleet.group.repos {
+            let wm = m
+                .watermark
+                .as_ref()
+                .map(|w| format!("{}@{}", w.branch, w.short_sha()))
+                .unwrap_or_else(|| "unobserved".to_string());
+            println!("  - [{}] {} ({wm})", m.role, m.canonical_repo);
+        }
+    }
+    Ok(())
+}
+
+fn run_review_command(
+    cli: &Cli,
+    repo: &Path,
+    simulate: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let wb = if cli.fixture {
+        demo_pr_workbench(&fixtures::demo_inquisition_projection())
+    } else {
+        let mut cfg = DecapodEnrichmentConfig::for_repo(repo);
+        if let Some(bin) = &cli.decapod_bin {
+            cfg = cfg.with_decapod_bin(bin);
+        }
+        let inq = DecapodEnrichmentAdapter::new(cfg).enrich_inquisition(None);
+        PrReviewWorkbench::evaluate_live(
+            repo,
+            &canonical_repo_id(repo),
+            &inq,
+            cli.decapod_bin.as_deref(),
+        )
+    };
+
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&wb)?);
+    } else {
+        println!(
+            "PR Review Workbench: {} ({} -> {}) | readiness={} | scorecard={}",
+            wb.diff.proposed_title,
+            wb.diff.included_branch,
+            wb.diff.target_base_branch,
+            wb.diff.readiness_verdict,
+            wb.scorecard.tier.text_badge(),
+        );
+        if simulate || !wb.simulation.preconditions.is_empty() {
+            println!(
+                "Pre-Merge Simulation: {} ({}, authoritative={}, grants_current_readiness={})",
+                wb.simulation.overall_estimate.text_badge(),
+                wb.simulation.classification,
+                wb.simulation.authoritative,
+                wb.simulation.grants_current_readiness,
+            );
+            for pre in &wb.simulation.preconditions {
+                println!(
+                    "  {} {}: {}",
+                    pre.verdict.text_badge(),
+                    pre.label,
+                    pre.detail
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn run_warroom_command(
+    cli: &Cli,
+    repo: &Path,
+    capture_postmortem: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let wr = if cli.fixture {
+        demo_warroom_state(&fixtures::demo_inquisition_projection())
+    } else {
+        let mut cfg = DecapodEnrichmentConfig::for_repo(repo);
+        if let Some(bin) = &cli.decapod_bin {
+            cfg = cfg.with_decapod_bin(bin);
+        }
+        let inq = DecapodEnrichmentAdapter::new(cfg).enrich_inquisition(None);
+        IncidentWarRoomState::from_inquisition(canonical_repo_id(repo), &inq)
+    };
+
+    if capture_postmortem {
+        let plan = wr.to_postmortem_hardening_plan(None)?;
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        } else {
+            println!(
+                "PostmortemHardeningPlan ({}): {} | op={}",
+                plan.postmortem_id,
+                plan.remediation_todo.title,
+                plan.remediation_todo.operation_id.as_deref().unwrap_or("-"),
+            );
+        }
+        return Ok(());
+    }
+
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&wr)?);
+    } else {
+        println!(
+            "War-Room {} {} | timeline={} lineage={} mitigations={} notes={}",
+            wr.severity.text_badge(),
+            wr.title,
+            wr.timeline.len(),
+            wr.deployment_lineage.len(),
+            wr.mitigations.len(),
+            wr.live_postmortem_notes.len(),
+        );
+    }
+    Ok(())
+}
+
+fn run_scorecard_command(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.group.is_some() || cli.scan.is_some() {
+        let rollup = if cli.fixture {
+            demo_group_scorecard()
+        } else if let Some(fleet) = load_fleet_portfolio(cli, repo)? {
+            GroupScorecardRollup::evaluate_group_live(&fleet.group, cli.decapod_bin.as_deref())
+        } else {
+            demo_group_scorecard()
+        };
+        if cli.json {
+            println!("{}", serde_json::to_string_pretty(&rollup)?);
+        } else {
+            println!(
+                "Group Scorecard: {} {} (repos={}, unobserved_repos={})",
+                rollup.group_name,
+                rollup.effective_group_tier.text_badge(),
+                rollup.repo_scorecards.len(),
+                rollup.unobserved_repo_count,
+            );
+            for card in &rollup.repo_scorecards {
+                println!(
+                    "  - {} {} pass={} fail={} stale={} unobs={}",
+                    card.tier.text_badge(),
+                    card.repo_id,
+                    card.pass_dimension_count,
+                    card.fail_dimension_count,
+                    card.stale_dimension_count,
+                    card.unobserved_dimension_count,
+                );
+            }
+        }
+        return Ok(());
+    }
+
+    let card = if cli.fixture {
+        demo_repo_scorecard()
+    } else {
+        let mut cfg = DecapodEnrichmentConfig::for_repo(repo);
+        if let Some(bin) = &cli.decapod_bin {
+            cfg = cfg.with_decapod_bin(bin);
+        }
+        let inq = DecapodEnrichmentAdapter::new(cfg).enrich_inquisition(None);
+        RepoScorecardV1::evaluate_live(
+            repo,
+            &canonical_repo_id(repo),
+            Some(&inq),
+            cli.decapod_bin.as_deref(),
+        )
+    };
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&card)?);
+    } else {
+        println!(
+            "Maturity Scorecard: {} {} | pass={} fail={} stale={} unobs={} | grants_current_readiness={}",
+            card.repo_id,
+            card.tier.text_badge(),
+            card.pass_dimension_count,
+            card.fail_dimension_count,
+            card.stale_dimension_count,
+            card.unobserved_dimension_count,
+            card.grants_current_readiness,
+        );
+        for dim in &card.dimensions {
+            println!(
+                "  {} {:<24} {}",
+                dim.verdict.text_badge(),
+                dim.label,
+                dim.denominator_display()
+            );
         }
     }
     Ok(())

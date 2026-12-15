@@ -1,4 +1,5 @@
 use amnion::app::{App, DetailTab, Verbosity};
+use amnion::decapod_enrichment::synthesize_from_supervisory_output;
 use amnion::events::{
     AssessmentConflictKind, ComparisonContext, ComparisonRole, ComparisonSubjectRef,
     EvidenceApplicability, ObservationPublicationDisposition, PINCHER_HOST_SCHEMA_V1,
@@ -1477,4 +1478,132 @@ fn adjacent_context_renewal_comparison_and_observation_publication_isolate_subje
     assert_eq!(obs.obligation_id, "obs-new");
     assert_eq!(obs.disposition, ObservationPublicationDisposition::Verified);
     assert_eq!(obs.evidence_refs, vec!["readback:new-b".to_string()]);
+}
+
+#[test]
+fn decapod_0193_observe_supervisory_enriches_material_decisions_and_genuine_external_blockers_without_approval_inbox_19()
+ {
+    let cand = "956124b2b8d298517bfcfd242963adb48bfd8d01";
+    // Exact `decapod.observe-supervisory.v1` JSON shape emitted by Decapod 0.193.0 (#2053 / #2054).
+    let supervisory_json = json!({
+        "schema_version": "decapod.observe.v1",
+        "projection_schema_version": "decapod.observe-supervisory.v1",
+        "read_only": true,
+        "authoritative": false,
+        "no_fabricated_causal_links": true,
+        "no_human_cli_instructions": true,
+        "snapshot": {
+            "snapshot_id": "sha256:sup_snap_0193",
+            "worktree": {
+                "branch": "agent/wave2/verify-19",
+                "head_commit": cand
+            },
+            "baseline": {
+                "pinned_commit": "1111111111111111111111111111111111111111"
+            }
+        },
+        "material_decisions": [
+            {
+                "decision_id": "dec-2053-01",
+                "summary": "Selected zero-dependency TOML manifest parser to keep binary hermetic",
+                "evidence_refs": ["src/fleet.rs"]
+            }
+        ],
+        "assumption_proof_delta": {
+            "assump-offline-graceful": {
+                "summary": "Verified graceful CapabilityUnavailable fallback when observe.group.* absent",
+                "status": "verified"
+            }
+        },
+        "actionable_human_dependencies": [
+            {
+                "dependency_id": "dep-routine-filtered",
+                "routine_admin": true,
+                "question": "Should be ignored as routine admin"
+            },
+            {
+                "dependency_id": "dep-2054-ext-cred",
+                "dependency_class": "external_authority",
+                "question": "Grant release signing secret in external CI vault",
+                "why_agent_cannot_settle": "External vault credential requires human org owner"
+            }
+        ],
+        "autonomous_progress": {
+            "no_mandatory_in_scope_human_approvals": true,
+            "autonomously_resolvable_count": 2,
+            "independent_proof_pending_count": 1,
+            "genuine_external_prerequisite_count": 1,
+            "verified_completion_count": 0
+        },
+        "epistemic_summary": {
+            "unknowns": [
+                {
+                    "code": "baseline_not_specified",
+                    "summary": "No prior observation baseline supplied; delta is unavailable rather than empty."
+                }
+            ]
+        }
+    });
+
+    let (sup_events, sup_diags) = synthesize_from_supervisory_output(
+        &supervisory_json,
+        "int-sup-19",
+        "repo:amnion-19",
+        "2026-12-15T19:50:00Z",
+    );
+    // 1 material decision + 1 assumption delta + 1 genuine external blocker (routine_admin filtered!)
+    assert_eq!(sup_events.len(), 3, "got {:?}", sup_events);
+    assert!(
+        sup_diags
+            .iter()
+            .any(|d| d.contains("baseline_not_specified"))
+    );
+
+    let mut all_events = vec![make_event(
+        "int-sup-19",
+        "sup-0",
+        1,
+        "intent.created",
+        SourceType::Pincher,
+        "2026-12-15T19:49:00Z",
+        json!({ "title": "Verify #19 against Decapod 0.193.0 observe.supervisory" }),
+    )];
+    all_events.extend(sup_events);
+
+    let proj = Reducer::new()
+        .reduce(all_events)
+        .projections()
+        .pop()
+        .expect("projection");
+    assert_eq!(proj.attention, Attention::ExternalBlocker);
+    assert!(!proj.pr_ready);
+    assert!(
+        proj.progress_observations
+            .iter()
+            .all(|p| !p.grants_readiness)
+    );
+    assert!(
+        proj.progress_observations
+            .iter()
+            .any(|p| p.summary.contains("zero-dependency TOML"))
+    );
+    let summary = proj.evidence_completion_summary();
+    assert_eq!(
+        summary.activity_class,
+        QuietActivityClass::ExternalPrerequisite
+    );
+    assert!(
+        summary
+            .next_action
+            .as_deref()
+            .unwrap_or("")
+            .contains("release signing secret")
+    );
+    assert!(
+        !summary
+            .next_action
+            .as_deref()
+            .unwrap_or("")
+            .contains("routine admin")
+    );
 }

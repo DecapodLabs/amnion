@@ -12,10 +12,18 @@ use crate::events::{
     SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionRevalidation,
     SelectionScope, SourceFreshness, SourceType, now_iso8601,
 };
+use crate::fleet::{
+    DeliveryApprovalDecision, FleetPortfolioProjection, RepoFanOutTarget, fan_out_governed_todos,
+    route_scoped_delivery_approval,
+};
 use crate::projection::{
     Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, InquisitionProjection,
     IntentProjection, Reducer, SdlcSignalItem,
 };
+use crate::warroom::{
+    GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, confirm_rollback_admission,
+};
+use crate::workbench::{PrReviewWorkbench, ReviewDispositionKind};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -64,10 +72,13 @@ pub enum DetailTab {
     Events,
     Inbox,
     Inquisition,
+    Review,
+    WarRoom,
+    Scorecard,
 }
 
 impl DetailTab {
-    pub fn all() -> [Self; 7] {
+    pub fn all() -> [Self; 10] {
         [
             Self::Summary,
             Self::Conversation,
@@ -76,6 +87,9 @@ impl DetailTab {
             Self::Events,
             Self::Inbox,
             Self::Inquisition,
+            Self::Review,
+            Self::WarRoom,
+            Self::Scorecard,
         ]
     }
 
@@ -88,6 +102,9 @@ impl DetailTab {
             Self::Events => 5,
             Self::Inbox => 6,
             Self::Inquisition => 7,
+            Self::Review => 8,
+            Self::WarRoom => 9,
+            Self::Scorecard => 0,
         }
     }
 
@@ -100,6 +117,9 @@ impl DetailTab {
             Self::Events => "Events",
             Self::Inbox => "Inbox",
             Self::Inquisition => "Inquisition",
+            Self::Review => "Review",
+            Self::WarRoom => "WarRoom",
+            Self::Scorecard => "Scorecard",
         }
     }
 
@@ -111,19 +131,25 @@ impl DetailTab {
             Self::Validation => Self::Events,
             Self::Events => Self::Inbox,
             Self::Inbox => Self::Inquisition,
-            Self::Inquisition => Self::Summary,
+            Self::Inquisition => Self::Review,
+            Self::Review => Self::WarRoom,
+            Self::WarRoom => Self::Scorecard,
+            Self::Scorecard => Self::Summary,
         }
     }
 
     pub fn previous(self) -> Self {
         match self {
-            Self::Summary => Self::Inquisition,
+            Self::Summary => Self::Scorecard,
             Self::Conversation => Self::Summary,
             Self::Workspace => Self::Conversation,
             Self::Validation => Self::Workspace,
             Self::Events => Self::Validation,
             Self::Inbox => Self::Events,
             Self::Inquisition => Self::Inbox,
+            Self::Review => Self::Inquisition,
+            Self::WarRoom => Self::Review,
+            Self::Scorecard => Self::WarRoom,
         }
     }
 }
@@ -145,6 +171,33 @@ pub enum InputMode {
         draft: DecapodTodoDraft,
         signal_ref: String,
         commit_anchor: String,
+    },
+    ConfirmDeliveryApproval {
+        approval_id: String,
+        repo_id: String,
+        commit_sha: String,
+        environment: String,
+        decision_index: usize,
+    },
+    ConfirmRepoFanOut {
+        title: String,
+        target_count: usize,
+    },
+    ConfirmReviewDisposition {
+        kind_index: usize,
+        target_ref: String,
+        note: String,
+        active_field: u8,
+    },
+    ConfirmRollbackAdmission {
+        decision_id: String,
+        environment: String,
+        from_sha: String,
+        target_sha: String,
+        approve: bool,
+    },
+    CaptureWarRoomNote {
+        buffer: String,
     },
     ContextualPrompt {
         mode: RequestMode,
@@ -249,6 +302,14 @@ pub struct App {
     pub last_authored_todo: Option<AuthoredDecapodTodo>,
     pub inquisition_override: Option<InquisitionProjection>,
     pub inquisition_signal_selected: usize,
+    pub fleet_portfolio: Option<FleetPortfolioProjection>,
+    pub fleet_selected_dispute: usize,
+    pub fleet_selected_approval: usize,
+    pub pr_workbench: Option<PrReviewWorkbench>,
+    pub simulation_drawer_open: bool,
+    pub warroom: Option<IncidentWarRoomState>,
+    pub repo_scorecard: Option<RepoScorecardV1>,
+    pub group_scorecard: Option<GroupScorecardRollup>,
     pub status_notice: Option<String>,
     pub should_quit: bool,
 }
@@ -313,9 +374,49 @@ impl App {
             last_authored_todo: None,
             inquisition_override: None,
             inquisition_signal_selected: 0,
+            fleet_portfolio: None,
+            fleet_selected_dispute: 0,
+            fleet_selected_approval: 0,
+            pr_workbench: None,
+            simulation_drawer_open: false,
+            warroom: None,
+            repo_scorecard: None,
+            group_scorecard: None,
             status_notice: None,
             should_quit: false,
         }
+    }
+
+    pub fn set_fleet_portfolio(&mut self, fleet: Option<FleetPortfolioProjection>) {
+        self.fleet_portfolio = fleet;
+        self.fleet_selected_dispute = 0;
+        self.fleet_selected_approval = 0;
+    }
+
+    pub fn set_pr_workbench(&mut self, workbench: Option<PrReviewWorkbench>) {
+        self.pr_workbench = workbench;
+    }
+
+    pub fn set_warroom(&mut self, warroom: Option<IncidentWarRoomState>) {
+        self.warroom = warroom;
+    }
+
+    pub fn set_repo_scorecard(&mut self, scorecard: Option<RepoScorecardV1>) {
+        self.repo_scorecard = scorecard;
+    }
+
+    pub fn set_group_scorecard(&mut self, rollup: Option<GroupScorecardRollup>) {
+        self.group_scorecard = rollup;
+    }
+
+    pub fn toggle_simulation_drawer(&mut self) {
+        self.simulation_drawer_open = !self.simulation_drawer_open;
+        self.status_notice = Some(if self.simulation_drawer_open {
+            "Pre-Merge Simulation Drawer opened (CounterfactualEstimate; grants_current_readiness=false)"
+                .to_string()
+        } else {
+            "Pre-Merge Simulation Drawer closed".to_string()
+        });
     }
 
     pub fn set_decapod_config(
@@ -1133,6 +1234,161 @@ impl App {
                 self.detail_scroll = 0;
                 self.clamp_inquisition_signal_index();
             }
+            KeyCode::Char('8') | KeyCode::Char('W') => {
+                self.active_tab = DetailTab::Review;
+                self.detail_scroll = 0;
+            }
+            KeyCode::Char('9') | KeyCode::Char('!') => {
+                self.active_tab = DetailTab::WarRoom;
+                self.detail_scroll = 0;
+            }
+            KeyCode::Char('0') | KeyCode::Char('S') => {
+                self.active_tab = DetailTab::Scorecard;
+                self.detail_scroll = 0;
+            }
+            KeyCode::Char('s') if self.active_tab == DetailTab::Review => {
+                self.toggle_simulation_drawer();
+            }
+            KeyCode::Char('a') => {
+                if self.active_tab == DetailTab::Inbox {
+                    if self.guard_mutating_key("delivery_approve") {
+                        if let Some(req) = self
+                            .fleet_portfolio
+                            .as_ref()
+                            .and_then(|f| f.delivery_approvals.get(self.fleet_selected_approval))
+                            .cloned()
+                        {
+                            self.input_mode = InputMode::ConfirmDeliveryApproval {
+                                approval_id: req.approval_id,
+                                repo_id: req.repo_id,
+                                commit_sha: req.commit_sha,
+                                environment: req.environment,
+                                decision_index: 0,
+                            };
+                        } else {
+                            self.status_notice = Some(
+                                "No scoped delivery approval request selected in Portfolio Inbox"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                } else if self.active_tab == DetailTab::Review
+                    && self.guard_mutating_key("review_approve")
+                {
+                    if self.pr_workbench.is_some() {
+                        self.input_mode = InputMode::ConfirmReviewDisposition {
+                            kind_index: 0,
+                            target_ref: String::new(),
+                            note: String::new(),
+                            active_field: 1,
+                        };
+                    } else {
+                        self.status_notice =
+                            Some("No PR Review Workbench loaded to approve".to_string());
+                    }
+                }
+            }
+            KeyCode::Char('x') if self.active_tab == DetailTab::Review => {
+                if self.guard_mutating_key("review_request_revision") {
+                    if self.pr_workbench.is_some() {
+                        self.input_mode = InputMode::ConfirmReviewDisposition {
+                            kind_index: 1,
+                            target_ref: String::new(),
+                            note: String::new(),
+                            active_field: 0,
+                        };
+                    } else {
+                        self.status_notice =
+                            Some("No PR Review Workbench loaded to request revision".to_string());
+                    }
+                }
+            }
+            KeyCode::Char('E') if self.active_tab == DetailTab::Review => {
+                if self.guard_mutating_key("review_escalate") {
+                    if self.pr_workbench.is_some() {
+                        self.input_mode = InputMode::ConfirmReviewDisposition {
+                            kind_index: 2,
+                            target_ref: "REVIEW_POLICY_ESCALATION".to_string(),
+                            note: String::new(),
+                            active_field: 1,
+                        };
+                    } else {
+                        self.status_notice =
+                            Some("No PR Review Workbench loaded to escalate".to_string());
+                    }
+                }
+            }
+            KeyCode::Char('f') if self.active_tab == DetailTab::Inbox => {
+                if self.guard_mutating_key("governed_todo_fan_out") {
+                    let target_count = self
+                        .fleet_portfolio
+                        .as_ref()
+                        .map(|f| f.group.repos.len())
+                        .unwrap_or(0);
+                    if target_count > 0 {
+                        self.input_mode = InputMode::ConfirmRepoFanOut {
+                            title: String::new(),
+                            target_count,
+                        };
+                    } else {
+                        self.status_notice = Some(
+                            "No multi-repo group loaded for per-repo todo fan-out".to_string(),
+                        );
+                    }
+                }
+            }
+            KeyCode::Char('B') if self.active_tab == DetailTab::WarRoom => {
+                if self.guard_mutating_key("rollback_admit") {
+                    if let Some(prompt) = self
+                        .warroom
+                        .as_ref()
+                        .and_then(|w| w.rollback_prompt.as_ref())
+                        .cloned()
+                    {
+                        self.input_mode = InputMode::ConfirmRollbackAdmission {
+                            decision_id: prompt.decision_id,
+                            environment: prompt.environment,
+                            from_sha: prompt.from_commit_sha,
+                            target_sha: prompt.target_commit_sha,
+                            approve: true,
+                        };
+                    } else {
+                        self.status_notice = Some(
+                            "No active rollback ActionAdmissionDecision prompt in War-Room"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            KeyCode::Char('N') if self.active_tab == DetailTab::WarRoom => {
+                if self.warroom.is_some() {
+                    self.input_mode = InputMode::CaptureWarRoomNote {
+                        buffer: String::new(),
+                    };
+                } else {
+                    self.status_notice = Some("No active War-Room incident loaded".to_string());
+                }
+            }
+            KeyCode::Char('P') if self.active_tab == DetailTab::WarRoom => {
+                if let Some(wr) = self.warroom.as_ref() {
+                    match wr.to_postmortem_hardening_plan(None) {
+                        Ok(plan) => {
+                            self.status_notice = Some(format!(
+                                "Postmortem handoff ready ({}, op={}): {} [grants_readiness=false]",
+                                plan.postmortem_id,
+                                plan.remediation_todo.operation_id.as_deref().unwrap_or("-"),
+                                plan.remediation_todo.title,
+                            ));
+                        }
+                        Err(err) => {
+                            self.status_notice =
+                                Some(format!("Postmortem handoff unavailable: {err}"));
+                        }
+                    }
+                } else {
+                    self.status_notice = Some("No active War-Room incident loaded".to_string());
+                }
+            }
             KeyCode::Tab => {
                 self.active_tab = self.active_tab.next();
                 self.detail_scroll = 0;
@@ -1457,6 +1713,9 @@ impl App {
                 InputMode::AuthorTodo { active_field, .. } => {
                     *active_field = (*active_field + 1) % 3;
                 }
+                InputMode::ConfirmReviewDisposition { active_field, .. } => {
+                    *active_field = (*active_field + 1) % 2;
+                }
                 _ => {}
             },
             KeyCode::BackTab => {
@@ -1474,6 +1733,14 @@ impl App {
                 {
                     *priority_index = (*priority_index + ALLOWED_TODO_PRIORITIES.len() - 1)
                         % ALLOWED_TODO_PRIORITIES.len();
+                } else if let InputMode::ConfirmDeliveryApproval { decision_index, .. } =
+                    &mut self.input_mode
+                {
+                    *decision_index = (*decision_index + 3) % 4;
+                } else if let InputMode::ConfirmRollbackAdmission { approve, .. } =
+                    &mut self.input_mode
+                {
+                    *approve = !*approve;
                 }
             }
             KeyCode::Right => {
@@ -1485,6 +1752,14 @@ impl App {
                     && *active_field == 2
                 {
                     *priority_index = (*priority_index + 1) % ALLOWED_TODO_PRIORITIES.len();
+                } else if let InputMode::ConfirmDeliveryApproval { decision_index, .. } =
+                    &mut self.input_mode
+                {
+                    *decision_index = (*decision_index + 1) % 4;
+                } else if let InputMode::ConfirmRollbackAdmission { approve, .. } =
+                    &mut self.input_mode
+                {
+                    *approve = !*approve;
                 }
             }
             KeyCode::Enter => {
@@ -1516,6 +1791,189 @@ impl App {
                     }
                     InputMode::ConfirmSdlcTodo { draft, .. } => {
                         let _ = self.author_todo(repo, &draft);
+                        return;
+                    }
+                    InputMode::ConfirmDeliveryApproval {
+                        commit_sha,
+                        decision_index,
+                        ..
+                    } => {
+                        let decision = match decision_index {
+                            0 => DeliveryApprovalDecision::ScopedApprove,
+                            1 => DeliveryApprovalDecision::AutonomousContinue,
+                            2 => DeliveryApprovalDecision::Hold,
+                            _ => DeliveryApprovalDecision::Reject,
+                        };
+                        let actor = self.actor.clone();
+                        let mode = self.request_mode;
+                        let now = now_iso8601();
+                        if let Some(fleet) = self.fleet_portfolio.as_mut()
+                            && let Some(req) = fleet
+                                .delivery_approvals
+                                .get_mut(self.fleet_selected_approval)
+                        {
+                            match route_scoped_delivery_approval(
+                                req,
+                                mode,
+                                decision,
+                                &commit_sha,
+                                &actor,
+                                &now,
+                            ) {
+                                Ok(audit) => {
+                                    let msg = format!(
+                                        "Routed {} for {}@{} (audit={}, grants_validation_readiness=false)",
+                                        decision.as_str(),
+                                        audit.repo_id,
+                                        audit.commit_sha.chars().take(7).collect::<String>(),
+                                        audit.audit_receipt_id,
+                                    );
+                                    fleet.audit_receipts.push(audit);
+                                    self.status_notice = Some(msg);
+                                }
+                                Err(err) => {
+                                    self.status_notice =
+                                        Some(format!("Delivery approval blocked: {err}"));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    InputMode::ConfirmRepoFanOut { title, .. } => {
+                        let actor = self.actor.clone();
+                        let mode = self.request_mode;
+                        let bin = self.decapod_bin.clone();
+                        if let Some(fleet) = self.fleet_portfolio.as_mut() {
+                            let targets: Vec<RepoFanOutTarget> = fleet
+                                .group
+                                .repos
+                                .iter()
+                                .filter_map(|m| {
+                                    let root = m.local_path.clone()?;
+                                    let rev = m
+                                        .watermark
+                                        .as_ref()
+                                        .map(|w| w.commit_sha.clone())
+                                        .unwrap_or_else(|| "HEAD".to_string());
+                                    Some(RepoFanOutTarget {
+                                        repo_id: m.canonical_repo.clone(),
+                                        repo_root: root,
+                                        subject_rev: rev,
+                                        draft: DecapodTodoDraft::new(title.clone())
+                                            .with_priority("high")
+                                            .with_tags("fleet-fanout"),
+                                    })
+                                })
+                                .collect();
+                            match fan_out_governed_todos(
+                                &targets,
+                                mode,
+                                true,
+                                &actor,
+                                bin.as_deref(),
+                            ) {
+                                Ok(report) => {
+                                    self.status_notice = Some(format!(
+                                        "Per-repo fan-out batch {}: ok={} failed={} (independent ActionReceiptAck per repo)",
+                                        report.correlation_batch_id,
+                                        report.succeeded_count,
+                                        report.failed_count,
+                                    ));
+                                    fleet.fan_out_reports.push(report);
+                                }
+                                Err(err) => {
+                                    self.status_notice =
+                                        Some(format!("Per-repo fan-out blocked: {err}"));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    InputMode::ConfirmReviewDisposition {
+                        kind_index,
+                        target_ref,
+                        note,
+                        ..
+                    } => {
+                        let disposition = match kind_index {
+                            0 => ReviewDispositionKind::Approve { note },
+                            1 => ReviewDispositionKind::RequestRevisionOrCounterexample {
+                                target_ref,
+                                note,
+                            },
+                            _ => ReviewDispositionKind::Escalate {
+                                reason_code: if target_ref.trim().is_empty() {
+                                    "REVIEW_ESCALATION".to_string()
+                                } else {
+                                    target_ref
+                                },
+                                note,
+                            },
+                        };
+                        let actor = self.actor.clone();
+                        let mode = self.request_mode;
+                        let bin = self.decapod_bin.clone();
+                        if let Some(wb) = self.pr_workbench.as_mut() {
+                            match wb.record_disposition(
+                                mode,
+                                disposition,
+                                &actor,
+                                Some(repo),
+                                bin.as_deref(),
+                            ) {
+                                Ok(rcpt) => {
+                                    self.status_notice = Some(format!(
+                                        "Review disposition {} recorded (receipt={}, grants_merge_authority=false)",
+                                        rcpt.disposition.text_badge(),
+                                        rcpt.receipt_id,
+                                    ));
+                                }
+                                Err(err) => {
+                                    self.status_notice =
+                                        Some(format!("Review disposition blocked: {err}"));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    InputMode::ConfirmRollbackAdmission { approve, .. } => {
+                        let actor = self.actor.clone();
+                        let mode = self.request_mode;
+                        let now = now_iso8601();
+                        if let Some(wr) = self.warroom.as_mut()
+                            && let Some(prompt) = wr.rollback_prompt.as_mut()
+                        {
+                            match confirm_rollback_admission(prompt, mode, approve, &actor, &now) {
+                                Ok(rcpt) => {
+                                    self.status_notice = Some(format!(
+                                        "Rollback admission {} recorded (receipt={}, readback_required=true)",
+                                        rcpt.admission_status.text_badge(),
+                                        rcpt.receipt_id,
+                                    ));
+                                    wr.rollback_receipts.push(rcpt);
+                                }
+                                Err(err) => {
+                                    self.status_notice =
+                                        Some(format!("Rollback admission blocked: {err}"));
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    InputMode::CaptureWarRoomNote { buffer } => {
+                        if let Some(wr) = self.warroom.as_mut() {
+                            match wr.capture_postmortem_note(&buffer) {
+                                Ok(()) => {
+                                    self.status_notice = Some(
+                                        "Live postmortem note captured (redacted) into War-Room timeline"
+                                            .to_string(),
+                                    );
+                                }
+                                Err(err) => {
+                                    self.status_notice = Some(format!("Note rejected: {err}"));
+                                }
+                            }
+                        }
                         return;
                     }
                     InputMode::ContextualPrompt {
@@ -1666,8 +2124,24 @@ impl App {
             KeyCode::Backspace => match &mut self.input_mode {
                 InputMode::ComposeIntent { buffer }
                 | InputMode::ReplyMessage { buffer, .. }
-                | InputMode::ResumeRun { buffer, .. } => {
+                | InputMode::ResumeRun { buffer, .. }
+                | InputMode::CaptureWarRoomNote { buffer } => {
                     buffer.pop();
+                }
+                InputMode::ConfirmRepoFanOut { title, .. } => {
+                    title.pop();
+                }
+                InputMode::ConfirmReviewDisposition {
+                    target_ref,
+                    note,
+                    active_field,
+                    ..
+                } => {
+                    if *active_field == 0 {
+                        target_ref.pop();
+                    } else {
+                        note.pop();
+                    }
                 }
                 InputMode::ContextualPrompt {
                     buffer,
@@ -1701,13 +2175,37 @@ impl App {
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
                 | InputMode::ConfirmSdlcTodo { .. }
+                | InputMode::ConfirmDeliveryApproval { .. }
+                | InputMode::ConfirmRollbackAdmission { .. }
                 | InputMode::Normal => {}
             },
             KeyCode::Char(ch) => match &mut self.input_mode {
                 InputMode::ComposeIntent { buffer }
                 | InputMode::ReplyMessage { buffer, .. }
-                | InputMode::ResumeRun { buffer, .. } => {
+                | InputMode::ResumeRun { buffer, .. }
+                | InputMode::CaptureWarRoomNote { buffer } => {
                     buffer.push(ch);
+                }
+                InputMode::ConfirmRepoFanOut { title, .. } => {
+                    title.push(ch);
+                }
+                InputMode::ConfirmReviewDisposition {
+                    target_ref,
+                    note,
+                    active_field,
+                    ..
+                } => {
+                    if *active_field == 0 {
+                        target_ref.push(ch);
+                    } else {
+                        note.push(ch);
+                    }
+                }
+                InputMode::ConfirmDeliveryApproval { decision_index, .. } if ch == ' ' => {
+                    *decision_index = (*decision_index + 1) % 4;
+                }
+                InputMode::ConfirmRollbackAdmission { approve, .. } if ch == ' ' => {
+                    *approve = !*approve;
                 }
                 InputMode::ContextualPrompt {
                     buffer,
@@ -1740,6 +2238,8 @@ impl App {
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
                 | InputMode::ConfirmSdlcTodo { .. }
+                | InputMode::ConfirmDeliveryApproval { .. }
+                | InputMode::ConfirmRollbackAdmission { .. }
                 | InputMode::Normal => {}
             },
             _ => {}

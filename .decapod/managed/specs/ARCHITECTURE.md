@@ -15,9 +15,11 @@ flowchart LR
   P[Pincher Runtime<br/>pincher.host.v1 JSONL / HTTP / CLI] --> PA[PincherSourceAdapter<br/>src/pincher_adapter.rs]
   D --> DE[DecapodEnrichmentAdapter<br/>src/decapod_enrichment.rs]
   PA --> R[Deterministic Reducer<br/>src/projection.rs]
-  DE -->|workspace, timeline, state, inquisition.* & observe.*| R
+  DE -->|workspace, timeline, state, supervisory, inquisition.* & observe.*| R
   R --> A[App State & Terminal Lens UI<br/>src/app.rs, src/ui.rs]
-  A -->|SDLC/Postmortem Todo Drafts| TD[DecapodTodoDraft<br/>src/decapod_todo.rs]
+  D -->|group.*, pr_manifest, scorecard| FW[Fleet, PR Workbench & War-Room<br/>src/fleet.rs, src/workbench.rs, src/warroom.rs]
+  FW --> A
+  A -->|SDLC/Postmortem/Fan-Out Todo Drafts| TD[DecapodTodoDraft<br/>src/decapod_todo.rs]
   TD -->|decapod todo add --ref --operation-id| D
   A -->|Optional Session Controls| AR[PincherActionRouter<br/>src/actions.rs]
   AR -->|ActionReceipt| P
@@ -52,6 +54,7 @@ flowchart LR
 - **Silent backend downgrade or CLI flag injection during Decapod todo authoring (#24):** Mitigated in `src/decapod_todo.rs` by parsing `[repo].backend` from `.decapod/config.toml` read-only, classifying remote failures as `DecapodTodoError::RemoteBackendFailed` with preserved `operation_id` and zero silent local SQLite fallback, validating allowlisted priorities and bounded title/meta inputs, and always placing `--` before `<TITLE>` in `decapod todo add --format json --headless` argv.
 - **Older Decapod binary capability skew or fabricated readiness during Inquisition & SDLC enrichment (#26):** Mitigated in `src/decapod_enrichment.rs` and `src/projection.rs` by classifying `unknown_op` / `unsupported_no_recovery` responses into typed `InquisitionCapabilityState::CapabilityUnavailable` / `Unsupported` badges, surfacing `Stale` badges and explicit `None` (`unavailable`) telemetry rather than synthetic percentages or zeros, harvesting read-only `0.192.0` fallback signals (`observe.supervisory`, `observe.telemetry`, `observe.validation_plan`, `observe.specs`), and unconditionally clamping `grants_current_readiness = false` in `InquisitionProjection::clamp_non_authoritative` and `handle_inquisition_observed`.
 - **Secret leakage, authority escalation, or duplicate todos in ticket intake and SDLC/postmortem workflows (#27, #31):** Mitigated in `src/events.rs`, `src/decapod_todo.rs`, and `src/ticket_intake.rs` by running `redact_secrets` across all untrusted ticket/SDLC/postmortem text, rejecting raw tokens in `TicketAdapterConfig::validate_no_persisted_secrets`, enforcing host-only env var credential lookup and `opt_in_live_network = false` defaults, gating all ticket intake through fail-closed `DecapodEvalSafetyGate` (`decapod eval --stdin --format json`), enforcing `grants_authority = false` and canonical `sdlc:`/`xrepo:` refs, computing SHA-256 deterministic `--operation-id` (`intake_*`, `sdlc_*`, `pm_*`) and mirror deduplication digests (`<!-- decapod-mirror:... -->`), and rejecting unverified status transitions lacking exact `(commit_sha, branch, receipt_id)`.
+- **Multi-repo authority spoofing, dispute flattening, transcript bloat, simulation overclaiming, and zero-denominator scorecard inflation (#28, #29, #30):** Mitigated in `src/fleet.rs`, `src/workbench.rs`, and `src/warroom.rs` by enforcing `atomic_global_snapshot = false` and `CrossRepoReceiptRef.grants_downstream_readiness = false`, rejecting premature `FleetDispute` adjudication whenever unresolved owners, unacknowledged abstentions, or missing independent receipts remain, bounding `HandoffEnvelopeV2` to `<= 256 KiB` while rejecting raw transcript keys and secret material, gating delivery approvals, per-repo todo fan-out, PR review dispositions, and rollback admission strictly behind `[MODE:GOV]` and `ObserveOnly` fail-closed refusal (`DELIVERY_EXECUTION_DISABLED`), labeling all simulation outputs `CounterfactualEstimate` (`authoritative = false`, `grants_current_readiness = false`), and normalizing any `observed_total == 0` scorecard dimension to `DimensionVerdict::Unobserved` (`"unobserved (0/0)"`, zero synthetic `%`) with strict minimum-tier group ceilings.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -67,7 +70,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Core modules (13): `actions`, `app`, `decapod_enrichment`, `decapod_todo`, `events`, `fixtures`, `lib`, `main`, `pincher_adapter`, `projection`, `sources`, `ticket_intake`, `ui`
+- Core modules (16): `actions`, `app`, `decapod_enrichment`, `decapod_todo`, `events`, `fixtures`, `fleet`, `lib`, `main`, `pincher_adapter`, `projection`, `sources`, `ticket_intake`, `ui`, `warroom`, `workbench`
 - Plugin/extension modules (0): none detected
 - Build manifests (1): `Cargo.toml`
 <!-- decapod:codebase-contract:end -->
@@ -76,7 +79,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `cceb3fa97edf2c622e2972577de7cd43487070a231b70c0f1487b9a83737ea55`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (13 files), `tests/` (11 files)
+- Repository signal fingerprint: `29e9c6cbcef5622e38623254e500f556ffab1e046da93f0f577206f60c9efce9`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (14 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
