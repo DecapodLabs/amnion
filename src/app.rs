@@ -333,12 +333,20 @@ impl App {
     }
 
     /// Returns the active Terminal Inquisition Lens projection: prefers the currently
-    /// selected intent's inquisition, then `inquisition_override`, then the first intent
-    /// carrying an inquisition projection.
+    /// selected intent's inquisition, then `inquisition_override`, then the richest
+    /// intent carrying an inquisition projection.
     pub fn active_inquisition(&self) -> Option<&InquisitionProjection> {
         self.selected_projection()
             .and_then(|p| p.inquisition.as_ref())
             .or(self.inquisition_override.as_ref())
+            .or_else(|| {
+                self.projections
+                    .iter()
+                    .filter_map(|p| p.inquisition.as_ref())
+                    .find(|inq| {
+                        !inq.sdlc.signals.is_empty() || inq.unavailable_capability_count() == 0
+                    })
+            })
             .or_else(|| self.projections.iter().find_map(|p| p.inquisition.as_ref()))
     }
 

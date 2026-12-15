@@ -22,7 +22,7 @@
     "claim-amnion-26-inquisition-lens": {
       "statement": "Amnion consumes read-only Decapod inquisition.* and observe.{sdlc,supply_chain,verification_envelopes,resource_accounting,compliance} surfaces with typed CapabilityUnavailable/Stale graceful degradation on older binaries and renders a monochrome-safe Terminal Inquisition Lens with deterministic --fixture states and --json export.",
       "falsifier": "Unsupported Decapod ops crash or fabricate verdicts, synthetic percentages hide zero-evidence blind spots, first_broken_link or non-color badges are missing, or inquisition data mutates authoritative proof readiness.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/inquisition_lens_26.rs"
       ]
@@ -30,7 +30,7 @@
     "claim-amnion-27-sdlc-postmortem-todos": {
       "statement": "Amnion extends SelectionEntityKind with CiRun, IacStack, RuntimeService, TelemetrySignal, SupplyChainFinding, and ComplianceGap anchored to canonical sdlc:/xrepo: refs and exact (commit_sha, branch, tag) with grants_authority=false, and provides DecapodTodoDraft::from_sdlc_selection and from_postmortem with secret redaction, deterministic operation_id deduplication, and closed-loop postmortem hardening drafts.",
       "falsifier": "Any SDLC/postmortem todo allows grants_authority=true, drops canonical refs or revision anchors, leaks secrets into drafted descriptions, fails closed-loop dedupe, or fabricates proof.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/sdlc_postmortem_todos_27.rs"
       ]
@@ -38,7 +38,7 @@
     "claim-amnion-31-ticket-intake": {
       "statement": "Amnion provides ticket-manager-agnostic intent intake and proof-backed status mirroring adapters (GitHub Issues, Jira, Linear, GitLab Issues, Shortcut, and zero-tracker Manual) implementing decapod.intent.intake.v1 with fail-closed decapod eval gating, deterministic operation_id deduplication, host-only credentials, and zero raw secret persistence.",
       "falsifier": "Any adapter fails normalization/idempotency/redaction/mirror tests, bypasses prompt safety evaluation, fabricates unverified status transitions, or persists credentials in .decapod/.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/ticket_intake_31.rs"
       ]
@@ -59,6 +59,11 @@
       "id": "cp-h1-wave1-spec-reviews",
       "summary": "Update SECURITY/SEMANTICS/VALIDATION living specs and bind content-grounded review-spec records for all 8 publication specs",
       "input_digest": "sha256:48b84a9552bfa1e44e10a9aa2380a0b830171b43e16b5c71067ccd2ae7c37e81"
+    },
+    {
+      "id": "cp-h1-wave1-green-tests",
+      "summary": "Fix projection/app fallback selection, pass cargo fmt/clippy/test with zero warnings, mark claims supported, and re-bind refreshed spec reviews",
+      "input_digest": "sha256:1a5e38e342f7bb0ed20938614d649b7d7e2e60ae3a2d6bd6a76e20984f1e1a40"
     }
   ],
   "intents": {
@@ -102,33 +107,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
-          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
+          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
           "spec_material_hash": "447fed620274a483a5745359827563c75b599d458e6a67800f59cee64a80695f"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
-          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
+          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
           "spec_material_hash": "a642fbfac46d8c587bef51ea7d801fd4f7c7bcf5ce3f5dda04a464a608181f99"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Reviewed against Horizon-1 Wave 1 changes; foreground execution model, SLOs, and spec index remain accurate.",
-          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
-          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "reason": "Reviewed against final Horizon-1 Wave 1 candidate; foreground execution model and SLOs remain accurate.",
+          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
+          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
           "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
-          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
-          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "reason": "Updated and refreshed for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "019afd1734172c2dc80b591171fba1c2e820c45e0f8f85139e03144a4dc07598",
+          "reviewed_diff_fingerprint": "8c31703a1e30b581c03759bd4be4ce960004012ab138d5f7ab8f3eb812af768f",
           "spec_material_hash": "3db4bf0f29eca33e4f18e04b8fc3e4063b5e62a6958dabd41b6f4cd4fe01ff45"
         }
       ],
@@ -140,14 +145,27 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797362112Z"
+      "updated_at": "1797362526Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:45418f8b17440b91dd1541e0389c9a00a49750620dac2d4491a96481fe2ccc9a",
-      "checks": [],
+      "artifact_hash": "sha256:e3e884b9060e67408f758e2df59bb0767b70d1866009252440c7974cb4797ca2",
+      "checks": [
+        {
+          "name": "cargo-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-fmt",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-test",
+          "status": "passed"
+        }
+      ],
       "current_phase": "verification",
       "custody": {
         "events": [
@@ -176,10 +194,17 @@
             "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01M9XGPGS13ZFCKWSNS44NNK23",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01M9XGPGWK1ZYFZVZJ1HXNE6RY": {
@@ -236,6 +261,21 @@
                   "root"
                 ],
                 "sequence": 5,
+                "validation_findings": []
+              },
+              {
+                "action": "verification",
+                "custody_event_id": "event:6",
+                "observations": [],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
                 "validation_findings": []
               }
             ]

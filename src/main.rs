@@ -1084,7 +1084,10 @@ fn run_json_snapshot(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::error::E
             .map(|p| p.to_selection_context(&default_repo_id));
         let inquisition = projections
             .iter()
-            .find_map(|p| p.inquisition.clone())
+            .filter_map(|p| p.inquisition.as_ref())
+            .find(|inq| !inq.sdlc.signals.is_empty() || inq.unavailable_capability_count() == 0)
+            .cloned()
+            .or_else(|| projections.iter().find_map(|p| p.inquisition.clone()))
             .or_else(|| Some(fixtures::demo_inquisition_projection()));
         ProjectionSnapshot {
             schema_version: "amnion.projection.v1",

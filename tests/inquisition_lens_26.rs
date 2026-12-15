@@ -304,7 +304,7 @@ esac
 
 #[test]
 fn inquisition_events_never_grant_authoritative_proof_and_render_monochrome_lens() {
-    let mut events = vec![
+    let events = vec![
         SourceEvent::new(
             "e1",
             "intent.created",
@@ -322,7 +322,7 @@ fn inquisition_events_never_grant_authoritative_proof_and_render_monochrome_lens
         )
         .with_payload(json!({ "inquisition": fixtures::demo_inquisition_projection() })),
     ];
-    let state = Reducer::new().reduce(events.drain(..).collect());
+    let state = Reducer::new().reduce(events);
     let proj = state.projection("intent/inq-26").expect("projection");
     assert_eq!(proj.proof_state, AuthoritativeProofState::Incomplete);
     assert!(!proj.is_verified_delivery());

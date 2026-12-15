@@ -4536,15 +4536,14 @@ fn handle_inquisition_observed(projection: &mut IntentProjection, event: &Source
             add_activity(
                 projection,
                 event,
-                "Inquisition & SDLC enrichment observed (read-only)".to_string(),
+                "Inquisition & SDLC enrichment observed (read-only)",
                 false,
             );
         }
         Err(err) => {
-            push_diagnostic(
-                projection,
-                format!("Failed to parse inquisition.observed payload: {err}"),
-            );
+            projection.diagnostics.push(format!(
+                "Failed to parse inquisition.observed payload: {err}"
+            ));
         }
     }
 }
