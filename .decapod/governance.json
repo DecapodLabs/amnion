@@ -54,6 +54,11 @@
       "id": "cp-h1-wave1-release-bundle",
       "summary": "Refresh 0.193.0 release-bound entrypoints, Dockerfile pin, specs manifest, and approved plan",
       "input_digest": "sha256:4b64a7167e4e7391d5ac2d2242706f135d120fc81791b8e6709994a047d944dc"
+    },
+    {
+      "id": "cp-h1-wave1-spec-reviews",
+      "summary": "Update SECURITY/SEMANTICS/VALIDATION living specs and bind content-grounded review-spec records for all 8 publication specs",
+      "input_digest": "sha256:48b84a9552bfa1e44e10a9aa2380a0b830171b43e16b5c71067ccd2ae7c37e81"
     }
   ],
   "intents": {
@@ -93,6 +98,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
+          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "spec_material_hash": "447fed620274a483a5745359827563c75b599d458e6a67800f59cee64a80695f"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
+          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "spec_material_hash": "a642fbfac46d8c587bef51ea7d801fd4f7c7bcf5ce3f5dda04a464a608181f99"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Reviewed against Horizon-1 Wave 1 changes; foreground execution model, SLOs, and spec index remain accurate.",
+          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
+          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "spec_material_hash": "50d1e4380adab80e7cb7e9b797cc9ba2ce2da5277cffee436b3049114b95abf8"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Updated for Horizon-1 Wave 1 (#31 ticket intake, #26 Terminal Inquisition Lens, #27 evidence-anchored SDLC/postmortem todo authoring).",
+          "reviewed_code_fingerprint": "10e412e1769b4bc861c766fb89ba8fbe121c06eaeb60790fc3edba834252e59c",
+          "reviewed_diff_fingerprint": "371d36293042ef956ff6ce9c5374d18c75b8b626fdb2ba79e2577cc4b8327fc2",
+          "spec_material_hash": "3db4bf0f29eca33e4f18e04b8fc3e4063b5e62a6958dabd41b6f4cd4fe01ff45"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Deliver Horizon-1 Wave 1: ticket-manager-agnostic intent intake (#31), Terminal Inquisition Lens (#26), and evidence-anchored SDLC/postmortem todo authoring (#27)",
@@ -101,7 +140,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797361991Z"
+      "updated_at": "1797362112Z"
     },
     "trajectory": {
       "active_boundaries": [
