@@ -15,6 +15,7 @@ use crate::events::{
     SourceReportedOutcome, SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds,
     timestamp_is_plausible,
 };
+use crate::thread_interaction::{CoalescedNotificationBucket, DeferredOrUncertainRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -267,6 +268,7 @@ pub enum AttentionKind {
     StaleEvidence,
     UnavailableSource,
     CandidateSignal,
+    ThreadNotification,
     Advisory,
 }
 
@@ -282,6 +284,7 @@ impl AttentionKind {
             Self::StaleEvidence => "stale_evidence",
             Self::UnavailableSource => "unavailable_source",
             Self::CandidateSignal => "candidate_signal",
+            Self::ThreadNotification => "thread_notification",
             Self::Advisory => "advisory",
         }
     }
@@ -1063,6 +1066,112 @@ impl AttentionInbox {
                     },
                 );
             }
+
+            // 11. Coalesced thread notifications & deferred/uncertain thread events (#35).
+            for notif in &proj.thread_notifications {
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::ThreadNotification,
+                    Some(&notif.bucket_id),
+                );
+                let relay_note = notif
+                    .relayed_by
+                    .as_deref()
+                    .map(|r| format!(" relayed_by={r}"))
+                    .unwrap_or_default();
+                let alias_note = notif
+                    .display_alias
+                    .as_deref()
+                    .map(|a| format!(" alias={a}"))
+                    .unwrap_or_default();
+                upsert_inbox_item(
+                    &mut by_key,
+                    dedupe_key.clone(),
+                    AttentionItem {
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::ThreadNotification,
+                        category: AttentionCategory::Advisory,
+                        repo_id: repo_id.clone(),
+                        intent_id: proj.intent_id.clone(),
+                        run_id: proj.custody.run_id.clone(),
+                        decision_id: Some(notif.bucket_id.clone()),
+                        subject_rev: proj
+                            .commit_sha
+                            .clone()
+                            .or_else(|| proj.accepted_rev.clone()),
+                        title: title.clone(),
+                        reason: format!(
+                            "{} thread={} from={} ({}){alias_note}{relay_note}: {}",
+                            notif.text_badge(),
+                            notif.thread_id,
+                            notif.sender_id,
+                            notif.origin_source,
+                            notif.summary,
+                        ),
+                        proof_state: proj.proof_state,
+                        source_types: vec![SourceType::Unknown(notif.origin_source.clone())],
+                        observation_count: notif.coalesced_count.max(1),
+                        first_observed_at: notif.first_observed_at.clone(),
+                        last_observed_at: notif.last_observed_at.clone(),
+                        requires_external_action: false,
+                    },
+                );
+            }
+
+            for def in &proj.deferred_thread_events {
+                let key_id = format!("{}:{}", def.input_id, def.reason.as_str());
+                let dedupe_key = AttentionNotificationPolicy::dedupe_key(
+                    &repo_id,
+                    proj.custody.run_id.as_deref(),
+                    AttentionKind::ThreadNotification,
+                    Some(&key_id),
+                );
+                let promo = if def.starvation_promoted {
+                    " [STARVATION-PROMOTED]"
+                } else {
+                    ""
+                };
+                let state_tag = if def.uncertain {
+                    "[UNCERTAIN]"
+                } else {
+                    "[DEFERRED]"
+                };
+                upsert_inbox_item(
+                    &mut by_key,
+                    dedupe_key.clone(),
+                    AttentionItem {
+                        canonical_decision_id: dedupe_key.clone(),
+                        dedupe_key,
+                        kind: AttentionKind::ThreadNotification,
+                        category: AttentionCategory::Advisory,
+                        repo_id: repo_id.clone(),
+                        intent_id: proj.intent_id.clone(),
+                        run_id: proj.custody.run_id.clone(),
+                        decision_id: Some(def.input_id.clone()),
+                        subject_rev: proj
+                            .commit_sha
+                            .clone()
+                            .or_else(|| proj.accepted_rev.clone()),
+                        title: title.clone(),
+                        reason: format!(
+                            "{state_tag} {}{promo} thread={} from={} ({}): {}",
+                            def.reason.text_badge(),
+                            def.thread_id,
+                            def.sender_id,
+                            def.origin_source,
+                            def.detail,
+                        ),
+                        proof_state: proj.proof_state,
+                        source_types: vec![SourceType::Unknown(def.origin_source.clone())],
+                        observation_count: 1,
+                        first_observed_at: def.observed_at.clone(),
+                        last_observed_at: def.observed_at.clone(),
+                        requires_external_action: false,
+                    },
+                );
+            }
         }
 
         let mut all_items: Vec<AttentionItem> = by_key.into_values().collect();
@@ -1374,6 +1483,24 @@ pub struct ConversationTurn {
     pub content: String,
     pub streaming: bool,
     pub source: SourceType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relayed_by: Option<String>,
+    #[serde(default)]
+    pub verified_intent: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes_input_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1545,6 +1672,10 @@ pub struct IntentProjection {
     #[serde(default)]
     pub source_reported_outcomes: Vec<SourceReportedOutcome>,
     #[serde(default)]
+    pub thread_notifications: Vec<CoalescedNotificationBucket>,
+    #[serde(default)]
+    pub deferred_thread_events: Vec<DeferredOrUncertainRecord>,
+    #[serde(default)]
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inquisition: Option<InquisitionProjection>,
@@ -1594,6 +1725,8 @@ impl IntentProjection {
             advisories: Vec::new(),
             candidate_signals: Vec::new(),
             source_reported_outcomes: Vec::new(),
+            thread_notifications: Vec::new(),
+            deferred_thread_events: Vec::new(),
             ack_outcomes: Vec::new(),
             inquisition: None,
             events: Vec::new(),
@@ -2426,7 +2559,11 @@ impl Reducer {
         push_bounded_event(projection, ObservedEvent::from(&event));
         let is_uncommissioned_signal = matches!(
             event_type,
-            "signal.candidate" | "intake.signal.observed" | "external.status.reported"
+            "signal.candidate"
+                | "intake.signal.observed"
+                | "external.status.reported"
+                | "thread.notification"
+                | "thread.deferred.observed"
         );
         if is_uncommissioned_signal {
             if projection.repo_id.is_none() {
@@ -2506,6 +2643,15 @@ impl Reducer {
                             content: prompt,
                             streaming: false,
                             source: event.source_type.clone(),
+                            thread_id: event.payload_string("thread_id"),
+                            sender_id: event.payload_string("sender_id"),
+                            origin_source: event.payload_string("origin_source"),
+                            display_alias: event.payload_string("display_alias"),
+                            relayed_by: event.payload_string("relayed_by"),
+                            verified_intent: event.payload_bool("verified_intent").unwrap_or(true),
+                            input_id: event.payload_string("input_id"),
+                            supersedes_input_id: event.payload_string("supersedes_input_id"),
+                            superseded_by: event.payload_string("superseded_by"),
                         },
                     );
                 }
@@ -2574,6 +2720,20 @@ impl Reducer {
                             content: text.clone(),
                             streaming: false,
                             source: event.source_type.clone(),
+                            thread_id: event.payload_string("thread_id"),
+                            sender_id: event.payload_string("sender_id"),
+                            origin_source: event.payload_string("origin_source"),
+                            display_alias: event.payload_string("display_alias"),
+                            relayed_by: event.payload_string("relayed_by"),
+                            verified_intent: event.payload_bool("verified_intent").unwrap_or(
+                                matches!(
+                                    event.source_type,
+                                    SourceType::Decapod | SourceType::Pincher
+                                ),
+                            ),
+                            input_id: event.payload_string("input_id"),
+                            supersedes_input_id: event.payload_string("supersedes_input_id"),
+                            superseded_by: event.payload_string("superseded_by"),
                         },
                     );
                     add_activity(
@@ -3136,6 +3296,12 @@ impl Reducer {
             }
             "external.status.reported" => {
                 handle_external_status_reported(projection, &event);
+            }
+            "thread.notification" => {
+                handle_thread_notification(projection, &event);
+            }
+            "thread.deferred.observed" => {
+                handle_thread_deferred(projection, &event);
             }
             "proof.historical" | "validation.historical" => {
                 projection.proof_stale_vs_head = true;
@@ -4269,6 +4435,15 @@ fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent
                 content: chunk,
                 streaming: true,
                 source: event.source_type.clone(),
+                thread_id: event.payload_string("thread_id"),
+                sender_id: event.payload_string("sender_id"),
+                origin_source: event.payload_string("origin_source"),
+                display_alias: event.payload_string("display_alias"),
+                relayed_by: event.payload_string("relayed_by"),
+                verified_intent: false,
+                input_id: event.payload_string("input_id"),
+                supersedes_input_id: None,
+                superseded_by: None,
             },
         );
     }
@@ -4307,6 +4482,15 @@ fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEve
                 content: text.clone(),
                 streaming: false,
                 source: event.source_type.clone(),
+                thread_id: event.payload_string("thread_id"),
+                sender_id: event.payload_string("sender_id"),
+                origin_source: event.payload_string("origin_source"),
+                display_alias: event.payload_string("display_alias"),
+                relayed_by: event.payload_string("relayed_by"),
+                verified_intent: false,
+                input_id: event.payload_string("input_id"),
+                supersedes_input_id: None,
+                superseded_by: None,
             },
         );
     }
@@ -4938,6 +5122,70 @@ fn handle_external_status_reported(projection: &mut IntentProjection, event: &So
         ),
         false,
     );
+}
+
+fn handle_thread_notification(projection: &mut IntentProjection, event: &SourceEvent) {
+    match serde_json::from_value::<CoalescedNotificationBucket>(event.payload.clone()) {
+        Ok(bucket) => {
+            if let Some(existing) = projection
+                .thread_notifications
+                .iter_mut()
+                .find(|b| b.bucket_id == bucket.bucket_id)
+            {
+                *existing = bucket.clone();
+            } else {
+                projection.thread_notifications.push(bucket.clone());
+            }
+            add_activity(
+                projection,
+                event,
+                &format!(
+                    "Thread notification {} thread={} from={} ({})",
+                    bucket.text_badge(),
+                    bucket.thread_id,
+                    bucket.sender_id,
+                    bucket.origin_source
+                ),
+                false,
+            );
+        }
+        Err(err) => {
+            projection.diagnostics.push(format!(
+                "Failed to parse thread.notification payload: {err}"
+            ));
+        }
+    }
+}
+
+fn handle_thread_deferred(projection: &mut IntentProjection, event: &SourceEvent) {
+    match serde_json::from_value::<DeferredOrUncertainRecord>(event.payload.clone()) {
+        Ok(record) => {
+            let duplicate = projection.deferred_thread_events.iter().any(|d| {
+                d.input_id == record.input_id
+                    && d.thread_id == record.thread_id
+                    && d.reason == record.reason
+            });
+            if !duplicate {
+                projection.deferred_thread_events.push(record.clone());
+            }
+            add_activity(
+                projection,
+                event,
+                &format!(
+                    "Deferred/uncertain thread event {} thread={} from={}",
+                    record.reason.text_badge(),
+                    record.thread_id,
+                    record.sender_id
+                ),
+                false,
+            );
+        }
+        Err(err) => {
+            projection.diagnostics.push(format!(
+                "Failed to parse thread.deferred.observed payload: {err}"
+            ));
+        }
+    }
 }
 
 /// Truthful capability availability state for read-only Decapod Inquisition & SDLC surfaces (#26).

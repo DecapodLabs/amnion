@@ -16,6 +16,7 @@
 - If an optional session control action (`Pause`, `Resume`, `Cancel`, `HandoffAccept`, `HandoffReject`) times out (`PendingAckLifecycle::TimedOut` / `ReceiptState::TimedOut`) or hits an unsupported/unavailable Pincher endpoint (`404`/`501`/`503` -> `ReceiptState::Unavailable`), Amnion leaves projected governance state unchanged, rejects late receipts for timed-out requests, and links safe retries via `retry_of_request_id`.
 - Genuine external prerequisites (`ExternalBlocker`) are surfaced truthfully in the Summary pane and Portfolio Inbox for external resolution without ever being converted into a mandatory Decapod approval UI.
 - During active incidents when web UIs are unavailable, operators can switch directly to Tab `9` (`DetailTab::WarRoom`) or run `amnion warroom` for monochrome-safe incident timelines, deployment/rollback lineage anchored to commit SHAs, competing hypotheses, governed rollback `ActionAdmissionDecision` prompts (`ObserveOnly` fail-closed), live secret-redacted postmortem notes, and direct handoff into `PostmortemHardeningPlan`, while inspecting single-repo or group-wide `decapod.scorecard.v1` health via Tab `0` (`DetailTab::Scorecard`) or `amnion scorecard`.
+- External issue/CI candidate signals (`#34`) and independent-sender thread notifications (`#35`) run purely inside Amnion's foreground projection and CLI without background dispatchers, webhook servers, or collaboration services; bounded coalescing caps and `promote_starving_deferred` keep attention responsive and starvation-free while stale, conflicting, or unverified remote inputs degrade cleanly to visible deferred/uncertain entries without interrupting unrelated work.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -38,7 +39,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `ca3b98cd4beffbe9f4cc9b42fb7aa9259a650b45b461fd8a03ba08f184a102ed`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (15 files)
+- Repository signal fingerprint: `2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (17 files), `tests/` (16 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

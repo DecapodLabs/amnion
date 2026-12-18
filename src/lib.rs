@@ -18,6 +18,7 @@ pub mod fleet;
 pub mod pincher_adapter;
 pub mod projection;
 pub mod sources;
+pub mod thread_interaction;
 pub mod ticket_intake;
 pub mod ui;
 pub mod warroom;
@@ -87,6 +88,13 @@ pub use projection::{
     ResourceBurnSummary, RootCauseHypothesis, RootCauseProjection, RunProjection,
     SdlcEnrichmentProjection, SdlcSignalItem, SessionSummary, StaleAssumptionRecord,
     StaleDrBlocker,
+};
+pub use thread_interaction::{
+    AuthorityProofClaim, CoalescedNotificationBucket, CoalescingPolicy, DeferredOrUncertainRecord,
+    DeferredUncertainReason, SenderAuthorityDecision, SenderIdentity, THREAD_INTERACTION_SCHEMA_V1,
+    ThreadAttentionSummary, ThreadInputEvent, ThreadInputKind, ThreadInputRecord,
+    ThreadLifecycleStatus, ThreadReconcileOutcome, ThreadReconciler, ThreadScope, ThreadState,
+    evaluate_sender_authority,
 };
 pub use ticket_intake::{
     CANDIDATE_MAPPING_PREVIEW_SCHEMA_V1, CANDIDATE_MAPPING_RULE_SCHEMA_V1,

@@ -777,6 +777,69 @@ fn build_summary_tab(
             )));
         }
     }
+    if !projection.thread_notifications.is_empty() || !projection.deferred_thread_events.is_empty()
+    {
+        let unread_notif = projection
+            .thread_notifications
+            .iter()
+            .filter(|n| n.unread)
+            .count();
+        let uncertain_cnt = projection
+            .deferred_thread_events
+            .iter()
+            .filter(|d| d.uncertain)
+            .count();
+        let deferred_cnt = projection.deferred_thread_events.len();
+        lines.push(Line::from(format!(
+            "Thread Attention: [COALESCED:{}] unread={} [DEFERRED:{}] [UNCERTAIN:{}]",
+            projection.thread_notifications.len(),
+            unread_notif,
+            deferred_cnt,
+            uncertain_cnt,
+        )));
+        if app.verbosity != Verbosity::Quiet || app.detail_open {
+            for notif in projection.thread_notifications.iter().take(6) {
+                let relay_part = notif
+                    .relayed_by
+                    .as_deref()
+                    .map(|r| format!(" relayed_by={}", sanitize(r)))
+                    .unwrap_or_default();
+                let alias_part = notif
+                    .display_alias
+                    .as_deref()
+                    .map(|a| format!(" alias={}", sanitize(a)))
+                    .unwrap_or_default();
+                lines.push(Line::from(format!(
+                    "  {} thread={} from={} via {}{alias_part}{relay_part}: {}",
+                    notif.text_badge(),
+                    sanitize(&notif.thread_id),
+                    sanitize(&notif.sender_id),
+                    sanitize(&notif.origin_source),
+                    sanitize(&notif.summary),
+                )));
+            }
+            for def in projection.deferred_thread_events.iter().take(6) {
+                let promo = if def.starvation_promoted {
+                    " [STARVATION-PROMOTED]"
+                } else {
+                    ""
+                };
+                let state_badge = if def.uncertain {
+                    "[UNCERTAIN]"
+                } else {
+                    "[DEFERRED]"
+                };
+                lines.push(Line::from(format!(
+                    "  {state_badge} {}{promo} thread={} from={} ({}): {}",
+                    def.reason.text_badge(),
+                    sanitize(&def.thread_id),
+                    sanitize(&def.sender_id),
+                    sanitize(&def.origin_source),
+                    sanitize(&def.detail),
+                )));
+            }
+        }
+    }
     if let Some(ref next) = completion.next_action {
         lines.push(Line::from(format!("Next Action: {}", sanitize(next))));
     }
@@ -1297,12 +1360,50 @@ fn build_conversation_tab(
         } else {
             ""
         };
+        let auth_tag = if turn.thread_id.is_some() || turn.sender_id.is_some() {
+            if turn.verified_intent {
+                " [AUTH:INTENT]"
+            } else {
+                " [UNVER:NOTIF]"
+            }
+        } else {
+            ""
+        };
+        let superseded_tag = if turn.superseded_by.is_some() {
+            " [SUPERSEDED]"
+        } else {
+            ""
+        };
+        let mut meta_parts = Vec::new();
+        if let Some(ref tid) = turn.thread_id {
+            meta_parts.push(format!("thread={}", sanitize(tid)));
+        }
+        if let Some(ref sender) = turn.sender_id {
+            meta_parts.push(format!("from={}", sanitize(sender)));
+        }
+        if let Some(ref origin) = turn.origin_source {
+            meta_parts.push(format!("via={}", sanitize(origin)));
+        }
+        if let Some(ref alias) = turn.display_alias {
+            meta_parts.push(format!("alias={}", sanitize(alias)));
+        }
+        if let Some(ref relay) = turn.relayed_by {
+            meta_parts.push(format!("relayed_by={}", sanitize(relay)));
+        }
+        let meta_suffix = if meta_parts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", meta_parts.join(" "))
+        };
         lines.push(Line::from(vec![
             Span::styled(
-                format!("[{}]{streaming_tag}", turn.role.label()),
+                format!(
+                    "[{}]{auth_tag}{superseded_tag}{streaming_tag}",
+                    turn.role.label()
+                ),
                 palette.key(),
             ),
-            Span::raw(format!(" {}", turn.timestamp)),
+            Span::raw(format!(" {}{meta_suffix}", turn.timestamp)),
         ]));
         for content_line in turn.content.lines() {
             lines.push(Line::from(format!("  {}", sanitize(content_line))));

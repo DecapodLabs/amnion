@@ -30,7 +30,7 @@
     "claim-amnion-35-thread-interruption-conformance": {
       "statement": "Independent-sender thread interaction preserves sender, source, and thread identity across reply/relay/alias, keeps unverified notifications distinct from authorized intent, never grants authority from alias/mention/room membership/correlation alone, coalesces harmless repeated notifications within bounded limits without starvation, isolates independent task scope and targeted authenticated interruptions, reconciles duplicate/reordered/delayed/cancelled/stale-source events with stable input identity and explicit supersession without raw transcript broadcast or fabricated completion, and preserves accessibility across local and supported remote input paths.",
       "falsifier": "Any test in tests/thread_interaction_conformance_35.rs fails, an alias/mention/room/correlation grants authority, an urgent intent change interrupts an unrelated thread, unbounded suppression causes starvation, raw transcript data is broadcast, or decapod validate fails.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/thread_interaction_conformance_35.rs"
       ]
@@ -43,6 +43,14 @@
       "input_digest": "sha256:eed6644aa8b3a32b05be4f5a34d0756a676af369ea5114ff84b0f7dde8db1db5",
       "proof_refs": [
         "tests/intent_intake_conformance_34.rs"
+      ]
+    },
+    {
+      "id": "ckpt-35-thread-conformance",
+      "summary": "Deliver #35 independent-sender thread scope, bounded coalescing, targeted interruption, out-of-order reconciliation conformance, living specs, and spec reviews",
+      "input_digest": "sha256:205ff525323f9afed5e3eaa9ce97cce7d7042db1378017bf5f8b053ca6a4de54",
+      "proof_refs": [
+        "tests/thread_interaction_conformance_35.rs"
       ]
     }
   ],
@@ -83,6 +91,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Documented #34 candidate mapping previewer, delivery ledger, readback authoring, mirror truth assessment, and #35 ThreadReconciler module, sender authority boundary, bounded coalescing, and projection/UI integration.",
+          "reviewed_code_fingerprint": "2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b",
+          "reviewed_diff_fingerprint": "48dd4f1cd446ff6e934ae88a2af58d533af2e77c06dbc498f7ebee19ca5e32ba",
+          "spec_material_hash": "33d788cedd9c6feda72799bccca49944f733a9c1718ffec794fdaecd86d6d061"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Documented amnion intake preview CLI, #34 ticket_intake and events APIs, and #35 thread_interaction types, projection events, and accessible TUI surfaces.",
+          "reviewed_code_fingerprint": "2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b",
+          "reviewed_diff_fingerprint": "48dd4f1cd446ff6e934ae88a2af58d533af2e77c06dbc498f7ebee19ca5e32ba",
+          "spec_material_hash": "efff75ba7bfe6291123ca9b88f2048baa805a6f9c92220babcf89fdd8e37cd8d"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Documented #35 independent-sender thread attention operation, bounded coalescing visibility, anti-starvation promotion, and zero background service guarantee.",
+          "reviewed_code_fingerprint": "2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b",
+          "reviewed_diff_fingerprint": "48dd4f1cd446ff6e934ae88a2af58d533af2e77c06dbc498f7ebee19ca5e32ba",
+          "spec_material_hash": "edaa8940ef6147e4d8903564fff255f1612d272c83f2b42ef2c541a6caa5e4fd"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Documented #34 event-text non-authorization and mirror-truth custody boundaries plus #35 sender/relay/alias non-authorization, scope isolation, and raw transcript broadcast rejection.",
+          "reviewed_code_fingerprint": "2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b",
+          "reviewed_diff_fingerprint": "48dd4f1cd446ff6e934ae88a2af58d533af2e77c06dbc498f7ebee19ca5e32ba",
+          "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Deliver intent intake/conformance (#34) and independent-sender thread/interruption conformance (#35)",
@@ -91,13 +133,13 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797578272Z"
+      "updated_at": "1797579963Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:6d971e405b8f5d8fc708c9e096eb94a916ec4a8cd6edab8720b012a52a5ccac7",
+      "artifact_hash": "sha256:b11b20ba1c2f4a7b6c17ced22fbbb4cfacc98142326f41b611c26ca4e27ee9af",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -108,11 +150,19 @@
           "status": "passed"
         },
         {
+          "name": "cargo-test",
+          "status": "passed"
+        },
+        {
           "name": "intent_intake_conformance_34",
+          "status": "passed"
+        },
+        {
+          "name": "thread_interaction_conformance_35",
           "status": "passed"
         }
       ],
-      "current_phase": "implement-34",
+      "current_phase": "implement-35",
       "custody": {
         "events": [
           {
@@ -140,10 +190,17 @@
             "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MA402FQJJ1SERP9FV163YW6V",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MA402FQJJ1SERP9FV163YW6V": {
@@ -204,6 +261,39 @@
                 ],
                 "sequence": 5,
                 "validation_findings": []
+              },
+              {
+                "action": "implement-35",
+                "custody_event_id": "event:6",
+                "observations": [
+                  "src/thread_interaction.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "src/lib.rs",
+                  "tests/thread_interaction_conformance_35.rs",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  ".decapod/managed/specs/README.md",
+                  ".decapod/managed/.manifest.json",
+                  "cargo fmt --check clean; cargo clippy --all-targets --all-features -- -D warnings clean; full cargo test 128 passed, 0 failed, 0 ignored across unit (39) and 16 integration targets including intent_intake_conformance_34 (5/5) and thread_interaction_conformance_35 (4/4)"
+                ],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test",
+                  "intent_intake_conformance_34",
+                  "thread_interaction_conformance_35"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
+                "validation_findings": []
               }
             ]
           }
@@ -212,6 +302,7 @@
       "declared_commands": [],
       "destination": "pull request",
       "evidence": [
+        "cargo fmt --check clean; cargo clippy --all-targets --all-features -- -D warnings clean; full cargo test 128 passed, 0 failed, 0 ignored across unit (39) and 16 integration targets including intent_intake_conformance_34 (5/5) and thread_interaction_conformance_35 (4/4)",
         "tests/intent_intake_conformance_34.rs: 5/5 passed; regression suites ticket_intake_31, session_native_autonomy, contextual_interaction green; clippy -D warnings clean"
       ],
       "inspected_files": [
@@ -230,9 +321,12 @@
       ],
       "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
       "modified_files": [
+        ".decapod/managed/.manifest.json",
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
         ".decapod/managed/specs/SEMANTICS.md",
         ".decapod/managed/specs/VALIDATION.md",
@@ -240,9 +334,11 @@
         "src/lib.rs",
         "src/main.rs",
         "src/projection.rs",
+        "src/thread_interaction.rs",
         "src/ticket_intake.rs",
         "src/ui.rs",
-        "tests/intent_intake_conformance_34.rs"
+        "tests/intent_intake_conformance_34.rs",
+        "tests/thread_interaction_conformance_35.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
