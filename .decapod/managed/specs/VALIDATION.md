@@ -40,14 +40,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (1): `.github/workflows/decapod-validate.yml`
-- Integration test targets (16): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/observation_publication_19.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/sdlc_postmortem_todos_27.rs`, `tests/session_native_autonomy.rs`, `tests/thread_interaction_conformance_35.rs`, `tests/ticket_intake_31.rs`, `tests/warroom_scorecard_30.rs`
+- Integration test targets (17): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/observation_publication_19.rs`, `tests/orchestration_envelope_38.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/sdlc_postmortem_todos_27.rs`, `tests/session_native_autonomy.rs`, `tests/thread_interaction_conformance_35.rs`, `tests/ticket_intake_31.rs`, (+1 more)
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (17 files), `tests/` (16 files)
+- Repository signal fingerprint: `5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

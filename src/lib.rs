@@ -15,6 +15,7 @@ pub mod decapod_todo;
 pub mod events;
 pub mod fixtures;
 pub mod fleet;
+pub mod orchestration;
 pub mod pincher_adapter;
 pub mod projection;
 pub mod sources;
@@ -71,6 +72,14 @@ pub use fleet::{
     RepoWatermark, ScopedDeliveryApprovalRequest, ScopedDeliveryAuditReceipt, demo_fleet_portfolio,
     discover_repos_in_dir, fan_out_governed_todos, inspect_local_repo_readonly,
     route_scoped_delivery_approval,
+};
+pub use orchestration::{
+    AgentRoutingConfig, AvailableHarness, BudgetSteeringAction, CANONICAL_HARNESS_IDS,
+    CanonicalHarness, ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
+    ORCHESTRATION_ENVELOPE_SCHEMA_V1, OrchestrationEnvelope, OrchestrationError,
+    OrchestratorPolicy, PromptSource, QuotaPressure, RecentIntentRef, RouteSource,
+    StashedLifecycleTray, UsageBudgetPosture, canonical_available_harnesses, is_canonical_harness,
+    load_repo_agent_routing, parse_agent_routing_from_toml,
 };
 pub use pincher_adapter::{
     InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
