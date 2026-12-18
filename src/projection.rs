@@ -15,6 +15,10 @@ use crate::events::{
     SourceReportedOutcome, SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds,
     timestamp_is_plausible,
 };
+use crate::orchestration::{
+    CanonicalHarness, ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
+    RecentIntentRef, StashedLifecycleTray, UsageBudgetPosture,
+};
 use crate::thread_interaction::{CoalescedNotificationBucket, DeferredOrUncertainRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1756,6 +1760,160 @@ impl IntentProjection {
         }
     }
 
+    /// Project this governed intent into a concise `ack -> (question) -> result`
+    /// lifecycle card with honest usage/budget steering posture (#38).
+    pub fn to_lifecycle_card(
+        &self,
+        effective_route: Option<HarnessRoute>,
+        fallback_chain: &[HarnessRoute],
+        token_budget: Option<u64>,
+        quota_remaining_pct: Option<u8>,
+    ) -> LifecycleCard {
+        let resolved_route = effective_route.or_else(|| {
+            let model = self.model_binding.model.as_deref()?.trim();
+            if model.is_empty() {
+                return None;
+            }
+            let harness = self
+                .model_binding
+                .provider
+                .as_deref()
+                .and_then(CanonicalHarness::parse)
+                .map(|h| h.as_str().to_string())
+                .unwrap_or_else(|| "pincher".to_string());
+            Some(HarnessRoute::new(harness, model))
+        });
+
+        let next_fallback = resolved_route.as_ref().and_then(|active| {
+            fallback_chain
+                .iter()
+                .find(|candidate| {
+                    candidate.harness != active.harness || candidate.model != active.model
+                })
+                .cloned()
+        });
+
+        let usage_posture = self
+            .inquisition
+            .as_ref()
+            .map(|inq| {
+                UsageBudgetPosture::from_resource_burn(
+                    &inq.sdlc.resource_burn,
+                    token_budget,
+                    quota_remaining_pct,
+                    next_fallback.clone(),
+                )
+            })
+            .or_else(|| {
+                if token_budget.is_some() || quota_remaining_pct.is_some() {
+                    Some(UsageBudgetPosture::evaluate(
+                        None,
+                        None,
+                        None,
+                        token_budget,
+                        quota_remaining_pct,
+                        next_fallback,
+                    ))
+                } else {
+                    None
+                }
+            });
+
+        let prompt = self
+            .title
+            .clone()
+            .or_else(|| {
+                self.conversation
+                    .iter()
+                    .find(|t| t.role == ConversationRole::Human)
+                    .map(|t| t.content.clone())
+            })
+            .unwrap_or_else(|| self.intent_id.clone());
+
+        let created_at = self
+            .events
+            .first()
+            .map(|e| e.source_timestamp.clone())
+            .unwrap_or_default();
+        let updated_at = self
+            .events
+            .last()
+            .map(|e| e.source_timestamp.clone())
+            .unwrap_or_else(|| created_at.clone());
+
+        let (state, summary, question) = if self.attention == Attention::HandoffDecision
+            || self.has_unresolved_external_blocker()
+        {
+            let q = self
+                .external_blockers
+                .iter()
+                .find(|b| !b.resolved)
+                .map(|b| b.reason.clone())
+                .or_else(|| self.custody.blockers.first().map(|b| b.cause.clone()))
+                .unwrap_or_else(|| self.attention.label().to_string());
+            (
+                ConciseLifecycleState::Question,
+                format!("Input needed: {}", self.attention.label()),
+                Some(q),
+            )
+        } else if matches!(
+            self.status,
+            IntentStatus::VerifiedDelivery
+                | IntentStatus::Completed
+                | IntentStatus::ReadyForReview
+                | IntentStatus::HandedOff
+                | IntentStatus::Failed
+                | IntentStatus::Blocked
+                | IntentStatus::DeniedOrInvalidOperation
+        ) || matches!(
+            self.operational_state,
+            OperationalState::VerifiedDelivery | OperationalState::ReadOnlyCompleted
+        ) {
+            let summary = self
+                .conversation
+                .iter()
+                .rev()
+                .find(|t| t.role == ConversationRole::Assistant)
+                .map(|t| t.content.chars().take(240).collect::<String>())
+                .or_else(|| self.remediation_summary.clone())
+                .unwrap_or_else(|| self.operational_state.label().to_string());
+            (ConciseLifecycleState::Result, summary, None)
+        } else {
+            let route_note = resolved_route
+                .as_ref()
+                .map(|r| format!(" via {}", r.display_label()))
+                .unwrap_or_default();
+            (
+                ConciseLifecycleState::Ack,
+                format!("{}{route_note}", self.operational_state.label()),
+                None,
+            )
+        };
+
+        LifecycleCard {
+            schema_version: LIFECYCLE_CARD_SCHEMA_V1.to_string(),
+            id: self.intent_id.clone(),
+            run_id: self.custody.run_id.clone(),
+            repo_id: self.repo_id.clone().unwrap_or_default(),
+            prompt: crate::events::redact_secrets(&prompt),
+            state,
+            summary: crate::events::redact_secrets(&summary),
+            question: question.map(|q| crate::events::redact_secrets(&q)),
+            effective_route: resolved_route,
+            route_source: None,
+            todo_id: self.custody.todo.as_ref().map(|t| t.id.clone()),
+            worktree_path: self
+                .custody
+                .workspace
+                .as_ref()
+                .filter(|w| w.known)
+                .map(|w| w.reference.clone()),
+            usage_posture,
+            created_at,
+            updated_at,
+        }
+    }
+
     pub fn has_unresolved_external_blocker(&self) -> bool {
         self.external_blockers.iter().any(|b| !b.resolved)
     }
@@ -2426,6 +2584,63 @@ impl ProjectionState {
 
     pub fn projection(&self, intent_id: &str) -> Option<&IntentProjection> {
         self.intents.get(intent_id)
+    }
+
+    /// Project an ordered `recent_intents` ledger (`prompts_ago = 1, 2, 3, ...`) from
+    /// current governed intents for `darkmatter.orchestration_envelope.v1` (#38).
+    pub fn recent_intents_ledger(&self, limit: usize) -> Vec<RecentIntentRef> {
+        let mut ordered: Vec<&IntentProjection> = self.intents.values().collect();
+        ordered.sort_by(|a, b| {
+            let ta = a
+                .events
+                .last()
+                .map(|e| e.source_timestamp.as_str())
+                .unwrap_or("");
+            let tb = b
+                .events
+                .last()
+                .map(|e| e.source_timestamp.as_str())
+                .unwrap_or("");
+            tb.cmp(ta).then_with(|| b.intent_id.cmp(&a.intent_id))
+        });
+        ordered
+            .into_iter()
+            .take(limit)
+            .enumerate()
+            .map(|(idx, intent)| {
+                intent
+                    .to_lifecycle_card(None, &[], None, None)
+                    .to_recent_intent((idx + 1) as u32)
+            })
+            .collect()
+    }
+
+    /// Build a discreet stashed lifecycle tray of concise `ack -> (question) -> result`
+    /// cards from all projected intents (#38).
+    pub fn stashed_lifecycle_tray(
+        &self,
+        max_cards: usize,
+        fallback_chain: &[HarnessRoute],
+    ) -> StashedLifecycleTray {
+        let mut ordered: Vec<&IntentProjection> = self.intents.values().collect();
+        ordered.sort_by(|a, b| {
+            let ta = a
+                .events
+                .last()
+                .map(|e| e.source_timestamp.as_str())
+                .unwrap_or("");
+            let tb = b
+                .events
+                .last()
+                .map(|e| e.source_timestamp.as_str())
+                .unwrap_or("");
+            ta.cmp(tb).then_with(|| a.intent_id.cmp(&b.intent_id))
+        });
+        let mut tray = StashedLifecycleTray::new(max_cards);
+        for intent in ordered {
+            tray.upsert(intent.to_lifecycle_card(None, fallback_chain, None, None));
+        }
+        tray
     }
 
     pub fn seen_event_count(&self) -> usize {

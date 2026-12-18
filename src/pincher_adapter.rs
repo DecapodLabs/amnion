@@ -1,6 +1,11 @@
 use crate::events::{
     ProviderErrorDisposition, SourceEvent, SourceFreshness, SourceType,
-    contains_sensitive_material, now_unix_seconds, parse_iso8601_unix_seconds,
+    contains_sensitive_material, now_iso8601, now_unix_seconds, parse_iso8601_unix_seconds,
+    redact_secrets,
+};
+use crate::orchestration::{
+    ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
+    OrchestrationEnvelope, UsageBudgetPosture,
 };
 use crate::sources::{EventSourceAdapter, SourceError};
 use serde::{Deserialize, Serialize};
@@ -1026,6 +1031,38 @@ impl PincherClient {
         serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
     }
 
+    /// Submit a typed `darkmatter.orchestration_envelope.v1` payload to Pincher
+    /// `POST /v1/intents` without scraping or rewriting `user_prompt`, returning
+    /// a concise `ack -> (question) -> result` [`LifecycleCard`] (#38).
+    pub fn submit_orchestration_envelope(
+        &self,
+        repo: &Path,
+        envelope: &OrchestrationEnvelope,
+    ) -> Result<LifecycleCard, PincherClientError> {
+        if self.base_url.trim().is_empty() {
+            return Err(PincherClientError::NotConfigured);
+        }
+        envelope
+            .validate()
+            .map_err(|err| PincherClientError::InvalidInput(err.to_string()))?;
+        let raw_repo = repo.to_string_lossy().trim().to_string();
+        if raw_repo.is_empty() || raw_repo.contains('\0') {
+            return Err(PincherClientError::InvalidInput(
+                "repository path must be non-empty and valid".to_string(),
+            ));
+        }
+        let url = format!("{}/v1/intents", self.base_url);
+        let body = json!({
+            "repo": raw_repo,
+            "prompt": envelope.user_prompt,
+            "orchestration_envelope": envelope,
+        });
+        let text = self.post_json(&url, &body)?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|err| PincherClientError::Decode(err.to_string()))?;
+        parse_lifecycle_card_response(&value, envelope)
+    }
+
     fn post_json(&self, url: &str, body: &Value) -> Result<String, PincherClientError> {
         let agent = self.build_agent();
         let mut req = agent.post(url);
@@ -1119,6 +1156,93 @@ fn classify_http_error(status: u16, body: &str) -> PincherClientError {
         disposition,
         message,
     }
+}
+
+fn parse_lifecycle_card_response(
+    value: &Value,
+    envelope: &OrchestrationEnvelope,
+) -> Result<LifecycleCard, PincherClientError> {
+    let source_obj = value.get("lifecycle").unwrap_or(value);
+    let run_id = source_obj
+        .get("run_id")
+        .and_then(Value::as_str)
+        .or_else(|| value.pointer("/summary/run_id").and_then(Value::as_str))
+        .or_else(|| {
+            value
+                .pointer("/run_detail/summary/run_id")
+                .and_then(Value::as_str)
+        })
+        .map(str::to_owned);
+    let state = match source_obj.get("state").and_then(Value::as_str) {
+        Some("ack") => ConciseLifecycleState::Ack,
+        Some("question") => ConciseLifecycleState::Question,
+        Some("result") => ConciseLifecycleState::Result,
+        Some(other) => {
+            return Err(PincherClientError::Decode(format!(
+                "unsupported concise lifecycle state `{other}`"
+            )));
+        }
+        None => ConciseLifecycleState::Ack,
+    };
+    let summary = source_obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("lifecycle_summary").and_then(Value::as_str))
+        .map(redact_secrets)
+        .unwrap_or_else(|| "Accepted by primary orchestrator".to_string());
+    let question = source_obj
+        .get("question")
+        .and_then(Value::as_str)
+        .map(|s| redact_secrets(s.trim()))
+        .filter(|s| !s.is_empty());
+    let effective_route: Option<HarnessRoute> = source_obj
+        .get("effective_route")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .or_else(|| envelope.effective_route.clone());
+    let usage_posture: Option<UsageBudgetPosture> = source_obj
+        .get("usage_posture")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .or_else(|| envelope.usage_posture.clone());
+    let todo_id = value
+        .pointer("/run_detail/summary/todo_id")
+        .or_else(|| value.pointer("/summary/todo_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let worktree_path = value
+        .pointer("/run_detail/summary/worktree_path")
+        .or_else(|| value.pointer("/summary/worktree_path"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let id = value
+        .pointer("/run_detail/summary/intent_id")
+        .or_else(|| value.pointer("/summary/intent_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| run_id.clone())
+        .unwrap_or_else(|| format!("card_{}", now_unix_seconds()));
+    let now = now_iso8601();
+
+    Ok(LifecycleCard {
+        schema_version: LIFECYCLE_CARD_SCHEMA_V1.to_string(),
+        id,
+        run_id,
+        repo_id: envelope.repo_id.clone(),
+        prompt: redact_secrets(&envelope.user_prompt),
+        state,
+        summary,
+        question: if state == ConciseLifecycleState::Question {
+            question
+        } else {
+            None
+        },
+        effective_route,
+        route_source: Some(envelope.route_source),
+        todo_id,
+        worktree_path,
+        usage_posture,
+        created_at: now.clone(),
+        updated_at: now,
+    })
 }
 
 /// Helper to create a `source.unavailable` event when an adapter cannot reach Pincher.

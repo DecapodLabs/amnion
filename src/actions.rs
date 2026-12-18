@@ -2,6 +2,7 @@ use crate::events::{
     ComparisonContext, RequestMode, SelectionContext, SelectionScope, SourceFreshness, SourceType,
     contains_sensitive_material, normalize_timestamp, now_iso8601, parse_iso8601_unix_seconds,
 };
+use crate::orchestration::OrchestrationEnvelope;
 use crate::pincher_adapter::{
     InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
     ProviderStatusSnapshot, ProviderUpdateRequest, sha256_hex,
@@ -1053,6 +1054,28 @@ fn parse_timestamp_unix_ms(raw: &str) -> Option<i64> {
 /// transport receipt alone.
 pub trait ActionRouter {
     fn submit_intent(&self, repo: &Path, prompt: &str) -> ActionReceipt;
+    fn submit_orchestration_envelope(
+        &self,
+        repo: &Path,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        if let Err(err) = envelope.validate() {
+            return ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_orchestration_envelope".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: None,
+                decision_id: None,
+                state: ReceiptState::Rejected,
+                message: err.to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+        self.submit_intent(repo, &envelope.user_prompt)
+    }
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
         let mut receipt = self.submit_intent(repo, prompt);
         if receipt.work_unit_id.is_none() {
@@ -1260,6 +1283,23 @@ impl ActionRouter for GuardedActionRouter<'_> {
             return self.rejected_read_only("submit_intent", None, None, None, reason);
         }
         self.inner.submit_intent(repo, prompt)
+    }
+
+    fn submit_orchestration_envelope(
+        &self,
+        repo: &Path,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        if let Err(reason) = enforce_request_mode(self.mode, "submit_intent") {
+            return self.rejected_read_only(
+                "submit_orchestration_envelope",
+                None,
+                None,
+                None,
+                reason,
+            );
+        }
+        self.inner.submit_orchestration_envelope(repo, envelope)
     }
 
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
@@ -1522,6 +1562,14 @@ impl ReadOnlyActionRouter {
 impl ActionRouter for ReadOnlyActionRouter {
     fn submit_intent(&self, _repo: &Path, _prompt: &str) -> ActionReceipt {
         self.unavailable("submit_intent", None, None, None)
+    }
+
+    fn submit_orchestration_envelope(
+        &self,
+        _repo: &Path,
+        _envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        self.unavailable("submit_orchestration_envelope", None, None, None)
     }
 
     fn submit_intent_for_todo(&self, _repo: &Path, _prompt: &str, todo_id: &str) -> ActionReceipt {
@@ -2116,6 +2164,42 @@ impl ActionRouter for PincherActionRouter {
             "--json".to_string(),
         ];
         self.run_cli(&args, "submit_intent", None, None)
+    }
+
+    fn submit_orchestration_envelope(
+        &self,
+        repo: &Path,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        if let Err(err) = envelope.validate() {
+            return ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_orchestration_envelope".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: None,
+                decision_id: None,
+                state: ReceiptState::Rejected,
+                message: err.to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+        if self.pincher_url.is_some() {
+            return self.post_http(
+                "/v1/intents",
+                json!({
+                    "repo": repo.to_string_lossy(),
+                    "prompt": envelope.user_prompt,
+                    "orchestration_envelope": envelope,
+                }),
+                "submit_orchestration_envelope",
+                None,
+                None,
+            );
+        }
+        self.submit_intent(repo, &envelope.user_prompt)
     }
 
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {

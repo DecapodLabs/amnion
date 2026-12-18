@@ -66,6 +66,10 @@
 - **Incident War-Room & Closed-Loop Postmortem Handoff (`src/warroom.rs`, `src/app.rs`, `src/ui.rs`, `src/main.rs`):** Tab `9` (`DetailTab::WarRoom`, `'9'`/`'!'`) and `amnion warroom [--capture-postmortem]` correlate monochrome-safe incident timelines, competing `inquisition.root_cause` hypotheses, blast-radius rings, commit-anchored deployment/rollback lineage, active mitigations, governed rollback `ActionAdmissionDecision` confirmation (`'B'` in `[MODE:GOV]`, blocking `ObserveOnly` with `DELIVERY_EXECUTION_DISABLED`), live secret-redacted postmortem notes (`'N'`), and handoff into Wave 1 `PostmortemHardeningPlan` (`'P'`).
 - **Engineering Maturity Scorecard (`src/warroom.rs`, `src/app.rs`, `src/ui.rs`, `src/main.rs`):** Tab `0` (`DetailTab::Scorecard`, `'0'`/`'S'`) and `amnion scorecard [--group <manifest>] [--scan <dir>]` render `decapod.scorecard.v1` and `GroupScorecardRollup` dimensions with exact `pass/total` denominators, explicit `"unobserved (0/0)"` (zero synthetic `%`), and strict minimum-tier group ceilings (`grants_current_readiness = false`).
 
+## Intelligence-First Orchestration Envelope & Concise Lifecycle Cards (#38)
+- **Orchestration Envelope & Routing Config (`darkmatter.orchestration_envelope.v1`, `src/orchestration.rs`):** Defines `ORCHESTRATION_ENVELOPE_SCHEMA_V1`, `LIFECYCLE_CARD_SCHEMA_V1`, `CANONICAL_HARNESS_IDS` (`["antigravity", "claude", "codex", "pincher"]`), `CanonicalHarness`, `is_canonical_harness`, `canonical_available_harnesses`, `PromptSource`, `OrchestratorPolicy`, `RouteSource`, `HarnessRoute`, `AgentRoutingConfig`, `parse_agent_routing_from_toml`, `load_repo_agent_routing`, `AvailableHarness`, `RecentIntentRef`, `QuotaPressure`, `BudgetSteeringAction`, `UsageBudgetPosture`, `OrchestrationEnvelope`, `ConciseLifecycleState`, `LifecycleCard`, and `StashedLifecycleTray`.
+- **Dispatch & Projection Integration (`src/actions.rs`, `src/pincher_adapter.rs`, `src/projection.rs`):** Adds `ActionRouter::submit_orchestration_envelope` (enforced by `GuardedActionRouter` in `RequestMode::ReadOnly` and posted verbatim to `/v1/intents` by `PincherActionRouter`), `PincherClient::submit_orchestration_envelope` returning decoded `LifecycleCard`s (`ack | question | result`), `IntentProjection::to_lifecycle_card`, `ProjectionState::recent_intents_ledger`, and `ProjectionState::stashed_lifecycle_tray`.
+
 <!-- decapod:declared-capabilities:start -->
 
 ## Declared Capability Surfaces
@@ -88,7 +92,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `2819cdc6508f818b3a56fbaad5ec424f950e93f4e4db0c8aa890e91e2d83ce9b`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (17 files), `tests/` (16 files)
+- Repository signal fingerprint: `5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
