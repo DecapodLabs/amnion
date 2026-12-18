@@ -18,6 +18,7 @@ pub mod fleet;
 pub mod pincher_adapter;
 pub mod projection;
 pub mod sources;
+pub mod thread_interaction;
 pub mod ticket_intake;
 pub mod ui;
 pub mod warroom;
@@ -46,16 +47,17 @@ pub use decapod_todo::{
     parse_repo_backend_from_toml, short_handoff_prompt,
 };
 pub use events::{
-    AssessmentFindingRecord, COMPARISON_CONTEXT_SCHEMA_V1, ComparisonCitation, ComparisonContext,
-    ComparisonContextError, ComparisonCoverage, ComparisonRole, ComparisonSubjectRef,
-    ComparisonTurnRecord, ComparisonVerdictCompleteness, ContextRenewalRecord,
-    EvidenceApplicability, EvidenceCompletionSummary, ObservationCoverageStatus,
-    ObservationPublicationDisposition, ObservationPublicationState, PINCHER_HOST_SCHEMA_V1,
-    ProgressDeltaKind, ProgressObservationKind, ProgressObservationRecord,
-    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, RequestMode, RevisionAnchor,
-    RunModelBinding, SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError,
-    SelectionEntityKind, SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent,
-    SourceFreshness, SourceType, VisualFunctionalObservation, is_canonical_sdlc_ref,
+    AssessmentFindingRecord, COMPARISON_CONTEXT_SCHEMA_V1, CandidateSignalRecord,
+    ComparisonCitation, ComparisonContext, ComparisonContextError, ComparisonCoverage,
+    ComparisonRole, ComparisonSubjectRef, ComparisonTurnRecord, ComparisonVerdictCompleteness,
+    ContextRenewalRecord, EvidenceApplicability, EvidenceCompletionSummary,
+    ObservationCoverageStatus, ObservationPublicationDisposition, ObservationPublicationState,
+    PINCHER_HOST_SCHEMA_V1, ProgressDeltaKind, ProgressObservationKind, ProgressObservationRecord,
+    ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass, QuietAttentionIndicator,
+    QuietAttentionSignal, RequestMode, RevisionAnchor, RunModelBinding,
+    SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError, SelectionEntityKind,
+    SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness,
+    SourceReportedOutcome, SourceType, VisualFunctionalObservation, is_canonical_sdlc_ref,
     redact_secrets,
 };
 pub use fleet::{
@@ -87,13 +89,25 @@ pub use projection::{
     SdlcEnrichmentProjection, SdlcSignalItem, SessionSummary, StaleAssumptionRecord,
     StaleDrBlocker,
 };
+pub use thread_interaction::{
+    AuthorityProofClaim, CoalescedNotificationBucket, CoalescingPolicy, DeferredOrUncertainRecord,
+    DeferredUncertainReason, SenderAuthorityDecision, SenderIdentity, THREAD_INTERACTION_SCHEMA_V1,
+    ThreadAttentionSummary, ThreadInputEvent, ThreadInputKind, ThreadInputRecord,
+    ThreadLifecycleStatus, ThreadReconcileOutcome, ThreadReconciler, ThreadScope, ThreadState,
+    evaluate_sender_authority,
+};
 pub use ticket_intake::{
-    CanonicalIntentEnvelope, DecapodEvalSafetyGate, GitHubIssuesAdapter, GitLabIssuesAdapter,
-    INTENT_INTAKE_SCHEMA_V1, IntakeSubmissionReceipt, IntentIntakePipeline, IntentSyncPolicy,
-    JiraAdapter, LinearAdapter, ManualIntentAdapter, MirrorOptions, PromptSafetyGate,
-    PromptSafetyVerdict, ProviderMirrorRequest, ShortcutAdapter, StatusMirrorReceipt,
-    TicketAdapterConfig, TicketIntakeAdapter, TicketIntakeError, TicketIntakeQuery,
-    TicketProviderKind, VerifiedStatusTransition, adapter_for_provider,
+    CANDIDATE_MAPPING_PREVIEW_SCHEMA_V1, CANDIDATE_MAPPING_RULE_SCHEMA_V1,
+    CandidateMappingDisposition, CandidateMappingPreview, CandidateMappingPreviewer,
+    CandidateMappingRule, CanonicalIntentEnvelope, DecapodEvalSafetyGate, DeliveryRecord,
+    ExternalEventKind, ExternalSignalEvent, GitHubIssuesAdapter, GitLabIssuesAdapter,
+    INTENT_INTAKE_SCHEMA_V1, IntakeAttemptKind, IntakePipelineSnapshot, IntakeSubmissionReceipt,
+    IntentIntakePipeline, IntentSyncPolicy, JiraAdapter, LinearAdapter, ManualIntentAdapter,
+    MappingRuleRegistry, MappingRuleResolution, MirrorOptions, MirrorOutcomeClassification,
+    MirrorTruthAssessment, PromptSafetyGate, PromptSafetyVerdict, ProviderMirrorRequest,
+    ShortcutAdapter, SignalDeliveryLedger, StatusMirrorReceipt, TicketAdapterConfig,
+    TicketIntakeAdapter, TicketIntakeError, TicketIntakeQuery, TicketProviderKind,
+    VerifiedStatusTransition, adapter_for_provider, evaluate_mirror_truth,
 };
 pub use warroom::{
     ActiveMitigation, DeploymentLineageNode, DeploymentNodeState, DimensionVerdict,

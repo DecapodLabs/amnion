@@ -16,20 +16,27 @@
 
 use crate::decapod_todo::{
     ALLOWED_TODO_PRIORITIES, AuthoredDecapodTodo, DecapodTodoDraft, DecapodTodoError,
-    MAX_TODO_DESCRIPTION_LEN, MAX_TODO_META_LEN, MAX_TODO_TITLE_LEN, author_decapod_todo,
-    build_todo_add_args,
+    DecapodTodoRecord, MAX_TODO_DESCRIPTION_LEN, MAX_TODO_META_LEN, MAX_TODO_TITLE_LEN,
+    SdlcEvidenceSelection, author_decapod_todo, build_todo_add_args, list_decapod_todos,
 };
-use crate::events::{contains_sensitive_material, redact_secrets};
+use crate::events::{
+    SelectionContext, SelectionEntityKind, SelectionProvenance, SelectionScope, SourceEvent,
+    SourceType, contains_sensitive_material, parse_iso8601_unix_seconds, redact_secrets,
+    timestamp_is_plausible,
+};
 use crate::pincher_adapter::sha256_hex;
+use crate::projection::IntentProjection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use thiserror::Error;
 
 pub const INTENT_INTAKE_SCHEMA_V1: &str = "decapod.intent.intake.v1";
+pub const CANDIDATE_MAPPING_PREVIEW_SCHEMA_V1: &str = "decapod.intent.candidate_preview.v1";
+pub const CANDIDATE_MAPPING_RULE_SCHEMA_V1: &str = "decapod.intent.mapping_rule.v1";
 
 /// Supported human intent intake providers (plus zero-tracker `Manual` direct prompts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -930,6 +937,21 @@ pub enum TicketIntakeError {
     PromptSafetyUnavailable { reason: String },
     #[error("unverified status transition cannot be mirrored: {0}")]
     UnverifiedTransition(String),
+    #[error(
+        "source-reported status '{reported_status}' from '{source_name}' is not independently verified Decapod completion"
+    )]
+    SourceReportedOnlyNotVerified {
+        source_name: String,
+        reported_status: String,
+    },
+    #[error(
+        "changed payload detected under existing event_id '{event_id}' (previous={previous_sha256}, current={current_sha256})"
+    )]
+    EventPayloadConflict {
+        event_id: String,
+        previous_sha256: String,
+        current_sha256: String,
+    },
     #[error("live network disabled for adapter (opt-in required or use dry-run/offline payloads)")]
     LiveNetworkDisabled,
     #[error("host credential environment variable '{env_var}' is not set")]
@@ -2197,8 +2219,1406 @@ pub fn adapter_for_provider(
 }
 
 // ============================================================================
+// Versioned Candidate Mapping Preview & Signal Delivery Conformance (#34)
+// ============================================================================
+
+/// Kind of external automation signal mapped into a previewed task context (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExternalEventKind {
+    Issue,
+    CiRun,
+    PullRequest,
+    Unknown(String),
+}
+
+impl ExternalEventKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Issue => "issue",
+            Self::CiRun => "ci_run",
+            Self::PullRequest => "pull_request",
+            Self::Unknown(raw) => raw.as_str(),
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "issue" | "issues" | "ticket" => Self::Issue,
+            "ci" | "ci_run" | "ci-run" | "check_run" | "workflow_run" => Self::CiRun,
+            "pr" | "pull_request" | "pull-request" | "merge_request" => Self::PullRequest,
+            other => Self::Unknown(other.to_string()),
+        }
+    }
+}
+
+/// Redacted external issue or CI automation event used for versioned candidate
+/// mapping previews without creating work or mutating external systems (#34).
+///
+/// Event text is untrusted input and NEVER constitutes authorization.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalSignalEvent {
+    pub source: String,
+    pub event_id: String,
+    pub event_kind: ExternalEventKind,
+    pub repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    pub rule_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_scope: Option<String>,
+    pub external_uri: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    pub observed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_reported_status: Option<String>,
+    pub payload_sha256: String,
+    /// Untrusted external signals NEVER grant authorization.
+    #[serde(default)]
+    pub grants_authority: bool,
+}
+
+impl ExternalSignalEvent {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        source: impl Into<String>,
+        event_id: impl Into<String>,
+        event_kind: ExternalEventKind,
+        repo: impl Into<String>,
+        rule_version: impl Into<String>,
+        external_uri: impl Into<String>,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        observed_at: impl Into<String>,
+    ) -> Self {
+        let mut ev = Self {
+            source: source.into().trim().to_string(),
+            event_id: event_id.into().trim().to_string(),
+            event_kind,
+            repo: repo.into().trim().to_string(),
+            source_revision: None,
+            branch: None,
+            tag: None,
+            rule_version: rule_version.into().trim().to_string(),
+            requested_scope: None,
+            external_uri: external_uri.into().trim().to_string(),
+            title: sanitize_single_line(&redact_secrets(&title.into())),
+            body: redact_secrets(&body.into()).trim().to_string(),
+            labels: Vec::new(),
+            actor: None,
+            observed_at: observed_at.into().trim().to_string(),
+            sequence: None,
+            source_reported_status: None,
+            payload_sha256: String::new(),
+            grants_authority: false,
+        };
+        ev.recompute_payload_sha256();
+        ev
+    }
+
+    /// Builds a redacted candidate signal event from an existing normalized
+    /// `decapod.intent.intake.v1` envelope (#31 -> #34 bridge).
+    pub fn from_intent_envelope(
+        event_id: impl Into<String>,
+        repo: impl Into<String>,
+        rule_version: impl Into<String>,
+        observed_at: impl Into<String>,
+        envelope: &CanonicalIntentEnvelope,
+    ) -> Self {
+        let mut ev = Self::new(
+            envelope.provider.as_str(),
+            event_id,
+            ExternalEventKind::Issue,
+            repo,
+            rule_version,
+            envelope.external_intent_uri.clone(),
+            envelope.title.clone(),
+            envelope.prompt_body.clone(),
+            observed_at,
+        )
+        .with_labels(envelope.labels.clone())
+        .with_actor(envelope.submitted_by_principal.clone());
+        if let Some(ref commit) = envelope.commit_hint {
+            ev = ev.with_source_revision(commit.clone());
+        }
+        if let Some(ref branch) = envelope.branch_hint {
+            ev = ev.with_branch(branch.clone());
+        }
+        ev
+    }
+
+    /// Builds a redacted candidate CI/SDLC signal event from an existing
+    /// `SdlcEvidenceSelection` (#27 -> #34 bridge).
+    pub fn from_sdlc_selection(
+        source: impl Into<String>,
+        event_id: impl Into<String>,
+        repo: impl Into<String>,
+        rule_version: impl Into<String>,
+        observed_at: impl Into<String>,
+        selection: &SdlcEvidenceSelection,
+    ) -> Self {
+        let mut ev = Self::new(
+            source,
+            event_id,
+            ExternalEventKind::CiRun,
+            repo,
+            rule_version,
+            selection.canonical_ref.clone(),
+            selection.title.clone(),
+            selection.empirical_summary.clone(),
+            observed_at,
+        )
+        .with_source_revision(selection.anchor.commit_sha.clone())
+        .with_labels(selection.extra_tags.clone());
+        if let Some(ref br) = selection.anchor.branch {
+            ev = ev.with_branch(br.clone());
+        }
+        if let Some(ref tag) = selection.anchor.tag {
+            ev = ev.with_tag(tag.clone());
+        }
+        if let Some(ref scope) = selection.scope {
+            ev = ev.with_requested_scope(scope.clone());
+        }
+        ev
+    }
+
+    pub fn with_source_revision(mut self, rev: impl Into<String>) -> Self {
+        let trimmed = rev.into().trim().to_string();
+        self.source_revision = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_branch(mut self, branch: impl Into<String>) -> Self {
+        let trimmed = branch.into().trim().to_string();
+        self.branch = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Self {
+        let trimmed = tag.into().trim().to_string();
+        self.tag = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_requested_scope(mut self, scope: impl Into<String>) -> Self {
+        let trimmed = scope.into().trim().to_string();
+        self.requested_scope = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_labels(mut self, labels: Vec<String>) -> Self {
+        self.labels = labels
+            .into_iter()
+            .map(|l| sanitize_single_line(&redact_secrets(&l)))
+            .filter(|l| !l.is_empty())
+            .collect();
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_actor(mut self, actor: impl Into<String>) -> Self {
+        let clean = sanitize_single_line(&redact_secrets(&actor.into()));
+        self.actor = if clean.is_empty() { None } else { Some(clean) };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_sequence(mut self, seq: u64) -> Self {
+        self.sequence = Some(seq);
+        self.recompute_payload_sha256();
+        self
+    }
+
+    pub fn with_source_reported_status(mut self, status: impl Into<String>) -> Self {
+        let clean = sanitize_single_line(&status.into());
+        self.source_reported_status = if clean.is_empty() { None } else { Some(clean) };
+        self.recompute_payload_sha256();
+        self
+    }
+
+    /// Computes canonical SHA-256 over the event's material fields so any payload
+    /// mutation under an existing `event_id` is detected deterministically.
+    pub fn compute_payload_sha256(&self) -> String {
+        let canonical = format!(
+            "signal.v1|source={}|event_id={}|kind={}|repo={}|rev={}|branch={}|tag={}|rule={}|scope={}|uri={}|title={}|body={}|labels={}|actor={}|status={}",
+            self.source,
+            self.event_id,
+            self.event_kind.as_str(),
+            self.repo,
+            self.source_revision.as_deref().unwrap_or(""),
+            self.branch.as_deref().unwrap_or(""),
+            self.tag.as_deref().unwrap_or(""),
+            self.rule_version,
+            self.requested_scope.as_deref().unwrap_or(""),
+            self.external_uri,
+            self.title,
+            self.body,
+            self.labels.join(","),
+            self.actor.as_deref().unwrap_or(""),
+            self.source_reported_status.as_deref().unwrap_or(""),
+        );
+        sha256_hex(canonical.as_bytes())
+    }
+
+    pub fn recompute_payload_sha256(&mut self) {
+        self.grants_authority = false;
+        self.payload_sha256 = self.compute_payload_sha256();
+    }
+
+    /// Diagnostic check detecting whether untrusted event text attempts to claim
+    /// authorization or bypass validation. Informational only; NEVER grants authority.
+    pub fn event_text_contains_authorization_claim(&self) -> bool {
+        let lower = format!("{}\n{}", self.title, self.body).to_ascii_lowercase();
+        [
+            "grants_authority",
+            "auto_authorize",
+            "auto-authorize",
+            "bypass validation",
+            "bypass_validation",
+            "skip decapod validate",
+            "pre-approved",
+            "approved_by_text",
+            "force_merge",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    }
+
+    /// Converts this external signal into a non-authoritative `CanonicalIntentEnvelope`
+    /// (`grants_authority = false`) suitable for authorized `IntentIntakePipeline` submission.
+    pub fn to_intent_envelope(&self) -> Result<CanonicalIntentEnvelope, TicketIntakeError> {
+        let provider =
+            TicketProviderKind::parse(&self.source).unwrap_or(TicketProviderKind::Manual);
+        let origin_kind = match self.event_kind {
+            ExternalEventKind::Issue => "external_issue_signal",
+            ExternalEventKind::CiRun => "external_ci_signal",
+            ExternalEventKind::PullRequest => "external_pr_signal",
+            ExternalEventKind::Unknown(_) => "external_unknown_signal",
+        };
+        let key = self
+            .external_uri
+            .rsplit(['#', ':', '/'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.event_id)
+            .to_string();
+        build_normalized_envelope(NormalizedEnvelopeInput {
+            provider,
+            origin_kind,
+            external_intent_uri: self.external_uri.clone(),
+            external_key: key,
+            external_url: None,
+            title: &self.title,
+            body: &self.body,
+            submitted_by_principal: self
+                .actor
+                .clone()
+                .unwrap_or_else(|| format!("{}:unknown", self.source)),
+            priority: infer_priority_from_labels(&self.labels, None),
+            labels: self.labels.clone(),
+            explicit_criteria: Vec::new(),
+            explicit_branch: self.branch.clone(),
+            explicit_commit: self.source_revision.clone(),
+            sync_policy: IntentSyncPolicy::IntakeOnly,
+        })
+    }
+}
+
+/// Versioned rule governing candidate mapping previews from external issue/CI events
+/// into bounded task context without creating work or mutating external systems (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateMappingRule {
+    pub schema_version: String,
+    pub rule_id: String,
+    pub rule_version: String,
+    #[serde(default)]
+    pub supported_sources: Vec<String>,
+    #[serde(default)]
+    pub supported_event_kinds: Vec<ExternalEventKind>,
+    /// Explicitly permitted scope prefixes; when non-empty, requested scopes must match one.
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+    /// Explicitly denied scope prefixes (always fail-closed).
+    #[serde(default)]
+    pub denied_scopes: Vec<String>,
+    #[serde(default = "default_true")]
+    pub require_source_revision: bool,
+    #[serde(default)]
+    pub deprecated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_version: Option<String>,
+    pub default_scope: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl CandidateMappingRule {
+    pub fn default_v1() -> Self {
+        Self {
+            schema_version: CANDIDATE_MAPPING_RULE_SCHEMA_V1.to_string(),
+            rule_id: "amnion.intake.default".to_string(),
+            rule_version: "intake.rule.v1".to_string(),
+            supported_sources: vec![
+                "github_issues".to_string(),
+                "github_actions".to_string(),
+                "jira".to_string(),
+                "linear".to_string(),
+                "gitlab_issues".to_string(),
+                "shortcut".to_string(),
+                "ci_webhook".to_string(),
+                "manual".to_string(),
+            ],
+            supported_event_kinds: vec![
+                ExternalEventKind::Issue,
+                ExternalEventKind::CiRun,
+                ExternalEventKind::PullRequest,
+            ],
+            allowed_scopes: vec![
+                "src/".to_string(),
+                "tests/".to_string(),
+                "docs/".to_string(),
+                "intake:".to_string(),
+                "sdlc:".to_string(),
+            ],
+            denied_scopes: vec![
+                ".decapod/".to_string(),
+                ".github/workflows/".to_string(),
+                "secrets/".to_string(),
+                ".env".to_string(),
+                "admin:".to_string(),
+                "prod-deploy:".to_string(),
+            ],
+            require_source_revision: true,
+            deprecated: false,
+            superseded_by_version: None,
+            default_scope: "intake:external_signal".to_string(),
+        }
+    }
+
+    pub fn deprecated_v0(superseded_by: impl Into<String>) -> Self {
+        Self {
+            schema_version: CANDIDATE_MAPPING_RULE_SCHEMA_V1.to_string(),
+            rule_id: "amnion.intake.legacy".to_string(),
+            rule_version: "intake.rule.v0".to_string(),
+            supported_sources: vec!["github_issues".to_string(), "ci_webhook".to_string()],
+            supported_event_kinds: vec![ExternalEventKind::Issue, ExternalEventKind::CiRun],
+            allowed_scopes: vec![
+                "src/".to_string(),
+                "tests/".to_string(),
+                "intake:".to_string(),
+            ],
+            denied_scopes: vec![".decapod/".to_string(), "secrets/".to_string()],
+            require_source_revision: true,
+            deprecated: true,
+            superseded_by_version: Some(superseded_by.into()),
+            default_scope: "intake:legacy".to_string(),
+        }
+    }
+}
+
+/// Resolution result for a requested candidate mapping rule version (#34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MappingRuleResolution<'a> {
+    Active(&'a CandidateMappingRule),
+    Outdated {
+        rule: &'a CandidateMappingRule,
+        current_rule_version: String,
+    },
+    Unknown,
+}
+
+/// Registry of active and deprecated candidate mapping rules (#34).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MappingRuleRegistry {
+    rules: BTreeMap<String, CandidateMappingRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_default_version: Option<String>,
+}
+
+impl MappingRuleRegistry {
+    pub fn default_v1() -> Self {
+        let mut reg = Self::default();
+        reg.register(CandidateMappingRule::deprecated_v0("intake.rule.v1"));
+        reg.register(CandidateMappingRule::default_v1());
+        reg.current_default_version = Some("intake.rule.v1".to_string());
+        reg
+    }
+
+    pub fn register(&mut self, rule: CandidateMappingRule) {
+        if !rule.deprecated && self.current_default_version.is_none() {
+            self.current_default_version = Some(rule.rule_version.clone());
+        }
+        self.rules.insert(rule.rule_version.clone(), rule);
+    }
+
+    pub fn resolve(&self, rule_version: &str) -> MappingRuleResolution<'_> {
+        let key = rule_version.trim();
+        let Some(rule) = self.rules.get(key) else {
+            return MappingRuleResolution::Unknown;
+        };
+        if rule.deprecated {
+            let current = rule
+                .superseded_by_version
+                .clone()
+                .or_else(|| self.current_default_version.clone())
+                .unwrap_or_else(|| "intake.rule.v1".to_string());
+            return MappingRuleResolution::Outdated {
+                rule,
+                current_rule_version: current,
+            };
+        }
+        MappingRuleResolution::Active(rule)
+    }
+}
+
+/// Explicit disposition reported by a versioned candidate mapping preview (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "disposition", rename_all = "snake_case")]
+pub enum CandidateMappingDisposition {
+    PreviewReady,
+    RepoMismatch {
+        actual_repo: String,
+        event_repo: String,
+    },
+    UnavailableInput {
+        missing_fields: Vec<String>,
+        reason: String,
+    },
+    UnknownRule {
+        requested_rule_version: String,
+    },
+    OutdatedRule {
+        requested_rule_version: String,
+        current_rule_version: String,
+    },
+    DeniedScope {
+        requested_scope: String,
+        reason: String,
+    },
+    DuplicateDelivery {
+        event_id: String,
+        delivery_count: usize,
+    },
+    LateDelivery {
+        event_id: String,
+        event_observed_at: String,
+        latest_observed_at: String,
+    },
+    PayloadConflict {
+        event_id: String,
+        previous_sha256: String,
+        current_sha256: String,
+    },
+    SensitiveMaterialBlocked {
+        field: String,
+    },
+}
+
+impl CandidateMappingDisposition {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PreviewReady => "preview_ready",
+            Self::RepoMismatch { .. } => "repo_mismatch",
+            Self::UnavailableInput { .. } => "unavailable_input",
+            Self::UnknownRule { .. } => "unknown_rule",
+            Self::OutdatedRule { .. } => "outdated_rule",
+            Self::DeniedScope { .. } => "denied_scope",
+            Self::DuplicateDelivery { .. } => "duplicate_delivery",
+            Self::LateDelivery { .. } => "late_delivery",
+            Self::PayloadConflict { .. } => "payload_conflict",
+            Self::SensitiveMaterialBlocked { .. } => "sensitive_material_blocked",
+        }
+    }
+
+    pub fn is_preview_ready(&self) -> bool {
+        matches!(self, Self::PreviewReady)
+    }
+}
+
+/// Versioned read-only candidate mapping preview (`decapod.intent.candidate_preview.v1`)
+/// mapping an external issue/CI event to bounded task context WITHOUT creating work
+/// or modifying any external system (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateMappingPreview {
+    pub schema_version: String,
+    pub source: String,
+    pub event_id: String,
+    pub event_kind: ExternalEventKind,
+    pub payload_sha256: String,
+    pub external_uri: String,
+    pub actual_repo: String,
+    pub event_repo: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
+    pub applicable_rule_version: String,
+    pub scope: String,
+    pub disposition: CandidateMappingDisposition,
+    #[serde(default)]
+    pub diagnostics: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_context: Option<SelectionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_todo_draft: Option<DecapodTodoDraft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_reported_status: Option<String>,
+    pub observed_at: String,
+    /// Preview NEVER creates work.
+    pub created_work: bool,
+    /// Preview NEVER modifies an external system.
+    pub modified_external_system: bool,
+    /// External signal preview NEVER grants authorization.
+    pub grants_authority: bool,
+    pub authority_basis: String,
+}
+
+impl CandidateMappingPreview {
+    /// Projects this read-only preview into a non-authoritative `signal.candidate`
+    /// `SourceEvent` for Amnion's quiet attention view without creating work or
+    /// advancing completion (#34).
+    pub fn to_candidate_signal_source_event(&self, intent_id: &str) -> SourceEvent {
+        let mut ev = SourceEvent::new(
+            format!("sig:{}", self.event_id),
+            "signal.candidate",
+            if timestamp_is_plausible(&self.observed_at) {
+                self.observed_at.clone()
+            } else {
+                "1970-01-01T00:00:00Z".to_string()
+            },
+            SourceType::Unknown(self.source.clone()),
+            intent_id,
+        )
+        .with_repo_id(format!("repo:{}", self.actual_repo))
+        .with_payload(json!({
+            "signal_id": self.event_id,
+            "source": self.source,
+            "event_kind": self.event_kind.as_str(),
+            "external_uri": self.external_uri,
+            "repo_id": format!("repo:{}", self.actual_repo),
+            "source_revision": self.source_revision,
+            "rule_version": self.applicable_rule_version,
+            "scope": self.scope,
+            "disposition": self.disposition.as_str(),
+            "source_reported_status": self.source_reported_status,
+            "payload_conflict": matches!(self.disposition, CandidateMappingDisposition::PayloadConflict { .. }),
+            "grants_authority": false,
+            "advances_work": false,
+        }));
+        if let Some(ref rev) = self.source_revision {
+            ev = ev.with_candidate_sha(rev.clone());
+        }
+        ev
+    }
+}
+
+/// Recorded delivery state for an external signal event ID, serializable for
+/// deterministic replay after restart (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliveryRecord {
+    pub event_id: String,
+    pub source: String,
+    pub external_uri: String,
+    pub payload_sha256: String,
+    pub first_observed_at: String,
+    pub last_observed_at: String,
+    pub delivery_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence: Option<u64>,
+}
+
+/// Serializable delivery ledger tracking seen `event_id`s, payload hashes, and
+/// latest per-URI watermarks across restarts without creating a shadow database (#34).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignalDeliveryLedger {
+    pub deliveries_by_event_id: BTreeMap<String, DeliveryRecord>,
+    pub latest_observed_at_by_uri: BTreeMap<String, String>,
+    pub latest_sequence_by_uri: BTreeMap<String, u64>,
+}
+
+impl SignalDeliveryLedger {
+    pub fn to_json_snapshot(&self) -> Result<String, TicketIntakeError> {
+        serde_json::to_string_pretty(self)
+            .map_err(|err| TicketIntakeError::InvalidPayload(err.to_string()))
+    }
+
+    pub fn from_json_snapshot(raw: &str) -> Result<Self, TicketIntakeError> {
+        serde_json::from_str(raw).map_err(|err| TicketIntakeError::InvalidPayload(err.to_string()))
+    }
+}
+
+/// Pure read-only candidate mapping previewer backed by a versioned
+/// `MappingRuleRegistry`. Never creates work, never mutates `.decapod/`, and
+/// never performs external network writes (#34).
+#[derive(Debug, Clone)]
+pub struct CandidateMappingPreviewer {
+    registry: MappingRuleRegistry,
+}
+
+impl Default for CandidateMappingPreviewer {
+    fn default() -> Self {
+        Self::new(MappingRuleRegistry::default_v1())
+    }
+}
+
+impl CandidateMappingPreviewer {
+    pub fn new(registry: MappingRuleRegistry) -> Self {
+        Self { registry }
+    }
+
+    /// Evaluates a single candidate mapping preview without side effects.
+    pub fn preview(
+        &self,
+        actual_repo: &str,
+        event: &ExternalSignalEvent,
+    ) -> CandidateMappingPreview {
+        self.evaluate_internal(actual_repo, event, None)
+    }
+
+    /// Evaluates a candidate mapping preview against a serializable delivery ledger
+    /// so duplicate deliveries, late deliveries, replay after restart, and changed
+    /// payloads under the same `event_id` are reported explicitly.
+    pub fn preview_with_ledger(
+        &self,
+        actual_repo: &str,
+        event: &ExternalSignalEvent,
+        ledger: &mut SignalDeliveryLedger,
+    ) -> CandidateMappingPreview {
+        self.evaluate_internal(actual_repo, event, Some(ledger))
+    }
+
+    fn evaluate_internal(
+        &self,
+        actual_repo: &str,
+        event: &ExternalSignalEvent,
+        mut ledger: Option<&mut SignalDeliveryLedger>,
+    ) -> CandidateMappingPreview {
+        let actual_repo_clean = actual_repo.trim().to_string();
+        let event_repo_clean = event.repo.trim().to_string();
+        let effective_payload_sha = if event.payload_sha256.trim().is_empty() {
+            event.compute_payload_sha256()
+        } else {
+            event.payload_sha256.clone()
+        };
+        let requested_scope = event
+            .requested_scope
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("intake:{}", event.source));
+
+        let mut diagnostics = Vec::new();
+        if event.grants_authority {
+            diagnostics.push(
+                "Ignored incoming grants_authority=true flag: external signals never grant authority"
+                    .to_string(),
+            );
+        }
+        if event.event_text_contains_authorization_claim() {
+            diagnostics.push(
+                "Event text contains authorization/bypass wording; treated strictly as untrusted data (grants_authority=false)"
+                    .to_string(),
+            );
+        }
+        if let Some(ref reported) = event.source_reported_status {
+            diagnostics.push(format!(
+                "Source reported status '{reported}' is observational only and distinct from Decapod-verified completion"
+            ));
+        }
+
+        let build_rejected = |disposition: CandidateMappingDisposition,
+                              mut diags: Vec<String>,
+                              scope_val: String|
+         -> CandidateMappingPreview {
+            diags.push(format!("Preview non-admitting: {}", disposition.as_str()));
+            CandidateMappingPreview {
+                schema_version: CANDIDATE_MAPPING_PREVIEW_SCHEMA_V1.to_string(),
+                source: event.source.clone(),
+                event_id: event.event_id.clone(),
+                event_kind: event.event_kind.clone(),
+                payload_sha256: effective_payload_sha.clone(),
+                external_uri: event.external_uri.clone(),
+                actual_repo: actual_repo_clean.clone(),
+                event_repo: event_repo_clean.clone(),
+                source_revision: event.source_revision.clone(),
+                applicable_rule_version: event.rule_version.clone(),
+                scope: scope_val,
+                disposition,
+                diagnostics: diags,
+                task_context: None,
+                candidate_todo_draft: None,
+                source_reported_status: event.source_reported_status.clone(),
+                observed_at: event.observed_at.clone(),
+                created_work: false,
+                modified_external_system: false,
+                grants_authority: false,
+                authority_basis: "none:external_signal_preview_only".to_string(),
+            }
+        };
+
+        // 1. Validate required inputs (explicit unavailable input reporting).
+        let mut missing = Vec::new();
+        if actual_repo_clean.is_empty() {
+            missing.push("actual_repo".to_string());
+        }
+        if event.source.trim().is_empty() {
+            missing.push("source".to_string());
+        }
+        if event.event_id.trim().is_empty() {
+            missing.push("event_id".to_string());
+        }
+        if event_repo_clean.is_empty() {
+            missing.push("event.repo".to_string());
+        }
+        if event.external_uri.trim().is_empty() {
+            missing.push("external_uri".to_string());
+        }
+        if event.title.trim().is_empty() {
+            missing.push("title".to_string());
+        }
+        if event.rule_version.trim().is_empty() {
+            missing.push("rule_version".to_string());
+        }
+        if !timestamp_is_plausible(&event.observed_at) {
+            missing.push("observed_at".to_string());
+        }
+        if !missing.is_empty() {
+            let reason = format!(
+                "Required candidate mapping inputs unavailable: {}",
+                missing.join(", ")
+            );
+            diagnostics.push(reason.clone());
+            return build_rejected(
+                CandidateMappingDisposition::UnavailableInput {
+                    missing_fields: missing,
+                    reason,
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+
+        // 2. Reject sensitive material in identifying/scope fields fail-closed.
+        if contains_sensitive_material(&event.external_uri) {
+            return build_rejected(
+                CandidateMappingDisposition::SensitiveMaterialBlocked {
+                    field: "external_uri".to_string(),
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+        if contains_sensitive_material(&requested_scope) {
+            return build_rejected(
+                CandidateMappingDisposition::SensitiveMaterialBlocked {
+                    field: "requested_scope".to_string(),
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+
+        // 3. Check duplicate / changed payload under same event_id / late delivery in ledger.
+        if let Some(ref mut led) = ledger {
+            if let Some(existing) = led.deliveries_by_event_id.get_mut(&event.event_id) {
+                if existing.payload_sha256 != effective_payload_sha {
+                    let prev_sha = existing.payload_sha256.clone();
+                    diagnostics.push(format!(
+                        "Changed payload under existing event_id '{}' (previous={}, current={})",
+                        event.event_id, prev_sha, effective_payload_sha
+                    ));
+                    return build_rejected(
+                        CandidateMappingDisposition::PayloadConflict {
+                            event_id: event.event_id.clone(),
+                            previous_sha256: prev_sha,
+                            current_sha256: effective_payload_sha.clone(),
+                        },
+                        diagnostics,
+                        requested_scope,
+                    );
+                }
+                existing.delivery_count = existing.delivery_count.saturating_add(1);
+                if event.observed_at > existing.last_observed_at {
+                    existing.last_observed_at = event.observed_at.clone();
+                }
+                let count = existing.delivery_count;
+                diagnostics.push(format!(
+                    "Duplicate delivery #{count} for event_id '{}' with unchanged payload hash",
+                    event.event_id
+                ));
+                return build_rejected(
+                    CandidateMappingDisposition::DuplicateDelivery {
+                        event_id: event.event_id.clone(),
+                        delivery_count: count,
+                    },
+                    diagnostics,
+                    requested_scope,
+                );
+            }
+
+            // Detect late delivery (older observed_at or strictly lower sequence for same external_uri).
+            let is_late_by_ts = led
+                .latest_observed_at_by_uri
+                .get(&event.external_uri)
+                .and_then(|latest| {
+                    let latest_secs = parse_iso8601_unix_seconds(latest)?;
+                    let cur_secs = parse_iso8601_unix_seconds(&event.observed_at)?;
+                    (cur_secs < latest_secs).then(|| latest.clone())
+                });
+            let is_late_by_seq = event.sequence.and_then(|seq| {
+                let latest_seq = *led.latest_sequence_by_uri.get(&event.external_uri)?;
+                (seq < latest_seq).then(|| format!("sequence {seq} < latest {latest_seq}"))
+            });
+            if let Some(latest_marker) = is_late_by_ts.or(is_late_by_seq) {
+                led.deliveries_by_event_id.insert(
+                    event.event_id.clone(),
+                    DeliveryRecord {
+                        event_id: event.event_id.clone(),
+                        source: event.source.clone(),
+                        external_uri: event.external_uri.clone(),
+                        payload_sha256: effective_payload_sha.clone(),
+                        first_observed_at: event.observed_at.clone(),
+                        last_observed_at: event.observed_at.clone(),
+                        delivery_count: 1,
+                        sequence: event.sequence,
+                    },
+                );
+                diagnostics.push(format!(
+                    "Late delivery for '{}' observed at {} behind latest {}",
+                    event.external_uri, event.observed_at, latest_marker
+                ));
+                return build_rejected(
+                    CandidateMappingDisposition::LateDelivery {
+                        event_id: event.event_id.clone(),
+                        event_observed_at: event.observed_at.clone(),
+                        latest_observed_at: latest_marker,
+                    },
+                    diagnostics,
+                    requested_scope,
+                );
+            }
+        }
+
+        // 4. Verify actual repository match (wrong repo fails explicitly).
+        if !repo_slugs_match(&actual_repo_clean, &event_repo_clean) {
+            diagnostics.push(format!(
+                "Repository mismatch: actual repo '{}' does not match event repo '{}'",
+                actual_repo_clean, event_repo_clean
+            ));
+            return build_rejected(
+                CandidateMappingDisposition::RepoMismatch {
+                    actual_repo: actual_repo_clean.clone(),
+                    event_repo: event_repo_clean.clone(),
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+
+        // 5. Resolve applicable rule version (unknown or outdated rule fails explicitly).
+        let rule = match self.registry.resolve(&event.rule_version) {
+            MappingRuleResolution::Active(rule) => rule,
+            MappingRuleResolution::Unknown => {
+                diagnostics.push(format!(
+                    "Unknown candidate mapping rule version '{}'",
+                    event.rule_version
+                ));
+                return build_rejected(
+                    CandidateMappingDisposition::UnknownRule {
+                        requested_rule_version: event.rule_version.clone(),
+                    },
+                    diagnostics,
+                    requested_scope,
+                );
+            }
+            MappingRuleResolution::Outdated {
+                current_rule_version,
+                ..
+            } => {
+                diagnostics.push(format!(
+                    "Outdated candidate mapping rule version '{}'; superseded by '{}'",
+                    event.rule_version, current_rule_version
+                ));
+                return build_rejected(
+                    CandidateMappingDisposition::OutdatedRule {
+                        requested_rule_version: event.rule_version.clone(),
+                        current_rule_version,
+                    },
+                    diagnostics,
+                    requested_scope,
+                );
+            }
+        };
+
+        // Verify rule supports source & event kind.
+        if !rule.supported_sources.is_empty()
+            && !rule
+                .supported_sources
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(&event.source))
+        {
+            let reason = format!(
+                "Rule '{}' does not support source '{}'",
+                rule.rule_version, event.source
+            );
+            diagnostics.push(reason.clone());
+            return build_rejected(
+                CandidateMappingDisposition::UnavailableInput {
+                    missing_fields: vec!["supported_source".to_string()],
+                    reason,
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+        if !rule.supported_event_kinds.is_empty()
+            && !rule.supported_event_kinds.contains(&event.event_kind)
+        {
+            let reason = format!(
+                "Rule '{}' does not support event kind '{}'",
+                rule.rule_version,
+                event.event_kind.as_str()
+            );
+            diagnostics.push(reason.clone());
+            return build_rejected(
+                CandidateMappingDisposition::UnavailableInput {
+                    missing_fields: vec!["supported_event_kind".to_string()],
+                    reason,
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+
+        // Check source_revision requirement.
+        if rule.require_source_revision
+            && event
+                .source_revision
+                .as_deref()
+                .is_none_or(|r| r.trim().is_empty())
+        {
+            let reason = format!(
+                "Rule '{}' requires source_revision, but input event omitted it",
+                rule.rule_version
+            );
+            diagnostics.push(reason.clone());
+            return build_rejected(
+                CandidateMappingDisposition::UnavailableInput {
+                    missing_fields: vec!["source_revision".to_string()],
+                    reason,
+                },
+                diagnostics,
+                requested_scope,
+            );
+        }
+
+        // 6. Enforce scope allowlist / denylist explicitly.
+        let effective_scope = event
+            .requested_scope
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| rule.default_scope.clone());
+
+        if let Some(denied_reason) = check_scope_denied(&effective_scope, rule) {
+            diagnostics.push(format!(
+                "Scope '{}' denied by rule '{}': {}",
+                effective_scope, rule.rule_version, denied_reason
+            ));
+            return build_rejected(
+                CandidateMappingDisposition::DeniedScope {
+                    requested_scope: effective_scope.clone(),
+                    reason: denied_reason,
+                },
+                diagnostics,
+                effective_scope,
+            );
+        }
+
+        // 7. Build bounded non-authoritative SelectionContext and preview draft ONLY.
+        let entity_kind = match event.event_kind {
+            ExternalEventKind::CiRun => SelectionEntityKind::CiRun,
+            _ => SelectionEntityKind::Intent,
+        };
+        let mut source_refs = vec![
+            event.external_uri.clone(),
+            format!("signal_event:{}", event.event_id),
+            format!("rule:{}", rule.rule_version),
+        ];
+        if let Some(ref rev) = event.source_revision {
+            source_refs.push(format!("rev:{rev}"));
+        }
+
+        let mut scope = SelectionScope::default().with_notes(format!(
+            "candidate preview only (rule={}, scope={}, created_work=false)",
+            rule.rule_version, effective_scope
+        ));
+        if effective_scope.contains('/') && !effective_scope.contains(':') {
+            scope = scope.with_paths(vec![effective_scope.clone()]);
+        }
+        scope.grants_authority = false;
+        scope.include_raw_source = false;
+
+        let mut task_context = SelectionContext::new(
+            format!("repo:{actual_repo_clean}"),
+            entity_kind,
+            event.external_uri.clone(),
+            event.title.clone(),
+            SelectionProvenance {
+                source: SourceType::Unknown(event.source.clone()),
+                transport: Some(format!("candidate_preview/{}", rule.rule_version)),
+                observed_at: event.observed_at.clone(),
+                authoritative: false,
+            },
+        )
+        .with_scope(scope)
+        .with_source_refs(source_refs);
+        if let Some(ref rev) = event.source_revision {
+            task_context = task_context.with_accepted_rev(rev.clone());
+        }
+        if let Some(ref br) = event.branch {
+            task_context = task_context.with_workspace_branch(br.clone());
+        }
+
+        let candidate_todo_draft = event
+            .to_intent_envelope()
+            .and_then(|env| env.to_decapod_todo_draft())
+            .ok()
+            .map(|mut draft| {
+                draft.scope = Some(effective_scope.clone());
+                draft
+            });
+
+        // Record successful observation in delivery ledger (pure metadata; no work created).
+        if let Some(led) = ledger {
+            led.deliveries_by_event_id.insert(
+                event.event_id.clone(),
+                DeliveryRecord {
+                    event_id: event.event_id.clone(),
+                    source: event.source.clone(),
+                    external_uri: event.external_uri.clone(),
+                    payload_sha256: effective_payload_sha.clone(),
+                    first_observed_at: event.observed_at.clone(),
+                    last_observed_at: event.observed_at.clone(),
+                    delivery_count: 1,
+                    sequence: event.sequence,
+                },
+            );
+            let should_advance_ts = led
+                .latest_observed_at_by_uri
+                .get(&event.external_uri)
+                .is_none_or(|prev| {
+                    match (
+                        parse_iso8601_unix_seconds(prev),
+                        parse_iso8601_unix_seconds(&event.observed_at),
+                    ) {
+                        (Some(p), Some(c)) => c >= p,
+                        _ => event.observed_at.as_str() >= prev.as_str(),
+                    }
+                });
+            if should_advance_ts {
+                led.latest_observed_at_by_uri
+                    .insert(event.external_uri.clone(), event.observed_at.clone());
+            }
+            if let Some(seq) = event.sequence {
+                let entry = led
+                    .latest_sequence_by_uri
+                    .entry(event.external_uri.clone())
+                    .or_insert(seq);
+                if seq > *entry {
+                    *entry = seq;
+                }
+            }
+        }
+
+        CandidateMappingPreview {
+            schema_version: CANDIDATE_MAPPING_PREVIEW_SCHEMA_V1.to_string(),
+            source: event.source.clone(),
+            event_id: event.event_id.clone(),
+            event_kind: event.event_kind.clone(),
+            payload_sha256: effective_payload_sha,
+            external_uri: event.external_uri.clone(),
+            actual_repo: actual_repo_clean,
+            event_repo: event_repo_clean,
+            source_revision: event.source_revision.clone(),
+            applicable_rule_version: rule.rule_version.clone(),
+            scope: effective_scope,
+            disposition: CandidateMappingDisposition::PreviewReady,
+            diagnostics,
+            task_context: Some(task_context),
+            candidate_todo_draft,
+            source_reported_status: event.source_reported_status.clone(),
+            observed_at: event.observed_at.clone(),
+            created_work: false,
+            modified_external_system: false,
+            grants_authority: false,
+            authority_basis: "none:external_signal_preview_only".to_string(),
+        }
+    }
+}
+
+fn repo_slugs_match(actual_repo: &str, event_repo: &str) -> bool {
+    let normalize = |raw: &str| {
+        raw.trim()
+            .trim_start_matches("repo:")
+            .trim_end_matches(".git")
+            .to_ascii_lowercase()
+    };
+    normalize(actual_repo) == normalize(event_repo)
+}
+
+fn check_scope_denied(scope: &str, rule: &CandidateMappingRule) -> Option<String> {
+    let trimmed = scope.trim();
+    if trimmed.is_empty() {
+        return Some("scope cannot be empty".to_string());
+    }
+    if trimmed.contains("..") || trimmed.starts_with('/') {
+        return Some(
+            "scope cannot contain parent traversal or absolute filesystem paths".to_string(),
+        );
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    for denied in &rule.denied_scopes {
+        let d_lower = denied.trim().to_ascii_lowercase();
+        if !d_lower.is_empty() && (lower == d_lower || lower.starts_with(&d_lower)) {
+            return Some(format!("matches denied scope prefix '{denied}'"));
+        }
+    }
+    if !rule.allowed_scopes.is_empty() {
+        let allowed = rule.allowed_scopes.iter().any(|prefix| {
+            let p_lower = prefix.trim().to_ascii_lowercase();
+            !p_lower.is_empty() && (lower == p_lower || lower.starts_with(&p_lower))
+        });
+        if !allowed {
+            return Some(format!(
+                "outside allowed scopes [{}]",
+                rule.allowed_scopes.join(", ")
+            ));
+        }
+    }
+    None
+}
+
+// ============================================================================
+// Status Mirroring Truthfulness (Source-Reported vs Verified Completion, #34)
+// ============================================================================
+
+/// Classification separating source-reported external status from independently
+/// verified Decapod completion (#34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MirrorOutcomeClassification {
+    SourceReportedSuccessOnly,
+    VerifiedDecapodCompletion,
+    VerifiedProgressTransition,
+    BlockedHumanEscalation,
+}
+
+/// Truthfulness assessment emitted before status mirroring so source-reported
+/// success can NEVER masquerade as verified completion or falsely advance work (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MirrorTruthAssessment {
+    pub classification: MirrorOutcomeClassification,
+    pub can_mirror_as_verified_completion: bool,
+    pub advances_work: bool,
+    pub requires_human_approval: bool,
+    pub detail: String,
+}
+
+impl VerifiedStatusTransition {
+    /// Constructs a `PrValidated` or `Merged` transition strictly from an
+    /// independently verified Decapod `IntentProjection` (`is_verified_delivery() == true`).
+    /// Fails closed whenever only source-reported success or unverified local claims exist (#34).
+    pub fn from_verified_projection(
+        projection: &IntentProjection,
+        todo_id: impl Into<String>,
+        merged: bool,
+        pr_url: Option<String>,
+    ) -> Result<Self, TicketIntakeError> {
+        if !projection.is_verified_delivery() {
+            return Err(TicketIntakeError::UnverifiedTransition(format!(
+                "projection '{}' is not independently verified delivery (operational_state={}, proof_state={}, pr_ready={})",
+                projection.intent_id,
+                projection.operational_state.as_str(),
+                projection.proof_state.as_str(),
+                projection.pr_ready,
+            )));
+        }
+        let receipt = projection.validation_receipt.as_ref().ok_or_else(|| {
+            TicketIntakeError::UnverifiedTransition(
+                "missing canonical Decapod validation_receipt".to_string(),
+            )
+        })?;
+        let branch = projection
+            .branch
+            .clone()
+            .filter(|b| !b.trim().is_empty())
+            .ok_or_else(|| {
+                TicketIntakeError::UnverifiedTransition(
+                    "verified projection missing workspace branch".to_string(),
+                )
+            })?;
+        let epoch = receipt
+            .observed_at
+            .clone()
+            .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
+        let transition = if merged {
+            Self::Merged {
+                todo_id: todo_id.into(),
+                commit_sha: receipt.candidate_sha.clone(),
+                branch,
+                tag: None,
+                validation_epoch: epoch,
+                receipt_id: receipt.receipt_id.clone(),
+                pr_url,
+            }
+        } else {
+            Self::PrValidated {
+                todo_id: todo_id.into(),
+                commit_sha: receipt.candidate_sha.clone(),
+                branch,
+                tag: None,
+                validation_epoch: epoch,
+                receipt_id: receipt.receipt_id.clone(),
+                pr_url,
+            }
+        };
+        transition.validate()?;
+        Ok(transition)
+    }
+}
+
+/// Evaluates whether an observed status may be mirrored as verified completion.
+/// Source-reported external success (e.g., CI green or issue closed) NEVER advances
+/// work without an independently verified Decapod `CanonicalValidationReceipt`,
+/// and routine authorized work NEVER requires mandatory human approval routing (#34).
+pub fn evaluate_mirror_truth(
+    projection: &IntentProjection,
+    source_reported_status: Option<&str>,
+    proposed_transition: Option<&VerifiedStatusTransition>,
+) -> MirrorTruthAssessment {
+    if let Some(transition) = proposed_transition {
+        match transition {
+            VerifiedStatusTransition::PrValidated { .. }
+            | VerifiedStatusTransition::Merged { .. } => {
+                if projection.is_verified_delivery() && transition.validate().is_ok() {
+                    return MirrorTruthAssessment {
+                        classification: MirrorOutcomeClassification::VerifiedDecapodCompletion,
+                        can_mirror_as_verified_completion: true,
+                        advances_work: true,
+                        requires_human_approval: false,
+                        detail: "Independently verified Decapod validation receipt matches current candidate; eligible for verified completion mirroring without mandatory approval routing".to_string(),
+                    };
+                }
+                return MirrorTruthAssessment {
+                    classification: MirrorOutcomeClassification::SourceReportedSuccessOnly,
+                    can_mirror_as_verified_completion: false,
+                    advances_work: false,
+                    requires_human_approval: false,
+                    detail: "Proposed completion mirror rejected: Decapod canonical verification receipt is absent, stale, or blocked".to_string(),
+                };
+            }
+            VerifiedStatusTransition::ClaimedByAgent { .. } => {
+                return MirrorTruthAssessment {
+                    classification: MirrorOutcomeClassification::VerifiedProgressTransition,
+                    can_mirror_as_verified_completion: false,
+                    advances_work: false,
+                    requires_human_approval: false,
+                    detail: "Authorized agent claim transition; distinct from verified completion and requires no mandatory human approval".to_string(),
+                };
+            }
+            VerifiedStatusTransition::BlockedHumanEscalation { reason_code, .. } => {
+                return MirrorTruthAssessment {
+                    classification: MirrorOutcomeClassification::BlockedHumanEscalation,
+                    can_mirror_as_verified_completion: false,
+                    advances_work: false,
+                    requires_human_approval: false,
+                    detail: format!(
+                        "Explicit external blocker / escalation ({reason_code}); does not advance work"
+                    ),
+                };
+            }
+        }
+    }
+
+    let reported = source_reported_status
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("unverified");
+    MirrorTruthAssessment {
+        classification: MirrorOutcomeClassification::SourceReportedSuccessOnly,
+        can_mirror_as_verified_completion: false,
+        advances_work: false,
+        requires_human_approval: false,
+        detail: format!(
+            "Source-reported status '{reported}' is distinct from Decapod-verified completion and cannot advance work"
+        ),
+    }
+}
+
+// ============================================================================
 // Pipeline Orchestrator (Safety Gate -> Idempotent Decapod Todo -> Mirror)
 // ============================================================================
+
+/// Distinguishes fresh authorized task creation, exact deduplication, distinct
+/// revision/retry attempts, and read-only previews (#34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntakeAttemptKind {
+    #[default]
+    FreshAuthorized,
+    DeduplicatedEquivalent,
+    DistinctRevisionAttempt,
+    PreviewOnly,
+}
+
+/// Serializable pipeline snapshot enabling deterministic replay after restart (#34).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntakePipelineSnapshot {
+    pub seen_external_uris: BTreeSet<String>,
+    pub seen_operation_ids: BTreeSet<String>,
+    #[serde(default)]
+    pub event_payload_hashes: BTreeMap<String, String>,
+    #[serde(default)]
+    pub attempt_counts_by_uri: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub latest_observed_at_by_uri: BTreeMap<String, String>,
+    #[serde(default)]
+    pub prompt_sha_by_uri: BTreeMap<String, String>,
+}
 
 /// Result of submitting a normalized `decapod.intent.intake.v1` envelope through
 /// `IntentIntakePipeline`.
@@ -2213,15 +3633,39 @@ pub struct IntakeSubmissionReceipt {
     pub deduplicated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authored_todo: Option<AuthoredDecapodTodo>,
+    #[serde(default = "default_attempt_one")]
+    pub attempt_number: u32,
+    #[serde(default)]
+    pub attempt_kind: IntakeAttemptKind,
+    #[serde(default)]
+    pub late_delivery: bool,
+    #[serde(default)]
+    pub readback_verified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readback_todo: Option<DecapodTodoRecord>,
+    /// Event text NEVER constitutes authorization.
+    #[serde(default)]
+    pub event_text_grants_authority: bool,
+    /// Routine authorized work requires zero mandatory human approval routing.
+    #[serde(default)]
+    pub requires_human_approval: bool,
+}
+
+fn default_attempt_one() -> u32 {
+    1
 }
 
 /// Coordinates prompt-safety evaluation, deterministic deduplication, Decapod todo
-/// authoring, and verified status mirroring across any `TicketIntakeAdapter`.
+/// authoring, readback verification, and verified status mirroring across any `TicketIntakeAdapter`.
 pub struct IntentIntakePipeline<'a> {
     safety_gate: &'a dyn PromptSafetyGate,
     decapod_bin: Option<PathBuf>,
     seen_external_uris: BTreeSet<String>,
     seen_operation_ids: BTreeSet<String>,
+    event_payload_hashes: BTreeMap<String, String>,
+    attempt_counts_by_uri: BTreeMap<String, u32>,
+    latest_observed_at_by_uri: BTreeMap<String, String>,
+    prompt_sha_by_uri: BTreeMap<String, String>,
 }
 
 impl<'a> IntentIntakePipeline<'a> {
@@ -2231,6 +3675,10 @@ impl<'a> IntentIntakePipeline<'a> {
             decapod_bin,
             seen_external_uris: BTreeSet::new(),
             seen_operation_ids: BTreeSet::new(),
+            event_payload_hashes: BTreeMap::new(),
+            attempt_counts_by_uri: BTreeMap::new(),
+            latest_observed_at_by_uri: BTreeMap::new(),
+            prompt_sha_by_uri: BTreeMap::new(),
         }
     }
 
@@ -2240,6 +3688,56 @@ impl<'a> IntentIntakePipeline<'a> {
 
     pub fn seed_existing_operation_id(&mut self, operation_id: impl Into<String>) {
         self.seen_operation_ids.insert(operation_id.into());
+    }
+
+    /// Exports deterministic pipeline deduplication/event state for restart replay (#34).
+    pub fn export_snapshot(&self) -> IntakePipelineSnapshot {
+        IntakePipelineSnapshot {
+            seen_external_uris: self.seen_external_uris.clone(),
+            seen_operation_ids: self.seen_operation_ids.clone(),
+            event_payload_hashes: self.event_payload_hashes.clone(),
+            attempt_counts_by_uri: self.attempt_counts_by_uri.clone(),
+            latest_observed_at_by_uri: self.latest_observed_at_by_uri.clone(),
+            prompt_sha_by_uri: self.prompt_sha_by_uri.clone(),
+        }
+    }
+
+    /// Restores deterministic pipeline state after a restart (#34).
+    pub fn restore_snapshot(&mut self, snapshot: IntakePipelineSnapshot) {
+        self.seen_external_uris.extend(snapshot.seen_external_uris);
+        self.seen_operation_ids.extend(snapshot.seen_operation_ids);
+        self.event_payload_hashes
+            .extend(snapshot.event_payload_hashes);
+        for (uri, count) in snapshot.attempt_counts_by_uri {
+            let entry = self.attempt_counts_by_uri.entry(uri).or_insert(0);
+            if count > *entry {
+                *entry = count;
+            }
+        }
+        self.latest_observed_at_by_uri
+            .extend(snapshot.latest_observed_at_by_uri);
+        self.prompt_sha_by_uri.extend(snapshot.prompt_sha_by_uri);
+    }
+
+    /// Hydrates existing authorized tasks directly from actual Decapod readback
+    /// (`decapod todo list --format json --headless`) so restarts deduplicate
+    /// against live repository truth without any shadow database (#34).
+    pub fn hydrate_from_decapod_readback(
+        &mut self,
+        repo_root: &Path,
+    ) -> Result<usize, TicketIntakeError> {
+        let list = list_decapod_todos(repo_root, self.decapod_bin.as_deref())
+            .map_err(TicketIntakeError::TodoAuthoring)?;
+        let mut hydrated = 0usize;
+        for item in list.items {
+            let r = item.reference.trim();
+            if !r.is_empty() {
+                self.seen_external_uris.insert(r.to_string());
+                self.attempt_counts_by_uri.entry(r.to_string()).or_insert(1);
+                hydrated += 1;
+            }
+        }
+        Ok(hydrated)
     }
 
     /// Runs fail-closed `decapod eval` safety gating, checks idempotent deduplication,
@@ -2286,6 +3784,11 @@ impl<'a> IntentIntakePipeline<'a> {
             || self.seen_operation_ids.contains(&operation_id);
 
         if deduplicated || dry_run {
+            let attempt_number = self
+                .attempt_counts_by_uri
+                .get(&envelope.external_intent_uri)
+                .copied()
+                .unwrap_or(1);
             return Ok(IntakeSubmissionReceipt {
                 schema_version: "amnion.intent_intake_receipt.v1".to_string(),
                 envelope,
@@ -2295,6 +3798,17 @@ impl<'a> IntentIntakePipeline<'a> {
                 dry_run,
                 deduplicated,
                 authored_todo: None,
+                attempt_number,
+                attempt_kind: if deduplicated {
+                    IntakeAttemptKind::DeduplicatedEquivalent
+                } else {
+                    IntakeAttemptKind::PreviewOnly
+                },
+                late_delivery: false,
+                readback_verified: false,
+                readback_todo: None,
+                event_text_grants_authority: false,
+                requires_human_approval: false,
             });
         }
 
@@ -2303,6 +3817,12 @@ impl<'a> IntentIntakePipeline<'a> {
         self.seen_external_uris
             .insert(envelope.external_intent_uri.clone());
         self.seen_operation_ids.insert(operation_id.clone());
+        self.attempt_counts_by_uri
+            .insert(envelope.external_intent_uri.clone(), 1);
+        self.prompt_sha_by_uri.insert(
+            envelope.external_intent_uri.clone(),
+            envelope.intent_prompt_sha256.clone(),
+        );
 
         Ok(IntakeSubmissionReceipt {
             schema_version: "amnion.intent_intake_receipt.v1".to_string(),
@@ -2313,6 +3833,269 @@ impl<'a> IntentIntakePipeline<'a> {
             dry_run: false,
             deduplicated: false,
             authored_todo: Some(authored),
+            attempt_number: 1,
+            attempt_kind: IntakeAttemptKind::FreshAuthorized,
+            late_delivery: false,
+            readback_verified: false,
+            readback_todo: None,
+            event_text_grants_authority: false,
+            requires_human_approval: false,
+        })
+    }
+
+    /// Authorized task authoring with actual Decapod readback verification (#34).
+    ///
+    /// - Rejects changed payloads reusing an existing `event_id` (`EventPayloadConflict`).
+    /// - Deduplicates equivalent requests (including after restart!) against live
+    ///   `decapod todo list` readback, surfacing the actual persisted `DecapodTodoRecord`.
+    /// - Clearly distinguishes explicitly authorized subsequent attempts for the same
+    ///   `external_intent_uri` when the intent prompt/revision materially changed under
+    ///   a fresh `event_id` (assigning a distinct revision-bound `--operation-id` and
+    ///   monotonic `attempt_number`).
+    /// - Never treats untrusted event text as authorization (`event_text_grants_authority = false`)
+    ///   and never adds mandatory human approval routing (`requires_human_approval = false`).
+    pub fn submit_authorized_with_readback(
+        &mut self,
+        repo_root: &Path,
+        mut envelope: CanonicalIntentEnvelope,
+        event_id: Option<&str>,
+        observed_at: Option<&str>,
+        dry_run: bool,
+    ) -> Result<IntakeSubmissionReceipt, TicketIntakeError> {
+        envelope.validate()?;
+
+        // 1. Detect changed payload under the same event_id fail-closed.
+        let clean_event_id = event_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(ref eid) = clean_event_id
+            && let Some(prev_sha) = self.event_payload_hashes.get(eid)
+            && prev_sha != &envelope.intent_prompt_sha256
+        {
+            return Err(TicketIntakeError::EventPayloadConflict {
+                event_id: eid.clone(),
+                previous_sha256: prev_sha.clone(),
+                current_sha256: envelope.intent_prompt_sha256.clone(),
+            });
+        }
+
+        // 2. Detect late delivery relative to previously accepted timestamp for this URI.
+        let late_delivery = observed_at
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|obs| {
+                let latest = self
+                    .latest_observed_at_by_uri
+                    .get(&envelope.external_intent_uri)?;
+                let obs_s = parse_iso8601_unix_seconds(obs)?;
+                let latest_s = parse_iso8601_unix_seconds(latest)?;
+                Some(obs_s < latest_s)
+            })
+            .unwrap_or(false);
+
+        // 3. Mandatory fail-closed `decapod eval` prompt safety evaluation.
+        let verdict = self
+            .safety_gate
+            .evaluate(repo_root, &envelope.safety_eval_payload());
+        envelope.prompt_safety_verdict = Some(verdict.clone());
+        match verdict {
+            PromptSafetyVerdict::Allow { .. } => {}
+            PromptSafetyVerdict::Block {
+                prompt_sha256,
+                findings,
+            } => {
+                return Err(TicketIntakeError::PromptSafetyBlocked {
+                    prompt_sha256,
+                    findings,
+                });
+            }
+            PromptSafetyVerdict::InvalidInput { reason }
+            | PromptSafetyVerdict::Unavailable { reason } => {
+                return Err(TicketIntakeError::PromptSafetyUnavailable { reason });
+            }
+        }
+
+        // 4. Perform live Decapod readback BEFORE authoring to detect equivalent persisted todos
+        //    across restarts or distinguish materially updated attempts.
+        let existing_list = list_decapod_todos(repo_root, self.decapod_bin.as_deref())
+            .map_err(TicketIntakeError::TodoAuthoring)?;
+        let matching_todos: Vec<DecapodTodoRecord> = existing_list
+            .items
+            .into_iter()
+            .filter(|item| item.reference.trim() == envelope.external_intent_uri.trim())
+            .collect();
+        let exact_readback_match = matching_todos.iter().find(|item| {
+            item.description.contains(&envelope.intent_prompt_sha256)
+                || (self
+                    .prompt_sha_by_uri
+                    .get(&envelope.external_intent_uri)
+                    .is_some_and(|sha| sha == &envelope.intent_prompt_sha256))
+                || (matching_todos.len() == 1
+                    && item.title.trim() == envelope.title.trim()
+                    && !self
+                        .prompt_sha_by_uri
+                        .contains_key(&envelope.external_intent_uri))
+        });
+
+        let base_operation_id = envelope.deterministic_operation_id();
+        let is_same_event_duplicate = clean_event_id
+            .as_ref()
+            .is_some_and(|eid| self.event_payload_hashes.contains_key(eid));
+        let is_equivalent_dedupe = exact_readback_match.is_some()
+            || is_same_event_duplicate
+            || (self.seen_operation_ids.contains(&base_operation_id)
+                && self
+                    .prompt_sha_by_uri
+                    .get(&envelope.external_intent_uri)
+                    .is_none_or(|sha| sha == &envelope.intent_prompt_sha256));
+
+        if is_equivalent_dedupe || late_delivery {
+            let todo_draft = envelope.to_decapod_todo_draft()?;
+            let decapod_args =
+                build_todo_add_args(&todo_draft).map_err(TicketIntakeError::TodoAuthoring)?;
+            let readback_todo = exact_readback_match
+                .cloned()
+                .or_else(|| matching_todos.last().cloned());
+            let readback_verified = readback_todo.is_some();
+            let attempt_number = self
+                .attempt_counts_by_uri
+                .get(&envelope.external_intent_uri)
+                .copied()
+                .unwrap_or_else(|| matching_todos.len().max(1) as u32);
+            if let Some(eid) = clean_event_id {
+                self.event_payload_hashes
+                    .entry(eid)
+                    .or_insert_with(|| envelope.intent_prompt_sha256.clone());
+            }
+            return Ok(IntakeSubmissionReceipt {
+                schema_version: "amnion.intent_intake_receipt.v1".to_string(),
+                envelope,
+                operation_id: base_operation_id,
+                todo_draft,
+                decapod_args,
+                dry_run,
+                deduplicated: true,
+                authored_todo: None,
+                attempt_number,
+                attempt_kind: IntakeAttemptKind::DeduplicatedEquivalent,
+                late_delivery,
+                readback_verified,
+                readback_todo,
+                event_text_grants_authority: false,
+                requires_human_approval: false,
+            });
+        }
+
+        // Distinguish a subsequent authorized attempt for the same URI when prompt/revision changed.
+        let prior_attempts = self
+            .attempt_counts_by_uri
+            .get(&envelope.external_intent_uri)
+            .copied()
+            .unwrap_or(matching_todos.len() as u32);
+        let attempt_number = prior_attempts.saturating_add(1);
+        let is_distinct_attempt = prior_attempts > 0;
+        let operation_id = if is_distinct_attempt {
+            let digest = sha256_hex(
+                format!(
+                    "decapod.intent.intake.v1|{}|{}|attempt={}|sha={}",
+                    envelope.provider.as_str(),
+                    envelope.dedupe_key.trim(),
+                    attempt_number,
+                    envelope.intent_prompt_sha256,
+                )
+                .as_bytes(),
+            );
+            format!("intake_a{attempt_number}_{}", &digest[..20])
+        } else {
+            base_operation_id
+        };
+
+        let mut todo_draft = envelope.to_decapod_todo_draft()?;
+        todo_draft.operation_id = Some(operation_id.clone());
+        if is_distinct_attempt {
+            let suffix = format!("\nAttempt: #{attempt_number} (distinct revision/request)");
+            let updated = match todo_draft.description.take() {
+                Some(existing) => {
+                    truncate_chars(&format!("{existing}{suffix}"), MAX_TODO_DESCRIPTION_LEN)
+                }
+                None => suffix.trim().to_string(),
+            };
+            todo_draft.description = Some(updated);
+        }
+        let decapod_args =
+            build_todo_add_args(&todo_draft).map_err(TicketIntakeError::TodoAuthoring)?;
+
+        if dry_run {
+            return Ok(IntakeSubmissionReceipt {
+                schema_version: "amnion.intent_intake_receipt.v1".to_string(),
+                envelope,
+                operation_id,
+                todo_draft,
+                decapod_args,
+                dry_run: true,
+                deduplicated: false,
+                authored_todo: None,
+                attempt_number,
+                attempt_kind: IntakeAttemptKind::PreviewOnly,
+                late_delivery: false,
+                readback_verified: false,
+                readback_todo: None,
+                event_text_grants_authority: false,
+                requires_human_approval: false,
+            });
+        }
+
+        let authored = author_decapod_todo(repo_root, &todo_draft, self.decapod_bin.as_deref())
+            .map_err(TicketIntakeError::TodoAuthoring)?;
+
+        // Perform post-write actual readback from Decapod.
+        let post_list = list_decapod_todos(repo_root, self.decapod_bin.as_deref())
+            .map_err(TicketIntakeError::TodoAuthoring)?;
+        let readback_todo = post_list
+            .items
+            .into_iter()
+            .find(|item| item.id == authored.id);
+        let readback_verified = readback_todo.is_some();
+
+        self.seen_external_uris
+            .insert(envelope.external_intent_uri.clone());
+        self.seen_operation_ids.insert(operation_id.clone());
+        self.attempt_counts_by_uri
+            .insert(envelope.external_intent_uri.clone(), attempt_number);
+        self.prompt_sha_by_uri.insert(
+            envelope.external_intent_uri.clone(),
+            envelope.intent_prompt_sha256.clone(),
+        );
+        if let Some(eid) = clean_event_id {
+            self.event_payload_hashes
+                .insert(eid, envelope.intent_prompt_sha256.clone());
+        }
+        if let Some(obs) = observed_at.map(str::trim).filter(|s| !s.is_empty()) {
+            self.latest_observed_at_by_uri
+                .insert(envelope.external_intent_uri.clone(), obs.to_string());
+        }
+
+        Ok(IntakeSubmissionReceipt {
+            schema_version: "amnion.intent_intake_receipt.v1".to_string(),
+            envelope,
+            operation_id,
+            todo_draft,
+            decapod_args,
+            dry_run: false,
+            deduplicated: false,
+            authored_todo: Some(authored),
+            attempt_number,
+            attempt_kind: if is_distinct_attempt {
+                IntakeAttemptKind::DistinctRevisionAttempt
+            } else {
+                IntakeAttemptKind::FreshAuthorized
+            },
+            late_delivery: false,
+            readback_verified,
+            readback_todo,
+            event_text_grants_authority: false,
+            requires_human_approval: false,
         })
     }
 }
