@@ -1642,6 +1642,110 @@ pub struct VisualFunctionalObservation {
     pub proves_correctness: bool,
 }
 
+/// Quiet attention indicator distinguishing uncommissioned external signals,
+/// accepted tasks, independently established effects, pending obligations, and
+/// external blockers without introducing mandatory human approval routing (#34).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuietAttentionSignal {
+    CandidateSignal,
+    AcceptedTask,
+    IndependentlyEstablishedEffect,
+    PendingObligation,
+    ExternalBlocker,
+}
+
+impl QuietAttentionSignal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CandidateSignal => "candidate_signal",
+            Self::AcceptedTask => "accepted_task",
+            Self::IndependentlyEstablishedEffect => "independently_established_effect",
+            Self::PendingObligation => "pending_obligation",
+            Self::ExternalBlocker => "external_blocker",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CandidateSignal => "Candidate signal (uncommissioned)",
+            Self::AcceptedTask => "Accepted task",
+            Self::IndependentlyEstablishedEffect => "Independently established effect",
+            Self::PendingObligation => "Pending obligation",
+            Self::ExternalBlocker => "External blocker",
+        }
+    }
+
+    /// Non-color textual cue for monochrome and screen-reader accessibility.
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::CandidateSignal => "[SIG:CAND]",
+            Self::AcceptedTask => "[TASK:ACC]",
+            Self::IndependentlyEstablishedEffect => "[EFF:EST]",
+            Self::PendingObligation => "[OBL:PEND]",
+            Self::ExternalBlocker => "[EXT:BLK]",
+        }
+    }
+}
+
+/// Concrete quiet-attention entry surfaced for an intent without fabricating
+/// authority or mandatory human approval gates (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuietAttentionIndicator {
+    pub signal: QuietAttentionSignal,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_ref: Option<String>,
+    pub authoritative: bool,
+}
+
+/// Projected record for an observed external candidate signal (issue or CI event)
+/// kept strictly distinct from accepted tasks and verified outcomes (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CandidateSignalRecord {
+    pub signal_id: String,
+    pub source: String,
+    pub event_kind: String,
+    pub external_uri: String,
+    pub repo_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
+    pub rule_version: String,
+    pub scope: String,
+    pub disposition: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_reported_status: Option<String>,
+    pub observed_at: String,
+    #[serde(default)]
+    pub delivery_count: usize,
+    #[serde(default)]
+    pub payload_conflict: bool,
+    /// Candidate signals NEVER grant authorization or advance work.
+    #[serde(default)]
+    pub grants_authority: bool,
+    #[serde(default)]
+    pub advances_work: bool,
+}
+
+/// Projected record of a source-reported external status (such as CI reporting green
+/// or an issue being marked done) kept strictly distinct from Decapod-verified
+/// completion so external claims can never falsely advance work (#34).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceReportedOutcome {
+    pub source: String,
+    pub event_id: String,
+    pub external_uri: String,
+    pub reported_status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    pub observed_at: String,
+    /// Source-reported status is NEVER verified completion and NEVER advances work.
+    #[serde(default)]
+    pub verified_completion: bool,
+    #[serde(default)]
+    pub advances_work: bool,
+}
+
 /// Intent-scoped evidence-first completion summary derived purely from
 /// reconciled facts (#19). Never fabricates scores, percentages, or green verdicts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

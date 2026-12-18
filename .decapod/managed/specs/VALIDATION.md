@@ -19,6 +19,7 @@
 - `tests/fleet_portfolio_28.rs` verifies JSON/TOML `decapod.federation.group.v1` parsing (`atomic_global_snapshot = false`, non-spoofing `CrossRepoReceiptRef`), read-only `--scan` repo discovery, anti-flattening `FleetDispute` triage preserving conflicting receipts/abstentions/unresolved owners, bounded `<= 256 KiB` zero-transcript `HandoffEnvelopeV2` generation/validation, `[MODE:GOV]`-gated scoped delivery approval routing (blocking `ObserveOnly`, expired, mismatched, and unverified commits), per-repo confirmed todo fan-out with independent `ActionReceiptAck` records, and monochrome Portfolio Inbox rendering.
 - `tests/pr_review_workbench_29.rs` verifies live `observe.pr_manifest` + `inquisition.impact` + `inquisition.simulate` + `RepoScorecardV1` synthesis, deterministic `PreMergeSimulationDrawer` precondition checks (`CounterfactualEstimate`, `authoritative = false`, `grants_current_readiness = false`, explicit `Unobserved`/`Unavailable` offline handling), `[MODE:GOV]` receipt-backed review dispositions routing targeted counterexamples to Decapod todos, and monochrome Tab `8` / Simulation Drawer toggling.
 - `tests/warroom_scorecard_30.rs` verifies Incident War-Room timeline/lineage/hypothesis correlation, secret-redacted live postmortem capture and handoff into `PostmortemHardeningPlan`, `[MODE:GOV]` + `ObserveOnly` fail-closed rollback `ActionAdmissionDecision` confirmation, zero-false-positive `decapod.scorecard.v1` denominator normalization (`unobserved (0/0)`, zero synthetic `%`), strict minimum-tier `GroupScorecardRollup` ceilings, and monochrome/narrow Tab `9` + Tab `0` rendering.
+- `tests/intent_intake_conformance_34.rs` verifies read-only versioned candidate mapping previews (`decapod.intent.candidate_preview.v1`) for external issue and CI events (`created_work = false`, `modified_external_system = false`, `grants_authority = false`), explicit repo mismatch, unavailable input, unknown/outdated rule, denied scope, duplicate/late deliveries, replay after restart, changed payload under same `event_id`, live `decapod todo list` readback deduplication and attempt distinction, non-authorizing event text, all five `QuietAttentionSignal` indicators in monochrome/narrow TUI and `AttentionInbox`, source-reported success vs independently verified Decapod completion separation without mandatory human approval routing, and `amnion --json intake preview` CLI output.
 
 ## Evidence Artifacts
 - Governed plan, falsifiable claims, checkpoints, and proof references live in `.decapod/governance.json` and `.decapod/managed/.manifest.json`.
@@ -38,14 +39,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (1): `.github/workflows/decapod-validate.yml`
-- Integration test targets (14): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/observation_publication_19.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/sdlc_postmortem_todos_27.rs`, `tests/session_native_autonomy.rs`, `tests/ticket_intake_31.rs`, `tests/warroom_scorecard_30.rs`
+- Integration test targets (15): `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/observation_publication_19.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/sdlc_postmortem_todos_27.rs`, `tests/session_native_autonomy.rs`, `tests/ticket_intake_31.rs`, `tests/warroom_scorecard_30.rs`
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (14 files)
+- Repository signal fingerprint: `ca3b98cd4beffbe9f4cc9b42fb7aa9259a650b45b461fd8a03ba08f184a102ed`
+- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (16 files), `tests/` (15 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

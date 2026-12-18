@@ -17,9 +17,10 @@ use amnion::fleet::{
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
 use amnion::projection::{AttentionInbox, InquisitionProjection, IntentProjection, Reducer};
 use amnion::ticket_intake::{
-    CanonicalIntentEnvelope, DecapodEvalSafetyGate, IntentIntakePipeline, IntentSyncPolicy,
-    ManualIntentAdapter, MirrorOptions, TicketAdapterConfig, TicketProviderKind,
-    VerifiedStatusTransition, adapter_for_provider,
+    CandidateMappingPreviewer, CanonicalIntentEnvelope, DecapodEvalSafetyGate, ExternalEventKind,
+    ExternalSignalEvent, IntentIntakePipeline, IntentSyncPolicy, ManualIntentAdapter,
+    MirrorOptions, TicketAdapterConfig, TicketProviderKind, VerifiedStatusTransition,
+    adapter_for_provider,
 };
 use amnion::warroom::{
     GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, demo_group_scorecard,
@@ -234,6 +235,44 @@ enum TodoCommand {
 
 #[derive(Debug, Subcommand)]
 enum IntakeCommand {
+    /// Preview a versioned candidate mapping from an external issue or CI event without creating work or mutating external systems (#34)
+    Preview {
+        /// External source or ticket provider (github_issues, github_actions, jira, linear, gitlab_issues, shortcut, ci_webhook, manual)
+        #[arg(long)]
+        provider: String,
+
+        /// Path to a redacted external issue or CI JSON payload
+        #[arg(long)]
+        file: PathBuf,
+
+        /// Actual repository slug (`owner/repo`) expected by this workspace
+        #[arg(long)]
+        actual_repo: String,
+
+        /// Versioned candidate mapping rule identifier (e.g. intake.rule.v1)
+        #[arg(long, default_value = "intake.rule.v1")]
+        rule_version: String,
+
+        /// Optional synthetic event delivery identifier
+        #[arg(long)]
+        event_id: Option<String>,
+
+        /// Optional external event kind (issue, ci_run, pull_request)
+        #[arg(long, default_value = "issue")]
+        event_kind: String,
+
+        /// Optional source revision (Git commit SHA) override
+        #[arg(long)]
+        source_revision: Option<String>,
+
+        /// Optional requested task scope
+        #[arg(long)]
+        scope: Option<String>,
+
+        /// Optional repository/project slug hint when omitted from raw payload
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Normalize an external ticket JSON payload or direct prompt into `decapod.intent.intake.v1`
     Normalize {
         /// Ticket provider (github, jira, linear, gitlab, shortcut, manual)
@@ -934,6 +973,138 @@ fn run_intake_command(
     action: &IntakeCommand,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match action {
+        IntakeCommand::Preview {
+            provider,
+            file,
+            actual_repo,
+            rule_version,
+            event_id,
+            event_kind,
+            source_revision,
+            scope,
+            project,
+        } => {
+            let raw_text = fs::read_to_string(file)?;
+            let raw_val: Value = serde_json::from_str(&raw_text)?;
+            let observed_at = raw_val
+                .get("observed_at")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(now_iso8601);
+            let resolved_event_id = event_id
+                .clone()
+                .or_else(|| {
+                    raw_val
+                        .get("event_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "evt-preview-1".to_string());
+            let kind = ExternalEventKind::parse(event_kind);
+            let mut signal = if let Some(prov) = TicketProviderKind::parse(provider) {
+                let mut cfg = TicketAdapterConfig::default();
+                if let Some(p) = project {
+                    cfg = cfg.with_project_or_repo(p);
+                }
+                let adapter = adapter_for_provider(prov, cfg);
+                let env = adapter.normalize_payload(&raw_val)?;
+                let event_repo = raw_val
+                    .pointer("/repository/full_name")
+                    .or_else(|| raw_val.pointer("/project/path_with_namespace"))
+                    .or_else(|| raw_val.get("repo"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| project.clone())
+                    .unwrap_or_default();
+                let mut ev = ExternalSignalEvent::from_intent_envelope(
+                    resolved_event_id,
+                    event_repo,
+                    rule_version,
+                    observed_at,
+                    &env,
+                );
+                ev.event_kind = kind;
+                ev.recompute_payload_sha256();
+                ev
+            } else {
+                let event_repo = raw_val
+                    .get("repo")
+                    .or_else(|| raw_val.pointer("/repository/full_name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let external_uri = raw_val
+                    .get("external_uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let title = raw_val
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let body = raw_val
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                ExternalSignalEvent::new(
+                    provider,
+                    resolved_event_id,
+                    kind,
+                    event_repo,
+                    rule_version,
+                    external_uri,
+                    title,
+                    body,
+                    observed_at,
+                )
+            };
+            if let Some(rev) = source_revision.clone().or_else(|| {
+                raw_val
+                    .get("source_revision")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            }) {
+                signal = signal.with_source_revision(rev);
+            }
+            if let Some(sc) = scope.clone().or_else(|| {
+                raw_val
+                    .get("requested_scope")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            }) {
+                signal = signal.with_requested_scope(sc);
+            }
+            if let Some(reported) = raw_val
+                .get("source_reported_status")
+                .and_then(Value::as_str)
+            {
+                signal = signal.with_source_reported_status(reported);
+            }
+            let previewer = CandidateMappingPreviewer::default();
+            let preview = previewer.preview(actual_repo, &signal);
+            if cli.json {
+                println!("{}", serde_json::to_string_pretty(&preview)?);
+            } else {
+                println!(
+                    "Candidate Mapping Preview [{}]: {} (actual_repo={} event_repo={} rule={} scope={})",
+                    preview.disposition.as_str(),
+                    preview.external_uri,
+                    preview.actual_repo,
+                    preview.event_repo,
+                    preview.applicable_rule_version,
+                    preview.scope,
+                );
+                println!(
+                    "created_work={} modified_external_system={} grants_authority={}",
+                    preview.created_work,
+                    preview.modified_external_system,
+                    preview.grants_authority,
+                );
+            }
+            Ok(())
+        }
         IntakeCommand::Normalize {
             provider,
             file,

@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "956124b2b8d298517bfcfd242963adb48bfd8d01",
+    "accepted_commit": "5e424de624238a09dc16ec3dd2efd84d13c703c7",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -14,77 +14,40 @@
     }
   },
   "change": {
-    "id": "change_01M9XMDWH4N2QGXSM6NR3V91KW",
-    "base_commit": "956124b2b8d298517bfcfd242963adb48bfd8d01",
+    "id": "change_01MA402FFBD3EYK877VZQZ7N1M",
+    "base_commit": "5e424de624238a09dc16ec3dd2efd84d13c703c7",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-19-live-supervisory-verification": {
-      "statement": "Amnion consumes live Decapod 0.193.0 observe.supervisory (#2053/#2054) material decisions, assumption deltas, autonomous progress, and actionable human dependencies without creating routine approval inboxes, and preserves all #19 assessment identity replay isolation, canonical supersession, silent abstention visibility, and observation publication invariants.",
-      "falsifier": "Any test in tests/evidence_completion_19.rs or tests/observation_publication_19.rs fails, live observe.supervisory output fails to parse or manufactures approval inbox items, or assessment replay leaks receipts across subjects/criteria.",
+    "claim-amnion-34-intake-conformance": {
+      "statement": "Versioned candidate mapping previews external issue and CI events to task context without creating work or mutating external systems, enforces duplicate/late/restart/outdated-rule/payload-conflict/wrong-repo and readback-deduplicated authoring semantics, never treats event text as authorization, distinguishes candidate signal, accepted task, independently established effect, pending obligation, and external blocker in quiet attention, and distinguishes source-reported success from verified completion without mandatory human approval routing.",
+      "falsifier": "Any test in tests/intent_intake_conformance_34.rs fails, a candidate mapping preview creates work or modifies an external system, event text grants authorization, source-reported success advances completion without canonical Decapod verification, or decapod validate fails.",
       "status": "supported",
       "proof_refs": [
-        "tests/evidence_completion_19.rs",
-        "tests/observation_publication_19.rs"
+        "tests/intent_intake_conformance_34.rs"
       ]
     },
-    "claim-amnion-28-fleet-inbox-handoff-approvals": {
-      "statement": "Amnion aggregates multi-repo group manifests (decapod.federation.group.v1) and --scan directories read-only with atomic_global_snapshot=false, enforces anti-flattening FleetDispute triage preserving conflicting receipts/abstentions/unresolved owners, validates zero-transcript decapod.handoff-envelope.v2 packets (<=256 KiB, grants_readiness=false), and gates scoped delivery approvals and per-repo todo fan-out with independent ActionReceiptAck strictly behind [MODE:GOV] without bypassing decapod validate.",
-      "falsifier": "Any test in tests/fleet_portfolio_28.rs fails, a dispute flattens conflicting receipts or abstentions into silent pass, a raw transcript or secret leaks into HandoffEnvelopeV2, ObserveOnly or unverified commit admits approval, or a repo fan-out collapses independent per-repo receipts.",
-      "status": "supported",
+    "claim-amnion-35-thread-interruption-conformance": {
+      "statement": "Independent-sender thread interaction preserves sender, source, and thread identity across reply/relay/alias, keeps unverified notifications distinct from authorized intent, never grants authority from alias/mention/room membership/correlation alone, coalesces harmless repeated notifications within bounded limits without starvation, isolates independent task scope and targeted authenticated interruptions, reconciles duplicate/reordered/delayed/cancelled/stale-source events with stable input identity and explicit supersession without raw transcript broadcast or fabricated completion, and preserves accessibility across local and supported remote input paths.",
+      "falsifier": "Any test in tests/thread_interaction_conformance_35.rs fails, an alias/mention/room/correlation grants authority, an urgent intent change interrupts an unrelated thread, unbounded suppression causes starvation, raw transcript data is broadcast, or decapod validate fails.",
+      "status": "open",
       "proof_refs": [
-        "tests/fleet_portfolio_28.rs"
-      ]
-    },
-    "claim-amnion-29-pr-review-workbench-simulator": {
-      "statement": "Amnion delivers an interactive Agent-PR Review Workbench (Tab 8) and Pre-Merge Simulation Drawer combining observe.pr_manifest, inquisition.impact, inquisition.simulate, and scorecard data with deterministic precondition evaluation (mergeability, conflict risk, invariant preservation, proof freshness), explicit unobserved/unavailable disclosures, grants_current_readiness=false on simulation, and receipt-backed review dispositions gated behind [MODE:GOV].",
-      "falsifier": "Any test in tests/pr_review_workbench_29.rs fails, simulation claims grants_current_readiness=true or hides offline/missing capabilities as passing, or review disposition bypasses [MODE:GOV] or fabricates validation authority.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/pr_review_workbench_29.rs"
-      ]
-    },
-    "claim-amnion-30-warroom-maturity-scorecard": {
-      "statement": "Amnion delivers a monochrome-safe Terminal Incident War-Room (Tab 9) correlating live timeline, blast-radius, competing hypotheses, commit-anchored deployment/rollback lineage, governed rollback ActionAdmissionDecision confirmation, and closed-loop postmortem handoff into PostmortemHardeningPlan, plus an Engineering Maturity Scorecard Monitor (Tab 0, decapod.scorecard.v1) across single repos and repo groups preserving exact pass/total denominators with zero synthetic percentages when denominators are zero or unobserved.",
-      "falsifier": "Any test in tests/warroom_scorecard_30.rs fails, an unobserved or zero-denominator dimension produces a synthetic percentage or promotes scorecard tier, rollback bypasses ObserveOnly/MODE:GOV checks, or monochrome/narrow rendering panics.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/warroom_scorecard_30.rs"
+        "tests/thread_interaction_conformance_35.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "ckpt-wave2-01",
-      "summary": "Deliver Amnion Wave 2: multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs & scoped delivery approvals (#28); Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29); Terminal Incident War-Room & Engineering Maturity Scorecard (#30); live Decapod 0.193.0 observe.supervisory enrichment & verification (#19); plus living specs and 119 passing tests.",
-      "input_digest": "sha256:395b367869ec838b1589332c710f6e7fd5282e9880901964d152c725423f2f10",
+      "id": "ckpt-34-intake-conformance",
+      "summary": "Deliver #34 candidate mapping preview, external signal vs authorized work/verified outcome conformance, and living specs",
+      "input_digest": "sha256:eed6644aa8b3a32b05be4f5a34d0756a676af369ea5114ff84b0f7dde8db1db5",
       "proof_refs": [
-        "tests/evidence_completion_19.rs",
-        "tests/fleet_portfolio_28.rs",
-        "tests/pr_review_workbench_29.rs",
-        "tests/warroom_scorecard_30.rs"
-      ]
-    },
-    {
-      "id": "ckpt-wave2-02",
-      "summary": "Assemble synthetic redaction test tokens dynamically to avoid static credential-pattern false positive in decapod validate snapshot check.",
-      "input_digest": "sha256:3bb1dbb1d80bd723138ab57df7ef6b63fa9a6cffc9e491be462cba0775ecbf5e",
-      "proof_refs": [
-        "tests/fleet_portfolio_28.rs",
-        "tests/warroom_scorecard_30.rs"
-      ]
-    },
-    {
-      "id": "ckpt-wave2-03",
-      "summary": "Resolve git binary path and add read-only .git/HEAD fallback so repo-group discovery and tests pass deterministically under hermetic PATH.",
-      "input_digest": "sha256:e40c83dd9d084c1a2f9a71d92bdd68525f1f8d15d7ecad1f9333d7e003440a14",
-      "proof_refs": [
-        "tests/fleet_portfolio_28.rs"
+        "tests/intent_intake_conformance_34.rs"
       ]
     }
   ],
   "intents": {
-    "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW": {
+    "intent:change_01MA402FFBD3EYK877VZQZ7N1M": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -94,14 +57,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+      "id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Wave 2: Portfolio Inbox (#28), PR Review Workbench (#29), Incident War-Room & Scorecard (#30), and #19 verification\n\nDeliver Amnion Wave 2: multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs, scoped delivery approval routing (#28); interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29); Terminal Incident War-Room & Maturity Scorecard Monitor (#30); and verify/harden #19 against Decapod v0.193.0.",
-      "refined_intent": "Wave 2: Portfolio Inbox (#28), PR Review Workbench (#29), Incident War-Room & Scorecard (#30), and #19 verification\n\nDeliver Amnion Wave 2: multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs, scoped delivery approval routing (#28); interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29); Terminal Incident War-Room & Maturity Scorecard Monitor (#30); and verify/harden #19 against Decapod v0.193.0.",
+      "raw_intent": "Deliver intent intake/conformance (#34) and independent-sender thread/interruption conformance (#35)\n\nImplement versioned candidate mapping preview, external signal vs authorized work/verified outcome conformance (#34) and independent-sender thread scope/coalescing/interruption/reconciliation conformance (#35) in a history-preserving stacked PR.",
+      "refined_intent": "Deliver intent intake/conformance (#34) and independent-sender thread/interruption conformance (#35)\n\nImplement versioned candidate mapping preview, external signal vs authorized work/verified outcome conformance (#34) and independent-sender thread scope/coalescing/interruption/reconciliation conformance (#35) in a history-preserving stacked PR.",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -114,66 +77,27 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Wave 2: Portfolio Inbox (#28), PR Review Workbench (#29), Incident War-Room & Scorecard (#30), and #19 verification\n\nDeliver Amnion Wave 2: multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs, scoped delivery approval routing (#28); interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29); Terminal Incident War-Room & Maturity Scorecard Monitor (#30); and verify/harden #19 against Decapod v0.193.0.",
+      "intent": "Deliver intent intake/conformance (#34) and independent-sender thread/interruption conformance (#35)\n\nImplement versioned candidate mapping preview, external signal vs authorized work/verified outcome conformance (#34) and independent-sender thread scope/coalescing/interruption/reconciliation conformance (#35) in a history-preserving stacked PR.",
       "phases": [],
       "proof_hooks": [
-        "decapod validate",
-        "cargo fmt --check",
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo test"
+        "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Verified architecture spec matches final hermetic-PATH Wave 2 candidate",
-          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
-          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
-          "spec_material_hash": "130015fb27dd52e8cdb595b20cee65bd643468e09f3f21ea7a4ad975c1ac0807"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Verified interfaces spec matches final hermetic-PATH Wave 2 candidate",
-          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
-          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
-          "spec_material_hash": "5573e2690d1fab2e8097ab945c57392289dd77d3b7c1040bbccd2d08000a9efe"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Verified operations spec matches final hermetic-PATH Wave 2 candidate",
-          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
-          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
-          "spec_material_hash": "37dc5ca1914f0f2f74c2a172b5b2068d4426cebe6d6ebb3f955ffe6f571b5819"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Verified security spec matches final hermetic-PATH Wave 2 candidate",
-          "reviewed_code_fingerprint": "8b46f3fb3ab658e8d5dd4e43a1eb04d4159708e8f3c06e8922b7abe3f86c4f30",
-          "reviewed_diff_fingerprint": "3baa3afc979d10488f9e3be41957500422ff3bdf4e75e25634e29ded7a5c7aa4",
-          "spec_material_hash": "eddd7b975b73e0926bc370f2e3ccbaec1c6ee76b02fcbac8372c2b88edb6010b"
-        }
-      ],
       "state": "APPROVED",
-      "stop_conditions": [
-        "Any public-repo confidentiality leak, unverified authority fabrication, synthetic zero-denominator scorecard %, or failing validation gate stops publication."
-      ],
-      "title": "Wave 2: Portfolio Inbox (#28), PR Review Workbench (#29), Incident War-Room & Scorecard (#30), and #19 verification",
+      "stop_conditions": [],
+      "title": "Deliver intent intake/conformance (#34) and independent-sender thread/interruption conformance (#35)",
       "todo_ids": [
-        "cicd_01m9xmcg8728fs43"
+        "code_01ma3zx9v6cpmnd7"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797367040Z"
+      "updated_at": "1797578272Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:9a53f4a19922105dfeae651ca03172acce5e55741b563c36a7ff7ed5b3037456",
+      "artifact_hash": "sha256:6d971e405b8f5d8fc708c9e096eb94a916ec4a8cd6edab8720b012a52a5ccac7",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -184,36 +108,36 @@
           "status": "passed"
         },
         {
-          "name": "cargo-test",
+          "name": "intent_intake_conformance_34",
           "status": "passed"
         }
       ],
-      "current_phase": "intent",
+      "current_phase": "implement-34",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01M9XMDWNNPTMNHTAFBESP1HW3",
+            "detail": "trajectory:branch_01MA402FQJJ1SERP9FV163YW6V",
             "event_id": "event:4",
-            "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           },
           {
-            "detail": "trajectory:branch_01M9XMDWNNPTMNHTAFBESP1HW3",
+            "detail": "trajectory:branch_01MA402FQJJ1SERP9FV163YW6V",
             "event_id": "event:5",
-            "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "kind": "trajectory_step_recorded",
             "sequence": 5
           }
@@ -222,24 +146,27 @@
         "next_sequence": 5,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01M9XMDWNNPTMNHTAFBESP1HW3": {
+          "branch_01MA402FQJJ1SERP9FV163YW6V": {
             "evidence_only": true,
-            "id": "branch_01M9XMDWNNPTMNHTAFBESP1HW3",
-            "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+            "id": "branch_01MA402FQJJ1SERP9FV163YW6V",
+            "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
             "steps": [
               {
-                "action": "trajectory.record",
+                "action": "design",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/lib.rs",
-                  "src/main.rs",
+                  "src/ticket_intake.rs",
+                  "src/decapod_todo.rs",
+                  "src/events.rs",
+                  "src/projection.rs",
+                  "src/actions.rs",
                   "src/app.rs",
                   "src/ui.rs",
-                  "src/actions.rs",
-                  "src/decapod_enrichment.rs",
-                  "src/decapod_todo.rs",
-                  "tests/evidence_completion_19.rs",
-                  "tests/observation_publication_19.rs"
+                  "src/main.rs",
+                  "tests/ticket_intake_31.rs",
+                  "tests/contextual_interaction.rs",
+                  "tests/session_native_autonomy.rs",
+                  "tests/evidence_completion_19.rs"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -249,31 +176,28 @@
                 "validation_findings": []
               },
               {
-                "action": "trajectory.record",
+                "action": "implement-34",
                 "custody_event_id": "event:5",
                 "observations": [
-                  "src/fleet.rs",
-                  "src/workbench.rs",
-                  "src/warroom.rs",
-                  "src/actions.rs",
-                  "src/app.rs",
+                  "src/events.rs",
+                  "src/ticket_intake.rs",
+                  "src/projection.rs",
                   "src/ui.rs",
                   "src/main.rs",
                   "src/lib.rs",
-                  "src/projection.rs",
-                  "src/decapod_enrichment.rs",
-                  "README.md",
-                  "tests/fleet_portfolio_28.rs",
-                  "tests/pr_review_workbench_29.rs",
-                  "tests/warroom_scorecard_30.rs",
-                  "tests/evidence_completion_19.rs",
-                  "119/119 Rust unit & integration tests passing with zero clippy warnings",
-                  "Verified live Decapod 0.193.0 observe.pr_manifest, observe.specs, observe.validation_plan, and observe.supervisory integration"
+                  "tests/intent_intake_conformance_34.rs",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  "tests/intent_intake_conformance_34.rs: 5/5 passed; regression suites ticket_intake_31, session_native_autonomy, contextual_interaction green; clippy -D warnings clean"
                 ],
                 "proof_refs": [
                   "cargo-fmt",
                   "cargo-clippy",
-                  "cargo-test"
+                  "intent_intake_conformance_34"
                 ],
                 "scope": [
                   "root"
@@ -288,37 +212,37 @@
       "declared_commands": [],
       "destination": "pull request",
       "evidence": [
-        "119/119 Rust unit & integration tests passing with zero clippy warnings",
-        "Verified live Decapod 0.193.0 observe.pr_manifest, observe.specs, observe.validation_plan, and observe.supervisory integration"
+        "tests/intent_intake_conformance_34.rs: 5/5 passed; regression suites ticket_intake_31, session_native_autonomy, contextual_interaction green; clippy -D warnings clean"
       ],
       "inspected_files": [
         "src/actions.rs",
         "src/app.rs",
-        "src/decapod_enrichment.rs",
         "src/decapod_todo.rs",
-        "src/lib.rs",
+        "src/events.rs",
         "src/main.rs",
+        "src/projection.rs",
+        "src/ticket_intake.rs",
         "src/ui.rs",
+        "tests/contextual_interaction.rs",
         "tests/evidence_completion_19.rs",
-        "tests/observation_publication_19.rs"
+        "tests/session_native_autonomy.rs",
+        "tests/ticket_intake_31.rs"
       ],
-      "intent_id": "intent:change_01M9XMDWH4N2QGXSM6NR3V91KW",
+      "intent_id": "intent:change_01MA402FFBD3EYK877VZQZ7N1M",
       "modified_files": [
-        "README.md",
-        "src/actions.rs",
-        "src/app.rs",
-        "src/decapod_enrichment.rs",
-        "src/fleet.rs",
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/SECURITY.md",
+        ".decapod/managed/specs/SEMANTICS.md",
+        ".decapod/managed/specs/VALIDATION.md",
+        "src/events.rs",
         "src/lib.rs",
         "src/main.rs",
         "src/projection.rs",
+        "src/ticket_intake.rs",
         "src/ui.rs",
-        "src/warroom.rs",
-        "src/workbench.rs",
-        "tests/evidence_completion_19.rs",
-        "tests/fleet_portfolio_28.rs",
-        "tests/pr_review_workbench_29.rs",
-        "tests/warroom_scorecard_30.rs"
+        "tests/intent_intake_conformance_34.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -326,10 +250,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01M9XMDWNNPTMNHTAFBESP1HW3",
+      "run_id": "branch_01MA402FQJJ1SERP9FV163YW6V",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "cicd_01m9xmcg8728fs43",
+      "task_id": "code_01ma3zx9v6cpmnd7",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

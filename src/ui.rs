@@ -736,6 +736,47 @@ fn build_summary_tab(
         completion.proof_applicability.text_badge(),
         completion.proof_applicability.as_str(),
     )));
+    let quiet_signals = projection.quiet_attention_signals();
+    if !quiet_signals.is_empty() {
+        let mut seen_badges = Vec::new();
+        for ind in &quiet_signals {
+            let badge = ind.signal.text_badge();
+            if !seen_badges.contains(&badge) {
+                seen_badges.push(badge);
+            }
+        }
+        lines.push(Line::from(format!(
+            "Quiet Signals: {}",
+            seen_badges.join(" ")
+        )));
+        if app.verbosity != Verbosity::Quiet || app.detail_open {
+            for ind in quiet_signals.iter().take(8) {
+                lines.push(Line::from(format!(
+                    "  {} {}: {}",
+                    ind.signal.text_badge(),
+                    ind.signal.label(),
+                    sanitize(&ind.summary),
+                )));
+            }
+        }
+    }
+    if (app.verbosity != Verbosity::Quiet || app.detail_open)
+        && !projection.source_reported_outcomes.is_empty()
+    {
+        lines.push(Line::from(
+            "Source-Reported Statuses (observational only; distinct from verified completion):",
+        ));
+        for rep in projection.source_reported_outcomes.iter().take(6) {
+            lines.push(Line::from(format!(
+                "  ~ [{}] {} reported={} (verified_completion={}, advances_work={})",
+                sanitize(&rep.source),
+                sanitize(&rep.external_uri),
+                sanitize(&rep.reported_status),
+                rep.verified_completion,
+                rep.advances_work,
+            )));
+        }
+    }
     if let Some(ref next) = completion.next_action {
         lines.push(Line::from(format!("Next Action: {}", sanitize(next))));
     }
