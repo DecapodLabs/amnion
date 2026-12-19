@@ -171,7 +171,7 @@ rustc = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rus
 
 [proof.required_profile]
 id = "repo.pr-readiness.v1"
-reviewed_sources_digest = "sha256:440c322b8c058be45ec1eae26e3282c423a332751c582f117e34eec7a922eb6f"
+reviewed_sources_digest = "sha256:4fee6023a116801db5085b01726539d92c9883ad321ff9d3273cb296367248ac"
 
 [repo]
 architecture_direction = "cli"

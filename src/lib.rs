@@ -75,11 +75,14 @@ pub use fleet::{
 };
 pub use orchestration::{
     AgentRoutingConfig, AvailableHarness, BudgetSteeringAction, CANONICAL_HARNESS_IDS,
-    CanonicalHarness, ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
-    ORCHESTRATION_ENVELOPE_SCHEMA_V1, OrchestrationEnvelope, OrchestrationError,
-    OrchestratorPolicy, PromptSource, QuotaPressure, RecentIntentRef, RouteSource,
-    StashedLifecycleTray, UsageBudgetPosture, canonical_available_harnesses, is_canonical_harness,
-    load_repo_agent_routing, parse_agent_routing_from_toml,
+    CanonicalHarness, ConciseLifecycleState, ConversationContextSession, FocusPosture,
+    HarnessRoute, InteractionMode, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard, LiveSpatialContext,
+    MAX_SPATIAL_LABEL_LEN, MAX_SPATIAL_REFS, ORCHESTRATION_ENVELOPE_SCHEMA_V1,
+    OrchestrationEnvelope, OrchestrationError, OrchestratorPolicy, PromptSource, QuotaPressure,
+    RecentIntentRef, RouteSource, SPATIAL_CONTEXT_SCHEMA_V1, SpatialContextRef,
+    SpatialContextSnapshot, SpatialScale, StashedLifecycleTray, SubmittedWorkRecord,
+    UsageBudgetPosture, WorkBlockReason, WorkDeliveryState, canonical_available_harnesses,
+    is_canonical_harness, load_repo_agent_routing, parse_agent_routing_from_toml,
 };
 pub use pincher_adapter::{
     InitRepoRequest, InitRepoResponse, ModelCatalogEntry, ModelCatalogResponse, PincherClient,
