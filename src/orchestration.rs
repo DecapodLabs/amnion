@@ -771,6 +771,7 @@ impl OrchestrationEnvelope {
     /// Construct an estate-level `OrchestrationEnvelope` with explicit unselected focus
     /// (e.g., Darkmatter `All Workspaces` / no selected repository), preserving empty
     /// `repo_id` without inventing or defaulting to an arbitrary repository (#40).
+    #[allow(clippy::too_many_arguments)]
     pub fn new_unselected(
         user_prompt: impl Into<String>,
         source: PromptSource,

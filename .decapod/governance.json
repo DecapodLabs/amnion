@@ -75,6 +75,15 @@
         "tests/release_liveness_41.rs",
         "tests/spatial_estate_context_40.rs"
       ]
+    },
+    {
+      "id": "chk-amnion-40-41-clippy",
+      "summary": "Allow clippy::too_many_arguments on OrchestrationEnvelope::new_unselected and re-bind spec reviews",
+      "input_digest": "sha256:b1a802a70ead312f44398866c684d3aeeb93c328f68202fb85b87e0eb107d802",
+      "proof_refs": [
+        "tests/release_liveness_41.rs",
+        "tests/spatial_estate_context_40.rs"
+      ]
     }
   ],
   "intents": {
@@ -119,32 +128,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Documented #40 estate-level spatial context snapshots, independent conversation lifetime, and #41 release-liveness guard for v0.4.1",
-          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
-          "reviewed_diff_fingerprint": "b25306b49c77534655203102327a9588b0dffd839b4c455aaa82a166a3c07f92",
+          "reviewed_code_fingerprint": "d45e551c53ab543cac121c9641849b3ce0f30db7e601ac06cff3d1fd7d692d3a",
+          "reviewed_diff_fingerprint": "e0090cc4493eafcc0c9d5af9600a830d1871311e853d39f741649bf021135f2d",
           "spec_material_hash": "117ee29b43be0a43f28c7ed23efb14ae5a414a3ca5cf46f1dc5111a25dbcbb31"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Documented amnion.spatial_context.v1 types, optional-repo PincherClient/ActionRouter dispatch, and v0.4.1 release surface",
-          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
-          "reviewed_diff_fingerprint": "b25306b49c77534655203102327a9588b0dffd839b4c455aaa82a166a3c07f92",
+          "reviewed_code_fingerprint": "d45e551c53ab543cac121c9641849b3ce0f30db7e601ac06cff3d1fd7d692d3a",
+          "reviewed_diff_fingerprint": "e0090cc4493eafcc0c9d5af9600a830d1871311e853d39f741649bf021135f2d",
           "spec_material_hash": "e5517b3d6b1dd0a011b14354e5650b57cb917140bf6cb1ec60292b2634865d0e"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Documented publish-crates.yml tag-vs-version guard and permanent release_liveness_41 CI check",
-          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
-          "reviewed_diff_fingerprint": "b25306b49c77534655203102327a9588b0dffd839b4c455aaa82a166a3c07f92",
+          "reviewed_code_fingerprint": "d45e551c53ab543cac121c9641849b3ce0f30db7e601ac06cff3d1fd7d692d3a",
+          "reviewed_diff_fingerprint": "e0090cc4493eafcc0c9d5af9600a830d1871311e853d39f741649bf021135f2d",
           "spec_material_hash": "e620511a77880dde2171f2041b0fe2b3a1fc603b8e3d2976bb8d75e740d71c9f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "No new network egress, secret storage, or authority escalation surfaces; spatial focus enforces grants_authority=false and include_raw_source=false fail-closed",
-          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
-          "reviewed_diff_fingerprint": "b25306b49c77534655203102327a9588b0dffd839b4c455aaa82a166a3c07f92",
+          "reviewed_code_fingerprint": "d45e551c53ab543cac121c9641849b3ce0f30db7e601ac06cff3d1fd7d692d3a",
+          "reviewed_diff_fingerprint": "e0090cc4493eafcc0c9d5af9600a830d1871311e853d39f741649bf021135f2d",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
@@ -156,7 +165,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797688137Z"
+      "updated_at": "1797688311Z"
     },
     "trajectory": {
       "active_boundaries": [
