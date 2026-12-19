@@ -58,6 +58,14 @@
         "tests/release_liveness_41.rs",
         "tests/spatial_estate_context_40.rs"
       ]
+    },
+    {
+      "id": "chk-amnion-40-41-reconcile",
+      "summary": "Reconcile reviewed_sources_digest after publish-crates.yml tag-vs-version guard and approve governed plan",
+      "input_digest": "sha256:84c5ecb700db647719c3f34153168c6a74b1c85e9a2869ba08de66174e4358f5",
+      "proof_refs": [
+        "tests/release_liveness_41.rs"
+      ]
     }
   ],
   "intents": {
@@ -131,7 +139,7 @@
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
-      "state": "DRAFT",
+      "state": "APPROVED",
       "stop_conditions": [],
       "title": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & qualification (#41)",
       "todo_ids": [
@@ -139,7 +147,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797687879Z"
+      "updated_at": "1797687955Z"
     },
     "trajectory": {
       "active_boundaries": [
