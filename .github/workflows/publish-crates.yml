@@ -27,7 +27,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish amnion to crates.io
+      - name: Publish amnion-ai to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
@@ -36,10 +36,10 @@ jobs:
             echo "::error::Could not determine crate version from Cargo.toml."
             exit 1
           fi
-          echo "Target crate version: amnion ${VERSION}"
-          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -A 'DecapodLabs-amnion-release-workflow' "https://crates.io/api/v1/crates/amnion/${VERSION}")"
+          echo "Target crate version: amnion-ai ${VERSION}"
+          HTTP_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -A 'DecapodLabs-amnion-release-workflow' "https://crates.io/api/v1/crates/amnion-ai/${VERSION}")"
           if [ "${HTTP_STATUS}" = "200" ]; then
-            echo "amnion ${VERSION} is already published on crates.io; skipping."
+            echo "amnion-ai ${VERSION} is already published on crates.io; skipping."
             exit 0
           fi
           cargo publish --locked
