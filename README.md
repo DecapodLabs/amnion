@@ -22,7 +22,7 @@ validation and proof evidence are explicitly confirmed by Decapod. Missing,
 stale, unavailable, malformed, unknown, and contradictory source data remain
 visible as such.
 
-## Usage (v0.3.0)
+## Usage (v0.4.0)
 
 ```bash
 # Live mode: reads persisted Pincher `pincher.host.v1` JSONL events + read-only Decapod enrichment

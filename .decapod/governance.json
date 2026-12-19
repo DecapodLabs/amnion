@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "cdc9d33d3a1bb5964e488aae3a01bdd1c1b5e4db",
+    "accepted_commit": "12c137cf2c17c4cfcaefe793250abfe3e0e53938",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -10,45 +10,75 @@
         ],
         "statement": "Amnion authors and lists structured Decapod todos directly via decapod todo add/list --format json --headless without requiring an LLM provider, enforces -- title separation and fail-closed remote backend handling preserving operation_id, and supports optional todo_id handoff to Pincher.",
         "status": "open"
+      },
+      "claim:claim-amnion-38-envelope": {
+        "falsifier": "cargo test --test orchestration_envelope_38 fails, rewrites raw user_prompt via keyword heuristics, permits non-canonical bloat harnesses, or violates lifecycle state invariants",
+        "statement": "Amnion supports darkmatter.orchestration_envelope.v1 with canonical 4-harness lineup (antigravity/claude/codex/pincher), zero keyword-scraping heuristics, usage/budget steering awareness, ordered recent_intents ledger, and concise ack->(question)->result lifecycle cards",
+        "status": "open"
       }
     }
   },
   "change": {
-    "id": "change_01MA5GN10F96RZ11TKQMQPM5DC",
-    "base_commit": "cdc9d33d3a1bb5964e488aae3a01bdd1c1b5e4db",
+    "id": "change_01MA6X64SNQHGTEEZKVANVVY3R",
+    "base_commit": "12c137cf2c17c4cfcaefe793250abfe3e0e53938",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-38-envelope": {
-      "statement": "Amnion supports darkmatter.orchestration_envelope.v1 with canonical 4-harness lineup (antigravity/claude/codex/pincher), zero keyword-scraping heuristics, usage/budget steering awareness, ordered recent_intents ledger, and concise ack->(question)->result lifecycle cards",
-      "falsifier": "cargo test --test orchestration_envelope_38 fails, rewrites raw user_prompt via keyword heuristics, permits non-canonical bloat harnesses, or violates lifecycle state invariants",
-      "status": "open"
+    "release-v0-4-0-package-and-tests": {
+      "statement": "amnion v0.4.0 has valid crates.io metadata, updated Cargo.lock, passes cargo test --locked, and passes cargo package --locked.",
+      "falsifier": "cargo test --locked or cargo package --locked exits non-zero or Cargo.toml omits repository/readme/license/description.",
+      "status": "supported",
+      "proof_refs": [
+        "cargo package --locked --allow-dirty",
+        "cargo test --locked"
+      ]
+    },
+    "release-v0-4-0-specs-and-validate": {
+      "statement": "Living specs materially document v0.4.0 (PRs #17-#39) and exact-candidate decapod validate passes with publication_ready=true.",
+      "falsifier": "decapod validate reports fail_count > 0 or publication_ready != true.",
+      "status": "open",
+      "proof_refs": [
+        "decapod validate --format json"
+      ]
     }
   },
   "checkpoints": [
     {
-      "id": "ckpt-amnion-38-1",
-      "summary": "Implement darkmatter.orchestration_envelope.v1, canonical harness lineup, usage/budget steering, concise ack/question/result lifecycle cards, tests, and living specs (#38)",
-      "input_digest": "sha256:2df8828cf5a7d835b230f670cbc81885b4985a1318d1cdc3ee7c5a7c292b7606"
+      "id": "chk-release-v0-4-0",
+      "summary": "Bump amnion to v0.4.0 with crates.io metadata, updated Cargo.lock, README usage version, and refreshed living specs for PRs #17-#39.",
+      "input_digest": "sha256:f8e2854da9f111ced5cc9c7dc73cae16bad2381adeee3c4fbff785278b61f1df",
+      "proof_refs": [
+        "cargo package --locked --allow-dirty",
+        "cargo test --locked"
+      ]
     },
     {
-      "id": "ckpt-amnion-38-final",
-      "summary": "Implement darkmatter.orchestration_envelope.v1, canonical harness lineup, usage/budget steering, concise ack/question/result lifecycle cards, tests, living specs, and spec reviews (#38)",
-      "input_digest": "sha256:8f75fcbc4682900113a27a163046e9d71c356230fb6e2b1d013fa5b54a3c4d70"
+      "id": "chk-publish-crates-workflow",
+      "summary": "Add minimal .github/workflows/publish-crates.yml for tag/workflow_dispatch crates.io publishing and refresh specs/reviews.",
+      "input_digest": "sha256:02a859ca62a14cd512204207e7977d9fac9e31f971d219fffce44cf81ae60e62",
+      "proof_refs": [
+        "cargo package --locked --allow-dirty"
+      ]
     },
     {
-      "id": "ckpt-amnion-38-v2",
-      "summary": "Fix ExternalBlockerRecord::reason field in src/projection.rs, refresh specs/reviews, and checkpoint #38",
-      "input_digest": "sha256:59d4263f73abcb17a72b606a3d39d56d9285118f63fb5225716b807b5129f8d9"
+      "id": "chk-reconcile-proof-contract",
+      "summary": "Reconcile repo.pr-readiness.v1 reviewed_sources_digest and reviewed_commands_digest for additive ci_only .github/workflows/publish-crates.yml.",
+      "input_digest": "sha256:cab11f8f0bb8cd0fca67fa8e66f813c75b6433e25f44d0bbbdd24b1636921dac",
+      "proof_refs": [
+        "decapod rpc --op agent.init"
+      ]
     },
     {
-      "id": "ckpt-amnion-38-v3",
-      "summary": "Fix PincherActionRouter::new args in tests/orchestration_envelope_38.rs, refresh specs/reviews, and checkpoint #38",
-      "input_digest": "sha256:f5f317dd013ea18adca8ef0ebce2aa19cd9f77ff725d1f2fc88b3ab564aaf9db"
+      "id": "chk-refresh-manifest",
+      "summary": "Commit refreshed .decapod/managed/.manifest.json after config.toml proof contract reconciliation.",
+      "input_digest": "sha256:6fc8ba9399103d7f4ff70e9f6bdf65615a6f652055017112c8dad0c9d63ccbcc",
+      "proof_refs": [
+        "decapod rpc --op specs.refresh"
+      ]
     }
   ],
   "intents": {
-    "intent:change_01MA5GN10F96RZ11TKQMQPM5DC": {
+    "intent:change_01MA6X64SNQHGTEEZKVANVVY3R": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -58,14 +88,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+      "id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Add darkmatter.orchestration_envelope.v1 and concise ack/question/result lifecycle (#38)",
-      "refined_intent": "Add darkmatter.orchestration_envelope.v1 and concise ack/question/result lifecycle (#38)",
+      "raw_intent": "Cut Amnion v0.4.0 release",
+      "refined_intent": "Cut Amnion v0.4.0 release",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -78,7 +108,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Add darkmatter.orchestration_envelope.v1 and concise ack/question/result lifecycle (#38)",
+      "intent": "Bump amnion to v0.4.0 with crates.io metadata, refresh living specs for PRs #17-#39, validate, merge, tag v0.4.0, and publish GitHub release artifacts.",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -88,71 +118,80 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented #38 zero-keyword-heuristic orchestration envelope architecture, fail-closed bloat rejection, and discreet stashed lifecycle tray",
-          "reviewed_code_fingerprint": "5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3",
-          "reviewed_diff_fingerprint": "823d50bedef0bf82dde38c183a6ad063bed3f07f1a3e7c9ca8134f011ddb95f8",
-          "spec_material_hash": "e6dfa8972539e5898c3ddac574cc2a80a036372c6ec00dbb35b6b8611f0966ca"
+          "reason": "Updated crate version to 0.4.0, crates.io package metadata, Decapod v0.194.2 baseline, and 18-module/17-test-suite consolidation facts.",
+          "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
+          "spec_material_hash": "b769c117426c4e6f768aedf9cb5977514996990b385d891d06f966009926fbe4"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented #38 darkmatter.orchestration_envelope.v1 types, canonical 4-harness lineup, usage/budget steering posture, ActionRouter/PincherClient envelope submission, and concise ack/question/result lifecycle cards",
-          "reviewed_code_fingerprint": "5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3",
-          "reviewed_diff_fingerprint": "823d50bedef0bf82dde38c183a6ad063bed3f07f1a3e7c9ca8134f011ddb95f8",
-          "spec_material_hash": "87b844e7926e5e45600fe9dc56749f6f19035e30acf9ff7c918b48b40c423988"
+          "reason": "Added v0.4.0 package/release surface contract, amnion --version (0.4.0), and intake preview subcommand listing.",
+          "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
+          "spec_material_hash": "0a95dfedf632566d49b97275bbdef9332d9a93b2fadb07dd803153ca44726306"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "No deployment topology or foreground daemonless operation changes",
-          "reviewed_code_fingerprint": "5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3",
-          "reviewed_diff_fingerprint": "823d50bedef0bf82dde38c183a6ad063bed3f07f1a3e7c9ca8134f011ddb95f8",
-          "spec_material_hash": "edaa8940ef6147e4d8903564fff255f1612d272c83f2b42ef2c541a6caa5e4fd"
+          "reason": "Documented .github/workflows/publish-crates.yml tag/workflow_dispatch crates.io publishing workflow and GitHub release artifacts.",
+          "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
+          "spec_material_hash": "be2a8dac15bc4e30e10eb1ab6b3c255fe3c8f262e8ff04d9dcd6bea3ad56ec70"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Preserved ReadOnly GuardedActionRouter enforcement, secret redaction, and fail-closed validation without widening authority boundaries",
-          "reviewed_code_fingerprint": "5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3",
-          "reviewed_diff_fingerprint": "823d50bedef0bf82dde38c183a6ad063bed3f07f1a3e7c9ca8134f011ddb95f8",
+          "reason": "Release version bump and minimal contents:read crates.io publish workflow using org-level CARGO_REGISTRY_TOKEN secret introduce no new runtime security boundaries.",
+          "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Add darkmatter.orchestration_envelope.v1 and concise ack/question/result lifecycle (#38)",
+      "title": "Cut Amnion v0.4.0 release",
       "todo_ids": [
-        "feat_01ma5gkvkpsa31tp"
+        "code_01ma6x567azq3fnr"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797630627Z"
+      "updated_at": "1797676118Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:d67306975ecc63b007c38f88be526eaee9045264a8d783d74e7fa89764e28fa4",
-      "checks": [],
-      "current_phase": "intent",
+      "artifact_hash": "sha256:896c42f9f03cba3486910e6d1e80aec1e6374f13b8f7ed869a1c0d9db59f16a3",
+      "checks": [
+        {
+          "name": "cargo-package-locked",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-test-locked",
+          "status": "passed"
+        }
+      ],
+      "current_phase": "verify",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+            "intent_id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+            "intent_id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MA5GN149RQCRDZG1CYFXYZS9",
+            "detail": "trajectory:branch_01MA6X64X11QBTMEA2384S37P5",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+            "intent_id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -161,29 +200,33 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MA5GN149RQCRDZG1CYFXYZS9": {
+          "branch_01MA6X64X11QBTMEA2384S37P5": {
             "evidence_only": true,
-            "id": "branch_01MA5GN149RQCRDZG1CYFXYZS9",
-            "intent_id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+            "id": "branch_01MA6X64X11QBTMEA2384S37P5",
+            "intent_id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
             "steps": [
               {
-                "action": "trajectory.record",
+                "action": "verify",
+                "command": "cargo update --workspace",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/actions.rs",
-                  "src/pincher_adapter.rs",
-                  "src/projection.rs",
-                  "src/orchestration.rs",
-                  "src/lib.rs",
-                  "src/actions.rs",
-                  "src/pincher_adapter.rs",
-                  "src/projection.rs",
-                  "tests/orchestration_envelope_38.rs",
+                  "Cargo.toml",
+                  "README.md",
+                  ".github/workflows/decapod-validate.yml",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  "README.md",
+                  ".github/workflows/publish-crates.yml",
                   ".decapod/managed/specs/INTENT.md",
                   ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md"
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  "cargo test --locked passed all tests; cargo package --locked --allow-dirty packaged 73 files cleanly; added .github/workflows/publish-crates.yml with contents:read."
                 ],
-                "proof_refs": [],
+                "proof_refs": [
+                  "cargo-test-locked",
+                  "cargo-package-locked"
+                ],
                 "scope": [
                   "root"
                 ],
@@ -194,25 +237,31 @@
           }
         }
       },
-      "declared_commands": [],
-      "destination": "pull request",
-      "evidence": [],
-      "inspected_files": [
-        "src/actions.rs",
-        "src/pincher_adapter.rs",
-        "src/projection.rs"
+      "declared_commands": [
+        "cargo package --locked --allow-dirty",
+        "cargo test --locked",
+        "cargo update --workspace",
+        "decapod rpc --op specs.refresh"
       ],
-      "intent_id": "intent:change_01MA5GN10F96RZ11TKQMQPM5DC",
+      "destination": "pull request",
+      "evidence": [
+        "cargo test --locked passed all tests; cargo package --locked --allow-dirty packaged 73 files cleanly; added .github/workflows/publish-crates.yml with contents:read."
+      ],
+      "inspected_files": [
+        ".github/workflows/decapod-validate.yml",
+        "Cargo.toml",
+        "README.md"
+      ],
+      "intent_id": "intent:change_01MA6X64SNQHGTEEZKVANVVY3R",
       "modified_files": [
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
-        "src/actions.rs",
-        "src/lib.rs",
-        "src/orchestration.rs",
-        "src/pincher_adapter.rs",
-        "src/projection.rs",
-        "tests/orchestration_envelope_38.rs"
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".github/workflows/publish-crates.yml",
+        "Cargo.lock",
+        "Cargo.toml",
+        "README.md"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -220,10 +269,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MA5GN149RQCRDZG1CYFXYZS9",
+      "run_id": "branch_01MA6X64X11QBTMEA2384S37P5",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "feat_01ma5gkvkpsa31tp",
+      "task_id": "code_01ma6x567azq3fnr",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
