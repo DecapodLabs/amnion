@@ -67,6 +67,14 @@
       "proof_refs": [
         "decapod rpc --op agent.init"
       ]
+    },
+    {
+      "id": "chk-refresh-manifest",
+      "summary": "Commit refreshed .decapod/managed/.manifest.json after config.toml proof contract reconciliation.",
+      "input_digest": "sha256:6fc8ba9399103d7f4ff70e9f6bdf65615a6f652055017112c8dad0c9d63ccbcc",
+      "proof_refs": [
+        "decapod rpc --op specs.refresh"
+      ]
     }
   ],
   "intents": {
