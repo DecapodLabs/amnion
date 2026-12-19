@@ -59,6 +59,14 @@
       "proof_refs": [
         "cargo package --locked --allow-dirty"
       ]
+    },
+    {
+      "id": "chk-reconcile-proof-contract",
+      "summary": "Reconcile repo.pr-readiness.v1 reviewed_sources_digest and reviewed_commands_digest for additive ci_only .github/workflows/publish-crates.yml.",
+      "input_digest": "sha256:cab11f8f0bb8cd0fca67fa8e66f813c75b6433e25f44d0bbbdd24b1636921dac",
+      "proof_refs": [
+        "decapod rpc --op agent.init"
+      ]
     }
   ],
   "intents": {
@@ -104,7 +112,7 @@
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Updated crate version to 0.4.0, crates.io package metadata, Decapod v0.194.2 baseline, and 18-module/17-test-suite consolidation facts.",
           "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
-          "reviewed_diff_fingerprint": "efa34d78a275936ecdb4ec664e012fc4f27e703e978a3b901c63473ca8e2ec3f",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
           "spec_material_hash": "b769c117426c4e6f768aedf9cb5977514996990b385d891d06f966009926fbe4"
         },
         {
@@ -112,7 +120,7 @@
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Added v0.4.0 package/release surface contract, amnion --version (0.4.0), and intake preview subcommand listing.",
           "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
-          "reviewed_diff_fingerprint": "efa34d78a275936ecdb4ec664e012fc4f27e703e978a3b901c63473ca8e2ec3f",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
           "spec_material_hash": "0a95dfedf632566d49b97275bbdef9332d9a93b2fadb07dd803153ca44726306"
         },
         {
@@ -120,7 +128,7 @@
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Documented .github/workflows/publish-crates.yml tag/workflow_dispatch crates.io publishing workflow and GitHub release artifacts.",
           "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
-          "reviewed_diff_fingerprint": "efa34d78a275936ecdb4ec664e012fc4f27e703e978a3b901c63473ca8e2ec3f",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
           "spec_material_hash": "be2a8dac15bc4e30e10eb1ab6b3c255fe3c8f262e8ff04d9dcd6bea3ad56ec70"
         },
         {
@@ -128,7 +136,7 @@
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Release version bump and minimal contents:read crates.io publish workflow using org-level CARGO_REGISTRY_TOKEN secret introduce no new runtime security boundaries.",
           "reviewed_code_fingerprint": "9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75",
-          "reviewed_diff_fingerprint": "efa34d78a275936ecdb4ec664e012fc4f27e703e978a3b901c63473ca8e2ec3f",
+          "reviewed_diff_fingerprint": "4d9d83badd501e56fe48631c44aa1922b384907567c52c583442d37f16a83927",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
@@ -140,7 +148,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797675985Z"
+      "updated_at": "1797676118Z"
     },
     "trajectory": {
       "active_boundaries": [
