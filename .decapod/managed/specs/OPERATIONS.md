@@ -2,7 +2,7 @@
 
 ## Build, Packaging & Runtime Model
 - **Foreground Execution:** Runs exclusively in the foreground (terminal TUI or one-shot `--json` snapshot) and exits cleanly with zero orphaned processes or background daemons.
-- **Bundled & Standalone Distribution:** Ships independently via Cargo/GitHub releases and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
+- **Bundled & Standalone Distribution:** Ships independently via crates.io (`.github/workflows/publish-crates.yml` triggered on `v*` tags and `workflow_dispatch` with `contents: read` permissions, idempotent crates.io version check, and `cargo publish --locked` using `secrets.CARGO_REGISTRY_TOKEN`) and GitHub releases (`amnion`, `amnion-aarch64-apple-darwin`, plus SHA-256 checksums), and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
 
 ## Service Level Objectives
 - Event reduction and terminal frame rendering complete within the 250ms interactive refresh budget across bounded event windows; `--json` exits cleanly without blocking on absent sources.
@@ -32,14 +32,14 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Operational/deployment/workflow surfaces (1): `.github/workflows/decapod-validate.yml`
+- Operational/deployment/workflow surfaces (2): `.github/workflows/decapod-validate.yml`, `.github/workflows/publish-crates.yml`
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `fc43e0a91019bf6a87a846a161c5af7eaad6b338fd36a0aa83b76a5405cf13ec`
-- Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
+- Repository signal fingerprint: `9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
