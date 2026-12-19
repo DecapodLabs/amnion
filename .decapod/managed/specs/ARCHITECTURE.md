@@ -1,11 +1,11 @@
 # Architecture
 
 ## Direction
-Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.3.2, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.185.0` session-native baseline.
+Amnion is a single-crate foreground Rust library and CLI (`amnion` v0.4.0, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.194.2` session-native baseline.
 
 ## Current Facts
-- Single-crate Cargo package (`Cargo.toml`, version `0.3.2`, `rust-version = "1.90"`), implementing `#16` session-native autonomous observation and delegation without mandatory human approval routing.
-- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI (with optional fail-closed `strict_repo_scope`), enriches read-only from Decapod (`observe.workspace`, `observe.timeline`, `state.resolve`), projects all five distinct `OperationalState` values and exact `ProvenanceSummary`, binds contextual requests with `selection.context.v1`, aggregates a bounded portfolio `AttentionInbox`, and verifies canonical `ActionReceiptAck` and `CanonicalValidationReceipt` records fail-closed.
+- Single-crate Cargo package (`Cargo.toml`, version `0.4.0`, `rust-version = "1.90"`, crates.io-ready metadata `repository = "https://github.com/DecapodLabs/amnion"`, `readme = "README.md"`, `license = "MIT"`), consolidating PRs `#17`–`#39` across 18 core modules (`src/*.rs`) and 17 integration test suites (`tests/*.rs`).
+- Consumes `pincher.host.v1` events via JSONL logs, authenticated loopback HTTP, or `pincher` CLI (with optional fail-closed `strict_repo_scope`), enriches read-only from Decapod (`observe.workspace`, `observe.timeline`, `state.resolve`, `observe.supervisory`, `inquisition.*`, `observe.{sdlc,supply_chain,verification_envelopes,resource_accounting,compliance}`), projects all five distinct `OperationalState` values and exact `ProvenanceSummary`, binds contextual requests with `selection.context.v1`, `comparison.context.v1`, and `darkmatter.orchestration_envelope.v1`, aggregates a bounded multi-repo portfolio `AttentionInbox` and `ThreadReconciler`, and verifies canonical `ActionReceiptAck` and `CanonicalValidationReceipt` records fail-closed.
 
 ## Topology
 ```mermaid
@@ -82,7 +82,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `5b61447552ff54d3063bd85cd6a838e6ef6a4f988995f016c405a92c16bf6ab3`
+- Repository signal fingerprint: `fc43e0a91019bf6a87a846a161c5af7eaad6b338fd36a0aa83b76a5405cf13ec`
 - Significant implementation surfaces: `.github/` (1 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
