@@ -4,11 +4,11 @@
 Amnion is the calm, projection-first human interaction layer for session-native, Decapod-governed autonomous agent work backed by Pincher. It lets engineers submit conversational intents, observe unattended prompt-to-delivery execution across concurrent governed sessions, optionally converse, pause, resume, cancel, or inspect genuine external prerequisites, and progressively examine custody and canonical delivery proof without turning the terminal into a raw log firehose, routing ordinary governed transitions through mandatory human approval gates, or creating a second governance authority.
 
 ## Product Outcome & Users
-- **Primary users:** Engineers delegating and observing Pincher-executed, Decapod-governed autonomous software delivery locally from the terminal (`amnion` v0.4.0 or `darkmatter amnion`), distributed as a publishable crates.io package (`Cargo.toml` with MIT license, `repository`, and `readme` metadata) and standalone GitHub release binary.
+- **Primary users:** Engineers delegating and observing Pincher-executed, Decapod-governed autonomous software delivery locally from the terminal (`amnion` v0.4.0 or `darkmatter amnion`), distributed as the publishable `amnion-ai` crates.io package (`Cargo.toml` with `[package] name = "amnion-ai"`, `[lib] name = "amnion"`, `[[bin]] name = "amnion"`, MIT license, `repository`, and `readme` metadata; installed via `cargo install amnion-ai`) and standalone GitHub release binary.
 - **Core separation of authority:** Decapod (`v0.194.2` machine-adjudicated session-native contract transitions) is the sole authority for custody, contract transition adjudication, validation, proofs, and verified delivery; Pincher executes inference, tools, patches, and autonomous remediation; Amnion renders reconciled projections and routes optional receipt-backed session controls without mandatory approval routing.
 
-## Release Milestone (`v0.4.0`, PRs `#17`–`#39`)
-`v0.4.0` consolidates the full post-`v0.3.2` session-native, Horizon-1, conformance, and orchestration release wave into a crates.io-publishable package and release artifact:
+## Release Milestone (`v0.4.0`, PRs `#17`–`#39`, crates.io package `amnion-ai`)
+`v0.4.0` consolidates the full post-`v0.3.2` session-native, Horizon-1, conformance, and orchestration release wave into the crates.io-publishable `amnion-ai` package (preserving the `amnion` Rust library target and `amnion` CLI binary unchanged, with `.github/workflows/publish-crates.yml` targeting `crates.io/api/v1/crates/amnion-ai`) and standalone release artifact:
 - **Session-native autonomy (`#17` / `#16`):** 5-state `OperationalState` vocabulary, removal of mandatory human approval routing, exact `ProvenanceSummary`, `selection.context.v1`, Portfolio `AttentionInbox`, and canonical `ReceiptAckLedger`.
 - **Evidence-first completion & paired comparison (`#20`, `#21`, `#22`, `#23` / `#18`, `#19`):** Separated observation publication receipts, paired `comparison.context.v1` revision citations with focus return, `EvidenceCompletionSummary` quiet progress drilldown, and replay-safe assessment identity/supersession/abstention preservation.
 - **Direct todo authoring, Horizon-1 Waves 1 & 2 (`#25`, `#32`, `#33` / `#24`, `#26`–`#31`):** LLM-free `amnion todo {add,list,from-sdlc,from-postmortem}`, `amnion intake {normalize,submit,mirror}`, Terminal Inquisition Lens (`amnion inquisition`, Tab `7`/`I`), multi-repo Portfolio Inbox & `FleetDispute` / `HandoffEnvelopeV2` (`amnion fleet`, Tab `6`/`i`), Interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (`amnion review`, Tab `8`/`W`), Incident War-Room (`amnion warroom`, Tab `9`/`!`), and Maturity Scorecard (`amnion scorecard`, Tab `0`/`S`).
@@ -79,7 +79,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `9b6c59cc85484207ec617fa152a9476eea39430e958a47cb2e3b3cc59fbccc75`
+- Repository signal fingerprint: `7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c`
 - Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

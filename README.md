@@ -22,6 +22,13 @@ validation and proof evidence are explicitly confirmed by Decapod. Missing,
 stale, unavailable, malformed, unknown, and contradictory source data remain
 visible as such.
 
+## Install
+
+```bash
+# Installs the `amnion` CLI binary from crates.io (`amnion-ai` package)
+cargo install amnion-ai
+```
+
 ## Usage (v0.4.0)
 
 ```bash
