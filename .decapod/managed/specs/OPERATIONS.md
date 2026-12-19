@@ -2,7 +2,7 @@
 
 ## Build, Packaging & Runtime Model
 - **Foreground Execution:** Runs exclusively in the foreground (terminal TUI or one-shot `--json` snapshot) and exits cleanly with zero orphaned processes or background daemons.
-- **Bundled & Standalone Distribution:** Ships independently via crates.io as package `amnion-ai` (`.github/workflows/publish-crates.yml` triggered on `v*` tags and `workflow_dispatch` with `contents: read` permissions, idempotent `crates.io/api/v1/crates/amnion-ai/${VERSION}` version check, and `cargo publish --locked` using `secrets.CARGO_REGISTRY_TOKEN`; installed via `cargo install amnion-ai` while producing the `amnion` CLI binary) and GitHub releases (`amnion`, `amnion-aarch64-apple-darwin`, plus SHA-256 checksums), and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
+- **Bundled & Standalone Distribution:** Ships independently via crates.io as package `amnion-ai` (`.github/workflows/publish-crates.yml` triggered on `v*` tags and `workflow_dispatch` with `contents: read` permissions, fail-closed `github.ref_name == "v${VERSION}"` tag-vs-manifest verification, idempotent `crates.io/api/v1/crates/amnion-ai/${VERSION}` version check, and `cargo publish --locked` using `secrets.CARGO_REGISTRY_TOKEN`, guarded permanently by `tests/release_liveness_41.rs`; installed via `cargo install amnion-ai` while producing the `amnion` CLI binary) and GitHub releases (`amnion`, `amnion-aarch64-apple-darwin`, plus SHA-256 checksums), and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
 
 ## Service Level Objectives
 - Event reduction and terminal frame rendering complete within the 250ms interactive refresh budget across bounded event windows; `--json` exits cleanly without blocking on absent sources.
@@ -39,7 +39,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (17 files)
+- Repository signal fingerprint: `620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (18 files), `tests/` (19 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

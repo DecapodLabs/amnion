@@ -1039,21 +1039,49 @@ impl PincherClient {
         repo: &Path,
         envelope: &OrchestrationEnvelope,
     ) -> Result<LifecycleCard, PincherClientError> {
+        self.submit_orchestration_envelope_optional_repo(Some(repo), envelope)
+    }
+
+    /// Submit a typed `darkmatter.orchestration_envelope.v1` payload with optional
+    /// repository selection (#40).
+    ///
+    /// When `repo` is `None` (e.g. Darkmatter `All Workspaces` unselected focus),
+    /// sends `"repo": null` and `"scope": "estate_unselected"` without inventing
+    /// or defaulting to an arbitrary repository. Routes `ReadOnlyInquiry` to
+    /// `POST /v1/explain` and `Clarification` / `GovernedExecution` to `POST /v1/intents`.
+    pub fn submit_orchestration_envelope_optional_repo(
+        &self,
+        repo: Option<&Path>,
+        envelope: &OrchestrationEnvelope,
+    ) -> Result<LifecycleCard, PincherClientError> {
         if self.base_url.trim().is_empty() {
             return Err(PincherClientError::NotConfigured);
         }
         envelope
             .validate()
             .map_err(|err| PincherClientError::InvalidInput(err.to_string()))?;
-        let raw_repo = repo.to_string_lossy().trim().to_string();
-        if raw_repo.is_empty() || raw_repo.contains('\0') {
-            return Err(PincherClientError::InvalidInput(
-                "repository path must be non-empty and valid".to_string(),
-            ));
-        }
-        let url = format!("{}/v1/intents", self.base_url);
+        let repo_value = match repo {
+            Some(path) => {
+                let raw_repo = path.to_string_lossy().trim().to_string();
+                if raw_repo.is_empty() || raw_repo.contains('\0') {
+                    return Err(PincherClientError::InvalidInput(
+                        "repository path must be non-empty and valid".to_string(),
+                    ));
+                }
+                Value::String(raw_repo)
+            }
+            None => Value::Null,
+        };
+        let endpoint = match envelope.interaction_mode {
+            crate::orchestration::InteractionMode::ReadOnlyInquiry => "/v1/explain",
+            crate::orchestration::InteractionMode::Clarification
+            | crate::orchestration::InteractionMode::GovernedExecution => "/v1/intents",
+        };
+        let url = format!("{}{}", self.base_url, endpoint);
         let body = json!({
-            "repo": raw_repo,
+            "repo": repo_value,
+            "scope": if repo.is_none() { "estate_unselected" } else { "repository" },
+            "interaction_mode": envelope.interaction_mode.as_str(),
             "prompt": envelope.user_prompt,
             "orchestration_envelope": envelope,
         });

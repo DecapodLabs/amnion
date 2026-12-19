@@ -29,7 +29,7 @@ visible as such.
 cargo install amnion-ai
 ```
 
-## Usage (v0.4.0)
+## Usage (v0.4.1)
 
 ```bash
 # Live mode: reads persisted Pincher `pincher.host.v1` JSONL events + read-only Decapod enrichment

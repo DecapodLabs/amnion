@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "48e0fcfa8aa7e7ba518ef88d8d9330cb97785eef",
+    "accepted_commit": "bf675d07d78d34e8ad1c79ef4891d43dd785775d",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -27,81 +27,41 @@
     }
   },
   "change": {
-    "id": "change_01MA768KGA0JYGGZ8AQN0HN5F2",
-    "base_commit": "48e0fcfa8aa7e7ba518ef88d8d9330cb97785eef",
+    "id": "change_01MA78B0J7S8FBQ25XKAPV6KD2",
+    "base_commit": "bf675d07d78d34e8ad1c79ef4891d43dd785775d",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-ai-crate-rename": {
-      "statement": "Cargo.toml publishes package amnion-ai v0.4.0 on crates.io while preserving [lib] name = amnion and [[bin]] name = amnion, Cargo.lock is synchronized, publish-crates.yml checks crates.io/api/v1/crates/amnion-ai, README.md documents cargo install amnion-ai, and cargo test --locked plus cargo package --locked pass cleanly.",
-      "falsifier": "cargo test --locked fails, cargo package --locked fails to produce amnion-ai-0.4.0.crate, use amnion:: imports break, or publish-crates.yml still queries crates.io/api/v1/crates/amnion.",
+    "claim-amnion-40-spatial-context": {
+      "statement": "Amnion supports independent-lifetime estate-level voice/text conversations with All Workspaces unselected focus, all 5 spatial scales plus pinned attachments, immutable submission snapshots, mode distinction, and truthful async work_id correlation without inventing repos or authority",
+      "falsifier": "cargo test --test spatial_estate_context_40 fails, invents repo_id on unselected focus, mutates submitted snapshot on navigation, fabricates ack, or permits spatial authority escalation",
       "status": "supported",
       "proof_refs": [
-        ".github/workflows/publish-crates.yml",
-        "Cargo.lock",
-        "Cargo.toml",
-        "README.md"
+        "tests/spatial_estate_context_40.rs"
+      ]
+    },
+    "claim-amnion-41-release-liveness": {
+      "statement": "Amnion v0.4.1 synchronizes Cargo.toml, Cargo.lock, README.md, and publish-crates.yml with tag-vs-version alignment guard and permanent CI release-liveness regression test",
+      "falsifier": "cargo test --test release_liveness_41 fails or publish-crates.yml permits tag/version drift or unlocked publish",
+      "status": "supported",
+      "proof_refs": [
+        "tests/release_liveness_41.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "ckpt-amnion-ai-rename",
-      "summary": "Rename crates.io package to amnion-ai v0.4.0 while preserving amnion lib and bin targets, update publish-crates.yml, README.md, and living specs.",
-      "input_digest": "sha256:86754a413ce1c680434252bcfc4f1e0bcc8d8ded1e41cf354d562813f18864a3",
+      "id": "chk-amnion-40-41",
+      "summary": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & v0.4.1 qualification (#41)",
+      "input_digest": "sha256:a798bd6bdbd8a3bb1ad54b7b370e113c6a4799587da2bb7f05e8c11e5399750f",
       "proof_refs": [
-        ".github/workflows/publish-crates.yml",
-        "Cargo.lock",
-        "Cargo.toml",
-        "README.md"
-      ]
-    },
-    {
-      "id": "ckpt-reconcile-sources-digest",
-      "summary": "Reconcile reviewed_sources_digest in .decapod/config.toml after updating Cargo.toml, Cargo.lock, and publish-crates.yml for amnion-ai.",
-      "input_digest": "sha256:a8cc46b387cc284e66a8035c070bcca0a21b99c041a14f5400ea6afd216125e8",
-      "proof_refs": [
-        ".decapod/config.toml"
-      ]
-    },
-    {
-      "id": "ckpt-spec-reviews-final",
-      "summary": "Checkpoint refreshed spec reviews bound to exact material tree and governance inputs for amnion-ai crate rename.",
-      "input_digest": "sha256:213757e0e4134e8c6fdb4705028ae96bd2ceae0049a32a29d6d7c03947d5e52d",
-      "proof_refs": [
-        ".decapod/config.toml",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTERFACES.md"
-      ]
-    },
-    {
-      "id": "ckpt-amnion-ai-complete",
-      "summary": "Rename crates.io package to amnion-ai v0.4.0 while preserving amnion lib/bin targets, update publish-crates.yml, README.md, living specs, and reconciled reviewed_sources_digest.",
-      "input_digest": "sha256:213757e0e4134e8c6fdb4705028ae96bd2ceae0049a32a29d6d7c03947d5e52d",
-      "proof_refs": [
-        ".decapod/config.toml",
-        ".github/workflows/publish-crates.yml",
-        "Cargo.lock",
-        "Cargo.toml",
-        "README.md"
-      ]
-    },
-    {
-      "id": "ckpt-amnion-ai-complete-v2",
-      "summary": "Rename crates.io package to amnion-ai v0.4.0 while preserving amnion lib/bin targets, update publish-crates.yml, README.md, living specs (including OPERATIONS.md), and reconciled reviewed_sources_digest.",
-      "input_digest": "sha256:f322a18a765108518b7440872548b6eebf22c8a32431d30eb91062dee1ad4efd",
-      "proof_refs": [
-        ".decapod/config.toml",
-        ".decapod/managed/specs/OPERATIONS.md",
-        ".github/workflows/publish-crates.yml",
-        "Cargo.lock",
-        "Cargo.toml",
-        "README.md"
+        "tests/release_liveness_41.rs",
+        "tests/spatial_estate_context_40.rs"
       ]
     }
   ],
   "intents": {
-    "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2": {
+    "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -111,14 +71,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+      "id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Rename crates.io package name from amnion to amnion-ai while preserving amnion lib and bin targets",
-      "refined_intent": "Rename crates.io package name from amnion to amnion-ai while preserving amnion lib and bin targets",
+      "raw_intent": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & qualification (#41)",
+      "refined_intent": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & qualification (#41)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -131,7 +91,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Rename crates.io package name from amnion to amnion-ai while preserving amnion lib and bin targets",
+      "intent": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & qualification (#41)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -141,80 +101,84 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated architecture direction and current facts to document [package] name = amnion-ai with [lib] name = amnion and [[bin]] name = amnion.",
-          "reviewed_code_fingerprint": "7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c",
-          "reviewed_diff_fingerprint": "04259dbfb1abdd59982305b03af568821336181f63fe244c0542f532f445de79",
-          "spec_material_hash": "08ed8acdb0cddb8efec3ee0578681e1f22d1caf5f8a1722434aa2b734a311a3a"
+          "reason": "Documented #40 estate-level spatial context snapshots, independent conversation lifetime, and #41 release-liveness guard for v0.4.1",
+          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
+          "reviewed_diff_fingerprint": "94287111d1527d13455ae9c7b5e6a730c94f4c301695a0e8d8a1a0b89ebbec0f",
+          "spec_material_hash": "117ee29b43be0a43f28c7ed23efb14ae5a414a3ca5cf46f1dc5111a25dbcbb31"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated package and release surface contract to document amnion-ai crates.io package, cargo install amnion-ai, and publish-crates.yml endpoint.",
-          "reviewed_code_fingerprint": "7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c",
-          "reviewed_diff_fingerprint": "04259dbfb1abdd59982305b03af568821336181f63fe244c0542f532f445de79",
-          "spec_material_hash": "3827a00de40cb4ea4b04c58354d7a15d93a509ba81fba1b1b1d851fc53b9b143"
+          "reason": "Documented amnion.spatial_context.v1 types, optional-repo PincherClient/ActionRouter dispatch, and v0.4.1 release surface",
+          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
+          "reviewed_diff_fingerprint": "94287111d1527d13455ae9c7b5e6a730c94f4c301695a0e8d8a1a0b89ebbec0f",
+          "spec_material_hash": "e5517b3d6b1dd0a011b14354e5650b57cb917140bf6cb1ec60292b2634865d0e"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Updated Bundled & Standalone Distribution to document publish-crates.yml targeting crates.io/api/v1/crates/amnion-ai and cargo install amnion-ai.",
-          "reviewed_code_fingerprint": "7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c",
-          "reviewed_diff_fingerprint": "04259dbfb1abdd59982305b03af568821336181f63fe244c0542f532f445de79",
-          "spec_material_hash": "87ebfa64c4f179e3de143c01a73ea068c38b53f554dd8629d0ae295f920e92dd"
+          "reason": "Documented publish-crates.yml tag-vs-version guard and permanent release_liveness_41 CI check",
+          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
+          "reviewed_diff_fingerprint": "94287111d1527d13455ae9c7b5e6a730c94f4c301695a0e8d8a1a0b89ebbec0f",
+          "spec_material_hash": "e620511a77880dde2171f2041b0fe2b3a1fc603b8e3d2976bb8d75e740d71c9f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Security boundaries, unsafe_code forbid, and public MIT boundary are unchanged.",
-          "reviewed_code_fingerprint": "7f571fda0d870575a6b702ae792f43e0a033fe923d760ac521594e2ce6a4064c",
-          "reviewed_diff_fingerprint": "04259dbfb1abdd59982305b03af568821336181f63fe244c0542f532f445de79",
+          "reason": "No new network egress, secret storage, or authority escalation surfaces; spatial focus enforces grants_authority=false and include_raw_source=false fail-closed",
+          "reviewed_code_fingerprint": "620ea0395f49605184fac3e77a597937f8ad65da262201ad999bd52de5d6954e",
+          "reviewed_diff_fingerprint": "94287111d1527d13455ae9c7b5e6a730c94f4c301695a0e8d8a1a0b89ebbec0f",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
-      "state": "APPROVED",
+      "state": "DRAFT",
       "stop_conditions": [],
-      "title": "Rename crates.io package name from amnion to amnion-ai while preserving amnion lib and bin targets",
+      "title": "Implement estate-level voice/text intent & live spatial context (#40) and release-liveness repair & qualification (#41)",
       "todo_ids": [
-        "code_01ma766hrhp109s1"
+        "feat_01ma789czp8mdwx6"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797685761Z"
+      "updated_at": "1797687879Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:cd0927173f25a8ba04899d044ebe161df616ea15471e54e64ca2d674d5f5b7d7",
+      "artifact_hash": "sha256:1350067b7816e6130857454263866cc023cf896e493d919bbf00a29467603056",
       "checks": [
         {
-          "name": "cargo-package",
+          "name": "orchestration_envelope_38",
           "status": "passed"
         },
         {
-          "name": "cargo-test",
+          "name": "release_liveness_41",
+          "status": "passed"
+        },
+        {
+          "name": "spatial_estate_context_40",
           "status": "passed"
         }
       ],
-      "current_phase": "verification",
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+            "intent_id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+            "intent_id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MA768KMYXVVJ0FF88DY814WT",
+            "detail": "trajectory:branch_01MA78B0P2WT8AHZ1GR4AZEZ2Z",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+            "intent_id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -223,33 +187,34 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MA768KMYXVVJ0FF88DY814WT": {
+          "branch_01MA78B0P2WT8AHZ1GR4AZEZ2Z": {
             "evidence_only": true,
-            "id": "branch_01MA768KMYXVVJ0FF88DY814WT",
-            "intent_id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+            "id": "branch_01MA78B0P2WT8AHZ1GR4AZEZ2Z",
+            "intent_id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
             "steps": [
               {
-                "action": "verification",
-                "command": "cargo check",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "Cargo.toml",
+                  "src/orchestration.rs",
+                  "src/actions.rs",
+                  "src/pincher_adapter.rs",
                   ".github/workflows/publish-crates.yml",
-                  "README.md",
-                  "src/main.rs",
-                  ".decapod/config.toml",
+                  "src/orchestration.rs",
+                  "src/actions.rs",
+                  "src/pincher_adapter.rs",
+                  "src/lib.rs",
+                  "tests/spatial_estate_context_40.rs",
+                  "tests/release_liveness_41.rs",
+                  ".github/workflows/publish-crates.yml",
                   "Cargo.toml",
                   "Cargo.lock",
-                  ".github/workflows/publish-crates.yml",
-                  "README.md",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  "cargo test --locked passed all unit and integration suites; cargo package --locked --allow-dirty packaged and verified amnion-ai v0.4.0 (74 files, 433.2KiB compressed)."
+                  "README.md"
                 ],
                 "proof_refs": [
-                  "cargo-test",
-                  "cargo-package"
+                  "spatial_estate_context_40",
+                  "release_liveness_41",
+                  "orchestration_envelope_38"
                 ],
                 "scope": [
                   "root"
@@ -261,31 +226,27 @@
           }
         }
       },
-      "declared_commands": [
-        "cargo check",
-        "cargo package --locked --allow-dirty",
-        "cargo test --locked"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "cargo test --locked passed all unit and integration suites; cargo package --locked --allow-dirty packaged and verified amnion-ai v0.4.0 (74 files, 433.2KiB compressed)."
-      ],
+      "evidence": [],
       "inspected_files": [
-        ".decapod/config.toml",
         ".github/workflows/publish-crates.yml",
-        "Cargo.toml",
-        "README.md",
-        "src/main.rs"
+        "src/actions.rs",
+        "src/orchestration.rs",
+        "src/pincher_adapter.rs"
       ],
-      "intent_id": "intent:change_01MA768KGA0JYGGZ8AQN0HN5F2",
+      "intent_id": "intent:change_01MA78B0J7S8FBQ25XKAPV6KD2",
       "modified_files": [
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
         ".github/workflows/publish-crates.yml",
         "Cargo.lock",
         "Cargo.toml",
-        "README.md"
+        "README.md",
+        "src/actions.rs",
+        "src/lib.rs",
+        "src/orchestration.rs",
+        "src/pincher_adapter.rs",
+        "tests/release_liveness_41.rs",
+        "tests/spatial_estate_context_40.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -293,10 +254,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MA768KMYXVVJ0FF88DY814WT",
+      "run_id": "branch_01MA78B0P2WT8AHZ1GR4AZEZ2Z",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "code_01ma766hrhp109s1",
+      "task_id": "feat_01ma789czp8mdwx6",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

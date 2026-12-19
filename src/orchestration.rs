@@ -11,6 +11,7 @@
 //! + worktree.
 
 use crate::events::{contains_sensitive_material, redact_secrets};
+use crate::pincher_adapter::sha256_hex;
 use crate::projection::ResourceBurnSummary;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -19,6 +20,9 @@ use thiserror::Error;
 
 pub const ORCHESTRATION_ENVELOPE_SCHEMA_V1: &str = "darkmatter.orchestration_envelope.v1";
 pub const LIFECYCLE_CARD_SCHEMA_V1: &str = "darkmatter.lifecycle_card.v1";
+pub const SPATIAL_CONTEXT_SCHEMA_V1: &str = "amnion.spatial_context.v1";
+pub const MAX_SPATIAL_REFS: usize = 32;
+pub const MAX_SPATIAL_LABEL_LEN: usize = 256;
 
 /// Canonical harness lineup supported across Darkmatter, Amnion, and Pincher.
 ///
@@ -119,6 +123,12 @@ pub enum OrchestrationError {
     InvalidLifecycleTransition(String),
     #[error("lifecycle card `{0}` not found")]
     CardNotFound(String),
+    #[error("spatial context cannot grant authorization")]
+    SpatialAuthorityEscalation,
+    #[error("spatial context cannot dump raw source or transcripts")]
+    RawTranscriptDumpRejected,
+    #[error("work item `{0}` not found")]
+    WorkNotFound(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -688,6 +698,21 @@ pub struct OrchestrationEnvelope {
     pub orchestration_directive: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_posture: Option<UsageBudgetPosture>,
+    /// Conversation identity independent of any repository or agent session (#40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    /// Durable work identifier correlating async submitted/ack/question/blocked/result (#40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
+    /// Distinguishes read-only inquiry, clarification, and governed execution (#40).
+    #[serde(default)]
+    pub interaction_mode: InteractionMode,
+    /// Immutable spatial context snapshot captured at submission time (#40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial_context: Option<SpatialContextSnapshot>,
+    /// Correlated work ID when `interaction_mode == InteractionMode::Clarification` (#40).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarification_of_work_id: Option<String>,
 }
 
 impl OrchestrationEnvelope {
@@ -735,7 +760,78 @@ impl OrchestrationEnvelope {
             recent_intents,
             orchestration_directive: Self::default_directive().to_string(),
             usage_posture: None,
+            conversation_id: None,
+            work_id: None,
+            interaction_mode: InteractionMode::GovernedExecution,
+            spatial_context: None,
+            clarification_of_work_id: None,
         }
+    }
+
+    /// Construct an estate-level `OrchestrationEnvelope` with explicit unselected focus
+    /// (e.g., Darkmatter `All Workspaces` / no selected repository), preserving empty
+    /// `repo_id` without inventing or defaulting to an arbitrary repository (#40).
+    pub fn new_unselected(
+        user_prompt: impl Into<String>,
+        source: PromptSource,
+        conversation_id: impl Into<String>,
+        work_id: impl Into<String>,
+        interaction_mode: InteractionMode,
+        snapshot: SpatialContextSnapshot,
+        routing: Option<&AgentRoutingConfig>,
+        local_override: Option<HarnessRoute>,
+        recent_intents: Vec<RecentIntentRef>,
+    ) -> Self {
+        Self::new(
+            user_prompt,
+            source,
+            "",
+            routing,
+            local_override,
+            recent_intents,
+        )
+        .with_conversation_id(conversation_id)
+        .with_work_id(work_id)
+        .with_interaction_mode(interaction_mode)
+        .with_spatial_context(snapshot)
+    }
+
+    pub fn with_conversation_id(mut self, conversation_id: impl Into<String>) -> Self {
+        let trimmed = conversation_id.into().trim().to_string();
+        self.conversation_id = (!trimmed.is_empty()).then_some(trimmed);
+        self
+    }
+
+    pub fn with_work_id(mut self, work_id: impl Into<String>) -> Self {
+        let trimmed = work_id.into().trim().to_string();
+        self.work_id = (!trimmed.is_empty()).then_some(trimmed);
+        self
+    }
+
+    pub fn with_interaction_mode(mut self, mode: InteractionMode) -> Self {
+        self.interaction_mode = mode;
+        self
+    }
+
+    pub fn with_spatial_context(mut self, snapshot: SpatialContextSnapshot) -> Self {
+        self.spatial_context = Some(snapshot);
+        self
+    }
+
+    pub fn with_clarification_of(mut self, work_id: impl Into<String>) -> Self {
+        let trimmed = work_id.into().trim().to_string();
+        self.clarification_of_work_id = (!trimmed.is_empty()).then_some(trimmed);
+        self
+    }
+
+    /// Returns true when the envelope explicitly targets estate-level unselected focus
+    /// (`All Workspaces` / no selected repository).
+    pub fn is_unselected_estate_scope(&self) -> bool {
+        self.repo_id.trim().is_empty()
+            && self
+                .spatial_context
+                .as_ref()
+                .is_none_or(|ctx| ctx.focus_posture == FocusPosture::Unselected)
     }
 
     pub fn with_available_harnesses(mut self, harnesses: Vec<AvailableHarness>) -> Self {
@@ -781,6 +877,38 @@ impl OrchestrationEnvelope {
                 return Err(OrchestrationError::UnsupportedHarness {
                     harness: harness.id.clone(),
                 });
+            }
+        }
+        if let Some(ref conv_id) = self.conversation_id
+            && (conv_id.trim().is_empty() || contains_sensitive_material(conv_id))
+        {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "`conversation_id` must be non-empty and free of sensitive material".to_string(),
+            ));
+        }
+        if let Some(ref wid) = self.work_id
+            && (wid.trim().is_empty() || contains_sensitive_material(wid))
+        {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "`work_id` must be non-empty and free of sensitive material".to_string(),
+            ));
+        }
+        if self.interaction_mode == InteractionMode::Clarification
+            && self
+                .clarification_of_work_id
+                .as_deref()
+                .is_none_or(|id| id.trim().is_empty())
+        {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "clarification envelopes must specify `clarification_of_work_id`".to_string(),
+            ));
+        }
+        if let Some(ref ctx) = self.spatial_context {
+            ctx.validate()?;
+            if ctx.focus_posture == FocusPosture::Unselected && !self.repo_id.trim().is_empty() {
+                return Err(OrchestrationError::InvalidEnvelope(
+                    "unselected estate focus must not invent or default `repo_id`".to_string(),
+                ));
             }
         }
         Ok(())
@@ -1009,5 +1137,940 @@ impl StashedLifecycleTray {
     /// Return cards requiring human decision or quota steering attention.
     pub fn cards_needing_attention(&self) -> Vec<&LifecycleCard> {
         self.cards.iter().filter(|c| c.needs_attention()).collect()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Estate-level voice/text intent & live spatial context (#40)
+// ---------------------------------------------------------------------------
+
+/// Scale of a compact typed spatial context reference across the engineering estate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpatialScale {
+    Estate,
+    Org,
+    Repo,
+    Component,
+    Line,
+}
+
+impl SpatialScale {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Estate => "estate",
+            Self::Org => "org",
+            Self::Repo => "repo",
+            Self::Component => "component",
+            Self::Line => "line",
+        }
+    }
+}
+
+/// Whether the operator currently has an explicit spatial focus or is at the
+/// unselected estate level (e.g., Darkmatter `All Workspaces` with no selected repo).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusPosture {
+    #[default]
+    Unselected,
+    Focused,
+}
+
+impl FocusPosture {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unselected => "unselected",
+            Self::Focused => "focused",
+        }
+    }
+}
+
+/// Interaction intent mode separating non-mutating inquiry, clarification of
+/// material ambiguity, and governed execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InteractionMode {
+    ReadOnlyInquiry,
+    Clarification,
+    #[default]
+    GovernedExecution,
+}
+
+impl InteractionMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnlyInquiry => "read_only_inquiry",
+            Self::Clarification => "clarification",
+            Self::GovernedExecution => "governed_execution",
+        }
+    }
+
+    pub const fn requires_governed_change_mode(self) -> bool {
+        matches!(self, Self::GovernedExecution)
+    }
+}
+
+/// Compact typed spatial context reference (`estate` / `org` / `repo` / `component` / `line`).
+///
+/// Spatial focus is strictly contextual: `grants_authority` and `include_raw_source`
+/// are validated fail-closed to remain `false` (no implicit authority, no transcript
+/// or raw-source dumping).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpatialContextRef {
+    pub scale: SpatialScale,
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_start: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_end: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// `true` for explicit pinned attachments that persist across navigation;
+    /// `false` for dynamic live focus that tracks the current viewport/selection.
+    #[serde(default)]
+    pub pinned: bool,
+    /// Must always remain `false`; spatial focus never grants execution authority.
+    #[serde(default)]
+    pub grants_authority: bool,
+    /// Must always remain `false`; compact typed references never dump raw source/transcripts.
+    #[serde(default)]
+    pub include_raw_source: bool,
+}
+
+impl SpatialContextRef {
+    pub fn estate(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            scale: SpatialScale::Estate,
+            id: id.into(),
+            label: label.into(),
+            org_id: None,
+            repo_id: None,
+            component_path: None,
+            line_start: None,
+            line_end: None,
+            revision: None,
+            pinned: false,
+            grants_authority: false,
+            include_raw_source: false,
+        }
+    }
+
+    pub fn org(org_id: impl Into<String>, label: impl Into<String>) -> Self {
+        let org = org_id.into();
+        Self {
+            scale: SpatialScale::Org,
+            id: format!("org:{org}"),
+            label: label.into(),
+            org_id: Some(org),
+            repo_id: None,
+            component_path: None,
+            line_start: None,
+            line_end: None,
+            revision: None,
+            pinned: false,
+            grants_authority: false,
+            include_raw_source: false,
+        }
+    }
+
+    pub fn repo(repo_id: impl Into<String>, revision: Option<String>) -> Self {
+        let repo = repo_id.into();
+        let org = repo.split_once('/').map(|(o, _)| o.to_string());
+        Self {
+            scale: SpatialScale::Repo,
+            id: format!("repo:{repo}"),
+            label: repo.clone(),
+            org_id: org,
+            repo_id: Some(repo),
+            component_path: None,
+            line_start: None,
+            line_end: None,
+            revision,
+            pinned: false,
+            grants_authority: false,
+            include_raw_source: false,
+        }
+    }
+
+    pub fn component(
+        repo_id: impl Into<String>,
+        component_path: impl Into<String>,
+        revision: Option<String>,
+    ) -> Self {
+        let repo = repo_id.into();
+        let path = component_path.into();
+        let org = repo.split_once('/').map(|(o, _)| o.to_string());
+        Self {
+            scale: SpatialScale::Component,
+            id: format!("component:{repo}:{path}"),
+            label: format!("{repo}:{path}"),
+            org_id: org,
+            repo_id: Some(repo),
+            component_path: Some(path),
+            line_start: None,
+            line_end: None,
+            revision,
+            pinned: false,
+            grants_authority: false,
+            include_raw_source: false,
+        }
+    }
+
+    pub fn line(
+        repo_id: impl Into<String>,
+        component_path: impl Into<String>,
+        line_start: u32,
+        line_end: Option<u32>,
+        revision: Option<String>,
+    ) -> Self {
+        let repo = repo_id.into();
+        let path = component_path.into();
+        let org = repo.split_once('/').map(|(o, _)| o.to_string());
+        let range = match line_end {
+            Some(end) if end != line_start => format!("{line_start}-{end}"),
+            _ => line_start.to_string(),
+        };
+        Self {
+            scale: SpatialScale::Line,
+            id: format!("line:{repo}:{path}:{range}"),
+            label: format!("{repo}:{path}:{range}"),
+            org_id: org,
+            repo_id: Some(repo),
+            component_path: Some(path),
+            line_start: Some(line_start),
+            line_end,
+            revision,
+            pinned: false,
+            grants_authority: false,
+            include_raw_source: false,
+        }
+    }
+
+    pub fn as_pinned(mut self) -> Self {
+        self.pinned = true;
+        self
+    }
+
+    pub fn as_dynamic(mut self) -> Self {
+        self.pinned = false;
+        self
+    }
+
+    pub fn validate(&self) -> Result<(), OrchestrationError> {
+        if self.grants_authority {
+            return Err(OrchestrationError::SpatialAuthorityEscalation);
+        }
+        if self.include_raw_source {
+            return Err(OrchestrationError::RawTranscriptDumpRejected);
+        }
+        if self.id.trim().is_empty() || self.label.trim().is_empty() {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "spatial context reference requires non-empty `id` and `label`".to_string(),
+            ));
+        }
+        if self.label.len() > MAX_SPATIAL_LABEL_LEN {
+            return Err(OrchestrationError::RawTranscriptDumpRejected);
+        }
+        for field in [
+            Some(self.id.as_str()),
+            Some(self.label.as_str()),
+            self.org_id.as_deref(),
+            self.repo_id.as_deref(),
+            self.component_path.as_deref(),
+            self.revision.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if contains_sensitive_material(field) {
+                return Err(OrchestrationError::InvalidEnvelope(
+                    "spatial context reference contains sensitive material".to_string(),
+                ));
+            }
+        }
+        match self.scale {
+            SpatialScale::Estate => {}
+            SpatialScale::Org => {
+                if self.org_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "org spatial reference requires `org_id`".to_string(),
+                    ));
+                }
+            }
+            SpatialScale::Repo => {
+                if self.repo_id.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "repo spatial reference requires `repo_id`".to_string(),
+                    ));
+                }
+            }
+            SpatialScale::Component => {
+                if self.repo_id.as_deref().is_none_or(|v| v.trim().is_empty())
+                    || self
+                        .component_path
+                        .as_deref()
+                        .is_none_or(|v| v.trim().is_empty())
+                {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "component spatial reference requires `repo_id` and `component_path`"
+                            .to_string(),
+                    ));
+                }
+            }
+            SpatialScale::Line => {
+                if self.repo_id.as_deref().is_none_or(|v| v.trim().is_empty())
+                    || self
+                        .component_path
+                        .as_deref()
+                        .is_none_or(|v| v.trim().is_empty())
+                {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "line spatial reference requires `repo_id` and `component_path`"
+                            .to_string(),
+                    ));
+                }
+                let Some(start) = self.line_start else {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "line spatial reference requires `line_start`".to_string(),
+                    ));
+                };
+                if start == 0 {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "`line_start` must be >= 1".to_string(),
+                    ));
+                }
+                if let Some(end) = self.line_end
+                    && end < start
+                {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "`line_end` must be >= `line_start`".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Immutable spatial context snapshot captured at intent/clarification submission time (#40).
+///
+/// Subsequent navigation in the live UI never mutates or retargets a captured snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpatialContextSnapshot {
+    pub schema_version: String,
+    pub snapshot_id: String,
+    pub captured_at: String,
+    pub focus_posture: FocusPosture,
+    /// Dynamic live focus references at submission time (empty when `Unselected`;
+    /// 1 entry for single selection; N entries for multi-selection; all `pinned: false`).
+    #[serde(default)]
+    pub active_focus: Vec<SpatialContextRef>,
+    /// Explicit pinned attachments at submission time (all `pinned: true`).
+    #[serde(default)]
+    pub pinned_attachments: Vec<SpatialContextRef>,
+    /// Deterministic SHA-256 digest of the canonical snapshot contents.
+    pub snapshot_digest: String,
+    /// Must always remain `false`; spatial snapshots never grant authority.
+    #[serde(default)]
+    pub grants_authority: bool,
+}
+
+impl SpatialContextSnapshot {
+    /// Construct an immutable snapshot for explicit unselected estate focus (`All Workspaces`).
+    pub fn unselected(
+        snapshot_id: impl Into<String>,
+        captured_at: impl Into<String>,
+        pinned_attachments: Vec<SpatialContextRef>,
+    ) -> Self {
+        Self::build(
+            snapshot_id.into(),
+            captured_at.into(),
+            FocusPosture::Unselected,
+            Vec::new(),
+            pinned_attachments
+                .into_iter()
+                .map(SpatialContextRef::as_pinned)
+                .collect(),
+        )
+    }
+
+    pub fn build(
+        snapshot_id: String,
+        captured_at: String,
+        focus_posture: FocusPosture,
+        active_focus: Vec<SpatialContextRef>,
+        pinned_attachments: Vec<SpatialContextRef>,
+    ) -> Self {
+        let digest_input = serde_json::json!({
+            "schema_version": SPATIAL_CONTEXT_SCHEMA_V1,
+            "focus_posture": focus_posture,
+            "active_focus": &active_focus,
+            "pinned_attachments": &pinned_attachments,
+        });
+        let snapshot_digest = sha256_hex(digest_input.to_string().as_bytes());
+        Self {
+            schema_version: SPATIAL_CONTEXT_SCHEMA_V1.to_string(),
+            snapshot_id,
+            captured_at,
+            focus_posture,
+            active_focus,
+            pinned_attachments,
+            snapshot_digest,
+            grants_authority: false,
+        }
+    }
+
+    /// Returns the single focused `repo_id` only if active focus unambiguously resolves
+    /// to one repository; returns `None` for unselected (`All Workspaces`) or multi-repo focus.
+    pub fn unambiguous_focus_repo_id(&self) -> Option<&str> {
+        if self.focus_posture == FocusPosture::Unselected {
+            return None;
+        }
+        let mut unique: Option<&str> = None;
+        for item in &self.active_focus {
+            let repo = item.repo_id.as_deref()?;
+            match unique {
+                None => unique = Some(repo),
+                Some(prev) if prev == repo => {}
+                Some(_) => return None,
+            }
+        }
+        unique
+    }
+
+    pub fn validate(&self) -> Result<(), OrchestrationError> {
+        if self.schema_version.trim() != SPATIAL_CONTEXT_SCHEMA_V1 {
+            return Err(OrchestrationError::InvalidEnvelope(format!(
+                "unsupported spatial snapshot schema `{}` (expected `{SPATIAL_CONTEXT_SCHEMA_V1}`)",
+                self.schema_version
+            )));
+        }
+        if self.grants_authority {
+            return Err(OrchestrationError::SpatialAuthorityEscalation);
+        }
+        if self.snapshot_id.trim().is_empty() || self.snapshot_digest.trim().is_empty() {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "spatial snapshot requires non-empty `snapshot_id` and `snapshot_digest`"
+                    .to_string(),
+            ));
+        }
+        if self.active_focus.len() + self.pinned_attachments.len() > MAX_SPATIAL_REFS {
+            return Err(OrchestrationError::RawTranscriptDumpRejected);
+        }
+        match self.focus_posture {
+            FocusPosture::Unselected => {
+                if !self.active_focus.is_empty() {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "unselected focus posture must have empty `active_focus`".to_string(),
+                    ));
+                }
+            }
+            FocusPosture::Focused => {
+                if self.active_focus.is_empty() {
+                    return Err(OrchestrationError::InvalidEnvelope(
+                        "focused posture requires at least one `active_focus` reference"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+        for item in &self.active_focus {
+            if item.pinned {
+                return Err(OrchestrationError::InvalidEnvelope(
+                    "dynamic `active_focus` references must have `pinned = false`".to_string(),
+                ));
+            }
+            item.validate()?;
+        }
+        for item in &self.pinned_attachments {
+            if !item.pinned {
+                return Err(OrchestrationError::InvalidEnvelope(
+                    "`pinned_attachments` references must have `pinned = true`".to_string(),
+                ));
+            }
+            item.validate()?;
+        }
+        Ok(())
+    }
+}
+
+/// Mutable live spatial context tracking current viewport focus and explicit pinned attachments.
+///
+/// Navigation mutates `LiveSpatialContext` only; previously captured `SpatialContextSnapshot`s
+/// remain completely immutable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveSpatialContext {
+    active_focus: Vec<SpatialContextRef>,
+    pinned_attachments: Vec<SpatialContextRef>,
+}
+
+impl LiveSpatialContext {
+    /// Start in `All Workspaces` (explicit unselected estate focus).
+    pub fn unselected() -> Self {
+        Self::default()
+    }
+
+    pub fn focus_posture(&self) -> FocusPosture {
+        if self.active_focus.is_empty() {
+            FocusPosture::Unselected
+        } else {
+            FocusPosture::Focused
+        }
+    }
+
+    pub fn active_focus(&self) -> &[SpatialContextRef] {
+        &self.active_focus
+    }
+
+    pub fn pinned_attachments(&self) -> &[SpatialContextRef] {
+        &self.pinned_attachments
+    }
+
+    /// Clear dynamic focus back to `All Workspaces` (preserves explicit pinned attachments).
+    pub fn clear_focus(&mut self) {
+        self.active_focus.clear();
+    }
+
+    /// Navigate dynamic focus to a single spatial reference (preserves pinned attachments).
+    pub fn set_focus(&mut self, reference: SpatialContextRef) -> Result<(), OrchestrationError> {
+        let dynamic = reference.as_dynamic();
+        dynamic.validate()?;
+        self.active_focus = vec![dynamic];
+        Ok(())
+    }
+
+    /// Navigate dynamic focus to a multi-selection of spatial references.
+    pub fn set_multi_focus(
+        &mut self,
+        references: Vec<SpatialContextRef>,
+    ) -> Result<(), OrchestrationError> {
+        if references.len() + self.pinned_attachments.len() > MAX_SPATIAL_REFS {
+            return Err(OrchestrationError::RawTranscriptDumpRejected);
+        }
+        let mut normalized = Vec::with_capacity(references.len());
+        for reference in references {
+            let dynamic = reference.as_dynamic();
+            dynamic.validate()?;
+            if !normalized
+                .iter()
+                .any(|existing: &SpatialContextRef| existing.id == dynamic.id)
+            {
+                normalized.push(dynamic);
+            }
+        }
+        self.active_focus = normalized;
+        Ok(())
+    }
+
+    /// Pin an explicit attachment (`pinned: true`) that persists across subsequent navigation.
+    pub fn pin_attachment(
+        &mut self,
+        reference: SpatialContextRef,
+    ) -> Result<(), OrchestrationError> {
+        let pinned = reference.as_pinned();
+        pinned.validate()?;
+        if !self.pinned_attachments.iter().any(|r| r.id == pinned.id) {
+            if self.active_focus.len() + self.pinned_attachments.len() + 1 > MAX_SPATIAL_REFS {
+                return Err(OrchestrationError::RawTranscriptDumpRejected);
+            }
+            self.pinned_attachments.push(pinned);
+        }
+        Ok(())
+    }
+
+    /// Remove an explicit pinned attachment by reference ID.
+    pub fn unpin_attachment(&mut self, ref_id: &str) -> bool {
+        let before = self.pinned_attachments.len();
+        self.pinned_attachments.retain(|r| r.id != ref_id);
+        self.pinned_attachments.len() != before
+    }
+
+    /// Capture an immutable [`SpatialContextSnapshot`] at submission time.
+    pub fn snapshot(
+        &self,
+        snapshot_id: impl Into<String>,
+        captured_at: impl Into<String>,
+    ) -> SpatialContextSnapshot {
+        SpatialContextSnapshot::build(
+            snapshot_id.into(),
+            captured_at.into(),
+            self.focus_posture(),
+            self.active_focus.clone(),
+            self.pinned_attachments.clone(),
+        )
+    }
+}
+
+/// Asynchronous delivery and correlation state for a submitted work item (#40).
+///
+/// Strictly distinguishes `Submitted` (client-side only) from `Acknowledged`
+/// (requires an actual backend receipt ID; never fabricated locally).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkDeliveryState {
+    Submitted,
+    Acknowledged,
+    Question,
+    Blocked,
+    Result,
+}
+
+impl WorkDeliveryState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Submitted => "submitted",
+            Self::Acknowledged => "acknowledged",
+            Self::Question => "question",
+            Self::Blocked => "blocked",
+            Self::Result => "result",
+        }
+    }
+
+    pub const fn can_transition_to(self, next: Self) -> bool {
+        match (self, next) {
+            (
+                Self::Submitted,
+                Self::Acknowledged | Self::Question | Self::Blocked | Self::Result,
+            ) => true,
+            (
+                Self::Acknowledged,
+                Self::Acknowledged | Self::Question | Self::Blocked | Self::Result,
+            ) => true,
+            (
+                Self::Question,
+                Self::Acknowledged | Self::Question | Self::Blocked | Self::Result,
+            ) => true,
+            (Self::Blocked, Self::Acknowledged | Self::Question | Self::Blocked | Self::Result) => {
+                true
+            }
+            (Self::Result, Self::Result) => true,
+            (Self::Result, _) => false,
+            (_, Self::Submitted) => false,
+        }
+    }
+}
+
+/// Truthful reason why a submitted work item is blocked without fabricating acknowledgement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkBlockReason {
+    Denied,
+    Disconnected,
+    AmbiguousScope,
+    ExternalBlocker,
+}
+
+impl WorkBlockReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Denied => "denied",
+            Self::Disconnected => "disconnected",
+            Self::AmbiguousScope => "ambiguous_scope",
+            Self::ExternalBlocker => "external_blocker",
+        }
+    }
+}
+
+/// Correlated work item bound to an immutable submission snapshot and durable `work_id` (#40).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubmittedWorkRecord {
+    pub work_id: String,
+    pub conversation_id: String,
+    pub source: PromptSource,
+    pub interaction_mode: InteractionMode,
+    pub user_prompt: String,
+    pub submitted_context: SpatialContextSnapshot,
+    pub state: WorkDeliveryState,
+    /// True ONLY after an actual backend acknowledgement receipt has been recorded.
+    pub acknowledged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_receipt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_id: Option<String>,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_reason: Option<WorkBlockReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarification_of_work_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Ephemeral in-memory conversation context session whose lifetime is strictly independent
+/// of any repository selection or agent session (#40).
+///
+/// Architectural invariants:
+/// - **No new task store**: Decapod remains the sole authoritative task store.
+/// - **No keyword routing**: Raw voice/text prompts pass through untouched.
+/// - **Immutable submission snapshots**: Navigating `live_context` never mutates submitted work.
+/// - **Truthful async correlation**: `Submitted` never fabricates `Acknowledged`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversationContextSession {
+    conversation_id: String,
+    live_context: LiveSpatialContext,
+    active_agent_session_id: Option<String>,
+    submitted_work: Vec<SubmittedWorkRecord>,
+    next_seq: u64,
+}
+
+impl ConversationContextSession {
+    pub fn new(conversation_id: impl Into<String>) -> Self {
+        Self {
+            conversation_id: conversation_id.into(),
+            live_context: LiveSpatialContext::unselected(),
+            active_agent_session_id: None,
+            submitted_work: Vec::new(),
+            next_seq: 1,
+        }
+    }
+
+    pub fn conversation_id(&self) -> &str {
+        &self.conversation_id
+    }
+
+    pub fn live_context(&self) -> &LiveSpatialContext {
+        &self.live_context
+    }
+
+    pub fn live_context_mut(&mut self) -> &mut LiveSpatialContext {
+        &mut self.live_context
+    }
+
+    pub fn active_agent_session_id(&self) -> Option<&str> {
+        self.active_agent_session_id.as_deref()
+    }
+
+    /// Attach or switch the observed agent session without resetting conversation lifetime
+    /// or altering any submitted work snapshots.
+    pub fn switch_agent_session(&mut self, session_id: Option<String>) {
+        self.active_agent_session_id = session_id;
+    }
+
+    pub fn submitted_work(&self) -> &[SubmittedWorkRecord] {
+        &self.submitted_work
+    }
+
+    pub fn work(&self, work_id: &str) -> Option<&SubmittedWorkRecord> {
+        self.submitted_work.iter().find(|w| w.work_id == work_id)
+    }
+
+    /// Submit a voice or text prompt with the current live spatial context captured as an
+    /// immutable snapshot. Accepts empty selection (`All Workspaces`) without inventing a repo,
+    /// and starts truthfully in `WorkDeliveryState::Submitted` (`acknowledged: false`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit(
+        &mut self,
+        work_id: impl Into<String>,
+        user_prompt: impl Into<String>,
+        source: PromptSource,
+        interaction_mode: InteractionMode,
+        clarification_of_work_id: Option<String>,
+        routing: Option<&AgentRoutingConfig>,
+        local_override: Option<HarnessRoute>,
+        recent_intents: Vec<RecentIntentRef>,
+        submitted_at: impl Into<String>,
+    ) -> Result<OrchestrationEnvelope, OrchestrationError> {
+        let work_id = work_id.into();
+        if work_id.trim().is_empty() {
+            return Err(OrchestrationError::InvalidEnvelope(
+                "`work_id` must not be empty".to_string(),
+            ));
+        }
+        let ts = submitted_at.into();
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        let snapshot = self.live_context.snapshot(
+            format!("snap-{}-{seq:04}", self.conversation_id),
+            ts.clone(),
+        );
+        snapshot.validate()?;
+
+        let prompt = user_prompt.into();
+        // Preserve explicit unselected estate focus (empty repo_id) when no single repo is focused.
+        let repo_id = snapshot
+            .unambiguous_focus_repo_id()
+            .unwrap_or("")
+            .to_string();
+
+        let mut envelope = OrchestrationEnvelope::new(
+            prompt.clone(),
+            source,
+            repo_id,
+            routing,
+            local_override,
+            recent_intents,
+        )
+        .with_conversation_id(self.conversation_id.clone())
+        .with_work_id(work_id.clone())
+        .with_interaction_mode(interaction_mode)
+        .with_spatial_context(snapshot.clone());
+
+        if let Some(ref target_work_id) = clarification_of_work_id {
+            envelope = envelope.with_clarification_of(target_work_id.clone());
+        }
+        envelope.validate()?;
+
+        self.submitted_work.push(SubmittedWorkRecord {
+            work_id,
+            conversation_id: self.conversation_id.clone(),
+            source,
+            interaction_mode,
+            user_prompt: redact_secrets(&prompt),
+            submitted_context: snapshot,
+            state: WorkDeliveryState::Submitted,
+            acknowledged: false,
+            ack_receipt_id: None,
+            run_id: None,
+            todo_id: None,
+            summary: "Submitted (awaiting backend acknowledgement)".to_string(),
+            question: None,
+            block_reason: None,
+            clarification_of_work_id,
+            created_at: ts.clone(),
+            updated_at: ts,
+        });
+
+        Ok(envelope)
+    }
+
+    /// Record an actual backend acknowledgement correlated by durable `work_id`.
+    /// Rejects empty `ack_receipt_id` so acknowledgements can never be fabricated.
+    pub fn record_ack(
+        &mut self,
+        work_id: &str,
+        ack_receipt_id: impl Into<String>,
+        run_id: Option<String>,
+        todo_id: Option<String>,
+        summary: impl Into<String>,
+        updated_at: impl Into<String>,
+    ) -> Result<&SubmittedWorkRecord, OrchestrationError> {
+        let receipt_id = ack_receipt_id.into();
+        if receipt_id.trim().is_empty() {
+            return Err(OrchestrationError::InvalidLifecycleTransition(
+                "acknowledgement requires a non-empty backend `ack_receipt_id`".to_string(),
+            ));
+        }
+        let rec = self
+            .submitted_work
+            .iter_mut()
+            .find(|w| w.work_id == work_id)
+            .ok_or_else(|| OrchestrationError::WorkNotFound(work_id.to_string()))?;
+        if !rec.state.can_transition_to(WorkDeliveryState::Acknowledged) {
+            return Err(OrchestrationError::InvalidLifecycleTransition(format!(
+                "cannot acknowledge work `{work_id}` from state `{}`",
+                rec.state.as_str()
+            )));
+        }
+        rec.state = WorkDeliveryState::Acknowledged;
+        rec.acknowledged = true;
+        rec.ack_receipt_id = Some(receipt_id);
+        if run_id.is_some() {
+            rec.run_id = run_id;
+        }
+        if todo_id.is_some() {
+            rec.todo_id = todo_id;
+        }
+        rec.summary = redact_secrets(summary.into().trim());
+        rec.block_reason = None;
+        rec.question = None;
+        rec.updated_at = updated_at.into();
+        Ok(rec)
+    }
+
+    /// Record a clarification question correlated by durable `work_id`.
+    pub fn record_question(
+        &mut self,
+        work_id: &str,
+        question: impl Into<String>,
+        summary: impl Into<String>,
+        updated_at: impl Into<String>,
+    ) -> Result<&SubmittedWorkRecord, OrchestrationError> {
+        let clean_q = redact_secrets(question.into().trim());
+        if clean_q.is_empty() {
+            return Err(OrchestrationError::InvalidLifecycleTransition(
+                "question transition requires non-empty question text".to_string(),
+            ));
+        }
+        let rec = self
+            .submitted_work
+            .iter_mut()
+            .find(|w| w.work_id == work_id)
+            .ok_or_else(|| OrchestrationError::WorkNotFound(work_id.to_string()))?;
+        if !rec.state.can_transition_to(WorkDeliveryState::Question) {
+            return Err(OrchestrationError::InvalidLifecycleTransition(format!(
+                "cannot ask question on work `{work_id}` from state `{}`",
+                rec.state.as_str()
+            )));
+        }
+        rec.state = WorkDeliveryState::Question;
+        rec.question = Some(clean_q);
+        rec.summary = redact_secrets(summary.into().trim());
+        rec.updated_at = updated_at.into();
+        Ok(rec)
+    }
+
+    /// Record a truthful blocked state (denied, disconnected, ambiguous scope, or external
+    /// blocker) without fabricating acknowledgement.
+    pub fn record_blocked(
+        &mut self,
+        work_id: &str,
+        reason: WorkBlockReason,
+        summary: impl Into<String>,
+        updated_at: impl Into<String>,
+    ) -> Result<&SubmittedWorkRecord, OrchestrationError> {
+        let rec = self
+            .submitted_work
+            .iter_mut()
+            .find(|w| w.work_id == work_id)
+            .ok_or_else(|| OrchestrationError::WorkNotFound(work_id.to_string()))?;
+        if !rec.state.can_transition_to(WorkDeliveryState::Blocked) {
+            return Err(OrchestrationError::InvalidLifecycleTransition(format!(
+                "cannot block work `{work_id}` from state `{}`",
+                rec.state.as_str()
+            )));
+        }
+        rec.state = WorkDeliveryState::Blocked;
+        rec.block_reason = Some(reason);
+        rec.summary = redact_secrets(summary.into().trim());
+        rec.updated_at = updated_at.into();
+        Ok(rec)
+    }
+
+    /// Record a terminal result correlated by durable `work_id`.
+    pub fn record_result(
+        &mut self,
+        work_id: &str,
+        summary: impl Into<String>,
+        updated_at: impl Into<String>,
+    ) -> Result<&SubmittedWorkRecord, OrchestrationError> {
+        let rec = self
+            .submitted_work
+            .iter_mut()
+            .find(|w| w.work_id == work_id)
+            .ok_or_else(|| OrchestrationError::WorkNotFound(work_id.to_string()))?;
+        if !rec.state.can_transition_to(WorkDeliveryState::Result) {
+            return Err(OrchestrationError::InvalidLifecycleTransition(format!(
+                "cannot complete work `{work_id}` from state `{}`",
+                rec.state.as_str()
+            )));
+        }
+        rec.state = WorkDeliveryState::Result;
+        rec.question = None;
+        rec.block_reason = None;
+        rec.summary = redact_secrets(summary.into().trim());
+        rec.updated_at = updated_at.into();
+        Ok(rec)
     }
 }

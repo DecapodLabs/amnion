@@ -1059,6 +1059,17 @@ pub trait ActionRouter {
         repo: &Path,
         envelope: &OrchestrationEnvelope,
     ) -> ActionReceipt {
+        self.submit_estate_orchestration_envelope(Some(repo), envelope)
+    }
+    /// Submit an orchestration envelope with optional repository selection (#40).
+    ///
+    /// Accepts `repo = None` for estate-level (`All Workspaces`) voice/text intents
+    /// without inventing or defaulting to an arbitrary repository.
+    fn submit_estate_orchestration_envelope(
+        &self,
+        repo: Option<&Path>,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
         if let Err(err) = envelope.validate() {
             return ActionReceipt {
                 request_id: next_request_id(),
@@ -1066,7 +1077,7 @@ pub trait ActionRouter {
                 intent_id: None,
                 run_id: None,
                 session_id: None,
-                work_unit_id: None,
+                work_unit_id: envelope.work_id.clone(),
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: err.to_string(),
@@ -1074,7 +1085,22 @@ pub trait ActionRouter {
                 authoritative: false,
             };
         }
-        self.submit_intent(repo, &envelope.user_prompt)
+        match repo {
+            Some(path) => self.submit_intent(path, &envelope.user_prompt),
+            None => ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_orchestration_envelope".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: envelope.work_id.clone(),
+                decision_id: None,
+                state: ReceiptState::Unavailable,
+                message: "Estate-level unselected dispatch is unavailable on this router; no repository invented".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            },
+        }
     }
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
         let mut receipt = self.submit_intent(repo, prompt);
@@ -1290,16 +1316,46 @@ impl ActionRouter for GuardedActionRouter<'_> {
         repo: &Path,
         envelope: &OrchestrationEnvelope,
     ) -> ActionReceipt {
-        if let Err(reason) = enforce_request_mode(self.mode, "submit_intent") {
+        self.submit_estate_orchestration_envelope(Some(repo), envelope)
+    }
+
+    fn submit_estate_orchestration_envelope(
+        &self,
+        repo: Option<&Path>,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        if let Err(err) = envelope.validate() {
+            return ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_orchestration_envelope".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: envelope.work_id.clone(),
+                decision_id: None,
+                state: ReceiptState::Rejected,
+                message: err.to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+        if envelope.interaction_mode.requires_governed_change_mode()
+            && let Err(reason) = enforce_request_mode(self.mode, "submit_intent")
+        {
+            let corr = ActionCorrelation {
+                work_unit_id: envelope.work_id.clone(),
+                ..ActionCorrelation::default()
+            };
             return self.rejected_read_only(
                 "submit_orchestration_envelope",
                 None,
                 None,
-                None,
+                Some(&corr),
                 reason,
             );
         }
-        self.inner.submit_orchestration_envelope(repo, envelope)
+        self.inner
+            .submit_estate_orchestration_envelope(repo, envelope)
     }
 
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
@@ -1567,9 +1623,21 @@ impl ActionRouter for ReadOnlyActionRouter {
     fn submit_orchestration_envelope(
         &self,
         _repo: &Path,
-        _envelope: &OrchestrationEnvelope,
+        envelope: &OrchestrationEnvelope,
     ) -> ActionReceipt {
-        self.unavailable("submit_orchestration_envelope", None, None, None)
+        self.submit_estate_orchestration_envelope(None, envelope)
+    }
+
+    fn submit_estate_orchestration_envelope(
+        &self,
+        _repo: Option<&Path>,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
+        let corr = ActionCorrelation {
+            work_unit_id: envelope.work_id.clone(),
+            ..ActionCorrelation::default()
+        };
+        self.unavailable("submit_orchestration_envelope", None, None, Some(&corr))
     }
 
     fn submit_intent_for_todo(&self, _repo: &Path, _prompt: &str, todo_id: &str) -> ActionReceipt {
@@ -2171,6 +2239,14 @@ impl ActionRouter for PincherActionRouter {
         repo: &Path,
         envelope: &OrchestrationEnvelope,
     ) -> ActionReceipt {
+        self.submit_estate_orchestration_envelope(Some(repo), envelope)
+    }
+
+    fn submit_estate_orchestration_envelope(
+        &self,
+        repo: Option<&Path>,
+        envelope: &OrchestrationEnvelope,
+    ) -> ActionReceipt {
         if let Err(err) = envelope.validate() {
             return ActionReceipt {
                 request_id: next_request_id(),
@@ -2178,7 +2254,7 @@ impl ActionRouter for PincherActionRouter {
                 intent_id: None,
                 run_id: None,
                 session_id: None,
-                work_unit_id: None,
+                work_unit_id: envelope.work_id.clone(),
                 decision_id: None,
                 state: ReceiptState::Rejected,
                 message: err.to_string(),
@@ -2187,10 +2263,21 @@ impl ActionRouter for PincherActionRouter {
             };
         }
         if self.pincher_url.is_some() {
-            return self.post_http(
-                "/v1/intents",
+            let endpoint = match envelope.interaction_mode {
+                crate::orchestration::InteractionMode::ReadOnlyInquiry => "/v1/explain",
+                crate::orchestration::InteractionMode::Clarification
+                | crate::orchestration::InteractionMode::GovernedExecution => "/v1/intents",
+            };
+            let repo_val = match repo {
+                Some(path) => Value::String(path.to_string_lossy().to_string()),
+                None => Value::Null,
+            };
+            let mut receipt = self.post_http(
+                endpoint,
                 json!({
-                    "repo": repo.to_string_lossy(),
+                    "repo": repo_val,
+                    "scope": if repo.is_none() { "estate_unselected" } else { "repository" },
+                    "interaction_mode": envelope.interaction_mode.as_str(),
                     "prompt": envelope.user_prompt,
                     "orchestration_envelope": envelope,
                 }),
@@ -2198,8 +2285,27 @@ impl ActionRouter for PincherActionRouter {
                 None,
                 None,
             );
+            if receipt.work_unit_id.is_none() {
+                receipt.work_unit_id = envelope.work_id.clone();
+            }
+            return receipt;
         }
-        self.submit_intent(repo, &envelope.user_prompt)
+        match repo {
+            Some(path) => self.submit_intent(path, &envelope.user_prompt),
+            None => ActionReceipt {
+                request_id: next_request_id(),
+                action_kind: "submit_orchestration_envelope".to_string(),
+                intent_id: None,
+                run_id: None,
+                session_id: None,
+                work_unit_id: envelope.work_id.clone(),
+                decision_id: None,
+                state: ReceiptState::Unavailable,
+                message: "Estate-level unselected dispatch requires a Pincher HTTP endpoint; no repository invented".to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            },
+        }
     }
 
     fn submit_intent_for_todo(&self, repo: &Path, prompt: &str, todo_id: &str) -> ActionReceipt {
