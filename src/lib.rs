@@ -10,6 +10,7 @@
 
 pub mod actions;
 pub mod app;
+pub mod attention_routing;
 pub mod decapod_enrichment;
 pub mod decapod_todo;
 pub mod events;
@@ -32,6 +33,16 @@ pub use actions::{
     ReceiptAckLedger, ReceiptAckOutcome, ReceiptAckRejection, ReceiptState,
 };
 pub use app::{App, DetailTab, InputMode, SavedWorkFocus, UiPreferences, Verbosity};
+pub use attention_routing::{
+    ATTENTION_ROUTING_SCHEMA_V1, AccessState, AgingReport, AttentionLifecycleItem,
+    AttentionLifecycleState, AttentionMessage, AttentionMessageClass, AttentionRoutingEngine,
+    AttentionRoutingPolicy, ComprehensionState, CorrectionRoutingReport, DeliveryBoundary,
+    DeliveryStrategyMetrics, DeliverySuppressionReason, DispositionState, EvidenceUsageRecord,
+    MinimalCorrectionPayload, PullVsTargetedComparison, ReceiptRejectionReason,
+    RecipientRegistration, ResurfaceContext, ResurfaceReport, ResurfaceTrigger,
+    RevisionBoundReceipt, RouteMessageOutcome, ScopedCorrectionNotice, WakeDecision,
+    contains_instruction_injection, evaluate_pull_vs_targeted,
+};
 pub use decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
     InquisitionRpcInputs, RpcOpOutcome, synthesize_from_supervisory_output,

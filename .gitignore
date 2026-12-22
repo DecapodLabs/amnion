@@ -25,3 +25,6 @@ target/
 !.decapod/managed/.manifest.json
 !.decapod/managed/specs/
 !.decapod/managed/specs/*.md
+.decapod/memoria/*.lock
+.decapod/memoria/.local
+.decapod/memoria/.local/*
