@@ -53,6 +53,11 @@
       "id": "cp-amnion-43-2",
       "summary": "Refresh Decapod 0.199.0 entrypoints, .gitignore memoria rules, plan approval, and spec reviews (#43)",
       "input_digest": "sha256:5a30f5ad3b02917799c39179de65dd202a981b8fd795bed48c9e09486236114d"
+    },
+    {
+      "id": "cp-amnion-43-3",
+      "summary": "Re-bind spec reviews to refreshed repo signal fingerprint (#43)",
+      "input_digest": "sha256:ddae68e01c7d55dffac5bb3ff9ece1b579186f1e6b5ce8742fd079ced44b9be7"
     }
   ],
   "intents": {
@@ -97,32 +102,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Documented #43 risk mitigations for passive model wakes, receipt/comprehension separation, evidence preservation, and scoped correction delivery",
-          "reviewed_code_fingerprint": "09759cd1cd0ab41bfd4e726340421d41db7af1dd9c8b28648057d95cfeb088fb",
-          "reviewed_diff_fingerprint": "2ea25401c014abc468ee4c50d2870452fdecf10c00e43e35a11e3caf8fc04fe8",
+          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
+          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
           "spec_material_hash": "121b8e53803cc743df1de1c1a6f289f52210f1d9cec043af5b077c0925a7efd7"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Documented #43 decapod.attention.routing.v1 types, engine APIs, and pull-vs-targeted comparison helpers",
-          "reviewed_code_fingerprint": "09759cd1cd0ab41bfd4e726340421d41db7af1dd9c8b28648057d95cfeb088fb",
-          "reviewed_diff_fingerprint": "2ea25401c014abc468ee4c50d2870452fdecf10c00e43e35a11e3caf8fc04fe8",
+          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
+          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
           "spec_material_hash": "fb06501fb697af6f88038ba0268ea130221411cbabda6802fdbb5ed7cda0121f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "No change to CLI/TUI deployment or operational runtime topology; #43 adds pure foreground library qualification primitives",
-          "reviewed_code_fingerprint": "09759cd1cd0ab41bfd4e726340421d41db7af1dd9c8b28648057d95cfeb088fb",
-          "reviewed_diff_fingerprint": "2ea25401c014abc468ee4c50d2870452fdecf10c00e43e35a11e3caf8fc04fe8",
+          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
+          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
           "spec_material_hash": "e620511a77880dde2171f2041b0fe2b3a1fc603b8e3d2976bb8d75e740d71c9f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "No change to security enforcement profile or trust boundaries; #43 enforces existing Decapod authority and private compartment isolation",
-          "reviewed_code_fingerprint": "09759cd1cd0ab41bfd4e726340421d41db7af1dd9c8b28648057d95cfeb088fb",
-          "reviewed_diff_fingerprint": "2ea25401c014abc468ee4c50d2870452fdecf10c00e43e35a11e3caf8fc04fe8",
+          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
+          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
@@ -134,7 +139,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797977171Z"
+      "updated_at": "1797977352Z"
     },
     "trajectory": {
       "active_boundaries": [
