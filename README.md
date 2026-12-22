@@ -1,6 +1,6 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.171.0-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.199.0-dc2626)](https://github.com/DecapodLabs/decapod)
 
 Amnion is the human-facing terminal UI/UX for governed agent work: the quiet
 place where Pincher execution becomes visible and Decapod evidence stays

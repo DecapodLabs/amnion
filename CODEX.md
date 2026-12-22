@@ -1,5 +1,5 @@
-<!-- decapod-release: 0.196.1 -->
-<!-- decapod-fingerprint: d62b57402e40d0e1ff55fc27670bdc726887ef8963ac1fbe009c588e1d03b200 -->
+<!-- decapod-release: 0.199.0 -->
+<!-- decapod-fingerprint: e1623797896c52ffd2f95d3c9f5052942e39804dd033a7f1c0e7f6d9cfd2867f -->
 # CODEX.md - Agent Entrypoint
 
 You are working in a Decapod-managed repository.
@@ -24,7 +24,7 @@ Run this gate once when the agent starts and again after every new prompt or use
 - Agent-held request context (the prompt, conversation, and user clarifications) remains authoritative for request meaning across workspace isolation. The workspace is the detached filesystem for execution; todos govern ownership, collision avoidance, lifecycle, and handoff. A missing workspace-local todo projection does not invalidate the prompt. Preserve the discrepancy in trajectory/proof evidence and follow `TODO_PROJECTION_MISSING` recovery in `decapod docs` without redundant intent clarification. Clear context does not establish ownership or waive execution gates; continue when the applicable gates are satisfied, and resolve real ambiguity or conflicts.
 - Read `.decapod/config.toml` before planning; it captures project name, summary, architecture, primary languages, and entrypoint preferences.
 - Treat `.decapod/config.toml` as human-editable project context. You may update it when user intent or project direction changes.
-- Read `.decapod/OVERRIDE.md` when present; it is the repo-local place for constitution overrides.
+- Read `.decapod/OVERRIDE.md` when present; it is the repo-local place for constitution overrides. Use this repository's Memoria store at `.decapod/memoria/` to retain important project knowledge and consult it when relevant. Keep project knowledge inside this repository.
 - Do not mutate machine-owned Decapod state under `.decapod/` directly; use Decapod CLI surfaces for generated attestations, projections, data, workspaces, sessions, governance artifacts, and manifests. The authored semantic prose in `.decapod/managed/specs/*.md` is the narrow exception: edit it directly in the isolated workspace, preserve generated blocks, and refresh with the CLI afterward.
 
 ## Quick Start
