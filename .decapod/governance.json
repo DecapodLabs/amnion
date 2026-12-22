@@ -58,6 +58,11 @@
       "id": "cp-amnion-43-3",
       "summary": "Re-bind spec reviews to refreshed repo signal fingerprint (#43)",
       "input_digest": "sha256:ddae68e01c7d55dffac5bb3ff9ece1b579186f1e6b5ce8742fd079ced44b9be7"
+    },
+    {
+      "id": "cp-amnion-43-4",
+      "summary": "Fix clippy lints, verify 8/8 qualification tests, refresh specs and spec reviews (#43)",
+      "input_digest": "sha256:31c7217e87ea70a2a3520541d0f4b49a98be3f04c058c80a9a7745aa5bb2477d"
     }
   ],
   "intents": {
@@ -102,32 +107,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Documented #43 risk mitigations for passive model wakes, receipt/comprehension separation, evidence preservation, and scoped correction delivery",
-          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
-          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
+          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
+          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
           "spec_material_hash": "121b8e53803cc743df1de1c1a6f289f52210f1d9cec043af5b077c0925a7efd7"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "Documented #43 decapod.attention.routing.v1 types, engine APIs, and pull-vs-targeted comparison helpers",
-          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
-          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
+          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
+          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
           "spec_material_hash": "fb06501fb697af6f88038ba0268ea130221411cbabda6802fdbb5ed7cda0121f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "No change to CLI/TUI deployment or operational runtime topology; #43 adds pure foreground library qualification primitives",
-          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
-          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
+          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
+          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
           "spec_material_hash": "e620511a77880dde2171f2041b0fe2b3a1fc603b8e3d2976bb8d75e740d71c9f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "No change to security enforcement profile or trust boundaries; #43 enforces existing Decapod authority and private compartment isolation",
-          "reviewed_code_fingerprint": "97538840ff187dc53f53d2d794660e4d65253da25bc1bc2779c92f461e025321",
-          "reviewed_diff_fingerprint": "405426489b48f98e9beb6ac76a9c538147aaef6b6d85c2b2b623245cb3c7e93e",
+          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
+          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
           "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
         }
       ],
@@ -139,14 +144,27 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797977352Z"
+      "updated_at": "1797977802Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:f79e4c4aa9dba17867730f1bee755d579b04d13d3dae94438d03f10e7380fc22",
-      "checks": [],
+      "artifact_hash": "sha256:0feaedf7847b52126fe63a542de2a1f173bbd4b6efa6d741daa84747120414a9",
+      "checks": [
+        {
+          "name": "attention_routing_qualification_43",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-fmt",
+          "status": "passed"
+        }
+      ],
       "current_phase": "intent",
       "custody": {
         "events": [
@@ -175,10 +193,17 @@
             "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MAFW3YKGZ7QX284FFJBFA6XX",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAFW3YKGZ7QX284FFJBFA6XX": {
@@ -219,6 +244,21 @@
                   "root"
                 ],
                 "sequence": 5,
+                "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:6",
+                "observations": [],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "attention_routing_qualification_43"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
                 "validation_findings": []
               }
             ]

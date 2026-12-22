@@ -423,9 +423,7 @@ fn duplicate_stale_superseded_reconnect_missed_wake_and_unauthorized_routing_pre
 
     let mut stale_msg = req;
     stale_msg.message_id = "msg-stale".to_string();
-    stale_msg.freshness = SourceFreshness::Stale {
-        reason: "lagging mirror".to_string(),
-    };
+    stale_msg.freshness = SourceFreshness::Stale { age_seconds: 900 };
     assert!(matches!(
         engine.route_message(stale_msg),
         RouteMessageOutcome::Rejected { .. }
@@ -564,7 +562,7 @@ fn cross_session_continuity_explicit_dismissal_irrelevant_resurfacing_and_bounde
         engine.route_message(msg);
         engine
             .defer_item(
-                &format!("rcpt-def-{idx}"),
+                format!("rcpt-def-{idx}"),
                 &format!("msg-burst-{idx}"),
                 "agent:worker-1",
                 "sess-1",

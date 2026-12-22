@@ -1078,10 +1078,8 @@ impl AttentionRoutingEngine {
             }
             DispositionState::AdoptedWithProofRef {
                 decapod_proof_ref, ..
-            } => {
-                if receipt.source != SourceType::Decapod || decapod_proof_ref.trim().is_empty() {
-                    return Err(ReceiptRejectionReason::AdoptionRequiresDecapodProofRef);
-                }
+            } if receipt.source != SourceType::Decapod || decapod_proof_ref.trim().is_empty() => {
+                return Err(ReceiptRejectionReason::AdoptionRequiresDecapodProofRef);
             }
             _ => {}
         }
@@ -1587,11 +1585,9 @@ pub fn evaluate_pull_vs_targeted(
     } else {
         0
     };
-    let pull_reach_bps = if total_affected_deliveries == 0 {
-        10_000
-    } else {
-        ((pull_reached * 10_000) / total_affected_deliveries) as u32
-    };
+    let pull_reach_bps = (pull_reached * 10_000)
+        .checked_div(total_affected_deliveries)
+        .map_or(10_000, |v| v as u32);
     let pull_repeated_reads = total_recipients
         .saturating_mul(poll_cycles.saturating_sub(1))
         .saturating_mul(
@@ -1608,12 +1604,9 @@ pub fn evaluate_pull_vs_targeted(
     let pull_false_wakes =
         total_recipients.saturating_mul(passive_updates.saturating_add(generic_findings));
 
-    let targeted_reach_bps = if total_affected_deliveries == 0 {
-        10_000
-    } else {
-        ((targeted_reached_dependents.min(total_affected_deliveries) * 10_000)
-            / total_affected_deliveries) as u32
-    };
+    let targeted_reach_bps = (targeted_reached_dependents.min(total_affected_deliveries) * 10_000)
+        .checked_div(total_affected_deliveries)
+        .map_or(10_000, |v| v as u32);
 
     PullVsTargetedComparison {
         pull_metrics: DeliveryStrategyMetrics {
