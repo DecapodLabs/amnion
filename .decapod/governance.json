@@ -50,6 +50,14 @@
       "proof_refs": [
         "tests/scheduled_signal_decisions_49.rs"
       ]
+    },
+    {
+      "id": "cp-amnion-49-fix-serde-and-digest-test",
+      "summary": "Fix serde internal tag naming on rejection enums and align external blocker digest fixture; all #49 tests and clippy pass",
+      "input_digest": "sha256:e4a412ba270f72d95959e8b5bcca14f0f3ff7c41672d3dafa250b1a28c8c81dc",
+      "proof_refs": [
+        "tests/scheduled_signal_decisions_49.rs"
+      ]
     }
   ],
   "intents": {
@@ -93,33 +101,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented #49 unattended_intake composition, cross-transport dedupe, writeback ledger, async decision store, and digest boundaries",
-          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
-          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "reason": "Re-bound after serde tag and digest test fixture updates for #49",
+          "reviewed_code_fingerprint": "5d5424fb835abc3117f606bb59c66ae97ee17486ce6b34758da8b406b98b1795",
+          "reviewed_diff_fingerprint": "7d517f988d7a534d6f63489a981ddcd55e31800d04f122cd8048f3f56f247702",
           "spec_material_hash": "bcc5ce6046d5dde444ce41b93053aa7ad25d4a2dfb9325eaf3034e1ec4bee522"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented src/unattended_intake.rs public library contracts and amnion digest / amnion decisions CLI surfaces",
-          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
-          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "reason": "Re-bound after serde tag and digest test fixture updates for #49",
+          "reviewed_code_fingerprint": "5d5424fb835abc3117f606bb59c66ae97ee17486ce6b34758da8b406b98b1795",
+          "reviewed_diff_fingerprint": "7d517f988d7a534d6f63489a981ddcd55e31800d04f122cd8048f3f56f247702",
           "spec_material_hash": "f7b8abd4cf92dea4aaf4b73384bfd47d8127e977596f7b47a0141951ce04f7e1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Documented foreground JSON-serializable ledgers and terminal client digest/decision retrieval operations for #49",
-          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
-          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "reason": "Re-bound after serde tag and digest test fixture updates for #49",
+          "reviewed_code_fingerprint": "5d5424fb835abc3117f606bb59c66ae97ee17486ce6b34758da8b406b98b1795",
+          "reviewed_diff_fingerprint": "7d517f988d7a534d6f63489a981ddcd55e31800d04f122cd8048f3f56f247702",
           "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented #49 threat model: untrusted signal rejection, revocable writeback grants, fail-closed async resume matrix, and zero-leak digests",
-          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
-          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "reason": "Re-bound after serde tag and digest test fixture updates for #49",
+          "reviewed_code_fingerprint": "5d5424fb835abc3117f606bb59c66ae97ee17486ce6b34758da8b406b98b1795",
+          "reviewed_diff_fingerprint": "7d517f988d7a534d6f63489a981ddcd55e31800d04f122cd8048f3f56f247702",
           "spec_material_hash": "e267c1f0e32a48ec855b8255d9ab230d6d9994bdaa4c09a61b0d5ece928af701"
         }
       ],
@@ -131,7 +139,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798147432Z"
+      "updated_at": "1798148424Z"
     },
     "trajectory": {
       "active_boundaries": [

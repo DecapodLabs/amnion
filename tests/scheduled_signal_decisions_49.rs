@@ -305,6 +305,7 @@ fn bounded_poll_and_schedule_intake_reuses_adapters_dedupes_cross_transport_and_
             &TicketIntakeQuery {
                 limit: 50,
                 required_labels: vec!["intake".to_string()],
+                ..TicketIntakeQuery::default()
             },
             "cur-poll-1",
             "2026-12-24T12:00:00Z",
@@ -1768,7 +1769,7 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
             "readback_verified": true,
             "evidence_refs": ["decapod:obs:49"]
         })),
-        // Second intent: blocked external prerequisite + stale source coverage gap!
+        // Second intent: fresh blocked external prerequisite.
         SourceEvent::new(
             "b1",
             "intent.created",
@@ -1779,7 +1780,6 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         .with_schema_version(PINCHER_HOST_SCHEMA_V1)
         .with_sequence(17)
         .with_repo_id("repo:DecapodLabs/amnion")
-        .with_freshness(SourceFreshness::Stale { age_seconds: 900 })
         .with_payload(json!({ "title": "Blocked deployment prereq" })),
         SourceEvent::new(
             "b2",
@@ -1791,13 +1791,25 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         .with_schema_version(PINCHER_HOST_SCHEMA_V1)
         .with_sequence(18)
         .with_repo_id("repo:DecapodLabs/amnion")
-        .with_freshness(SourceFreshness::Stale { age_seconds: 900 })
         .with_payload(json!({
             "blocker_id": "blk-reg-49",
-            "kind": "credential",
+            "kind": "credentials",
             "prerequisite": "container_registry_access",
             "reason": format!("Registry scope requires operator setup (redacted {secret})")
         })),
+        // Third intent: stale source coverage gap!
+        SourceEvent::new(
+            "s1",
+            "work.progress",
+            "2026-12-24T14:04:30Z",
+            SourceType::Pincher,
+            "intent:stale-3",
+        )
+        .with_schema_version(PINCHER_HOST_SCHEMA_V1)
+        .with_sequence(19)
+        .with_repo_id("repo:DecapodLabs/amnion")
+        .with_freshness(SourceFreshness::Stale { age_seconds: 900 })
+        .with_payload(json!({ "summary": "Stale telemetry snapshot" })),
     ];
     let state = Reducer::new().reduce(events);
     let projections = state.projections();
@@ -1865,7 +1877,7 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
     );
     assert_eq!(
         digest_v1.blocked_dispositions[0].proof_state,
-        AuthoritativeProofState::Incomplete
+        AuthoritativeProofState::Blocked
     );
     // Section 5: exact externally verified outcome & publication references.
     assert_eq!(digest_v1.verified_outcome_refs.len(), 1);
@@ -1891,7 +1903,7 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         digest_v1
             .missing_or_unknown_coverage
             .iter()
-            .any(|g| g.intent_id == "intent:blocked-2"
+            .any(|g| g.intent_id == "intent:stale-3"
                 && g.coverage_status == ObservationCoverageStatus::Stale)
     );
 

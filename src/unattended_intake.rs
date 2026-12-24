@@ -1496,7 +1496,7 @@ impl SignalIntakeCoordinator {
 
 /// Fail-closed rejection reason when authorizing or mirroring an outbound milestone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum WritebackRejectionReason {
     WritebackNotAuthorized {
         detail: String,
@@ -2367,7 +2367,7 @@ pub struct MinimumInfoNotification {
 /// Fail-closed rejection reasons for asynchronous decision response submission or
 /// fresh-agent resume admissibility verification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecisionResumeRejection {
     DecisionNotFound {
         decision_id: String,
