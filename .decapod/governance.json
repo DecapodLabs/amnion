@@ -1,8 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "31fe12adf4152125f826808122aa54b341bc3aa4",
-    "release": "v0.4.1",
+    "accepted_commit": "932e903b09f85ff9c6776a888a0352c6551502f2",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -28,45 +27,34 @@
     }
   },
   "change": {
-    "id": "change_01MAFW3YBYS7KP9M7QZD9N1JF1",
-    "base_commit": "31fe12adf4152125f826808122aa54b341bc3aa4",
+    "id": "change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+    "base_commit": "932e903b09f85ff9c6776a888a0352c6551502f2",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-43": {
-      "statement": "Amnion qualifies attention routing, revision-bound acknowledgment, lifecycle resurfacing, and scoped correction delivery (#43) without false passive-update model wakes, receipt/comprehension conflation, age-deleted evidence, private leakage, or embedded note instruction injection.",
-      "falsifier": "Any test in tests/attention_routing_qualification_43.rs fails, cargo clippy/fmt fails, or decapod validate fails.",
+    "claim-amnion-readme-front-door": {
+      "statement": "README.md opens with a plain-English capability summary and 4-step quick workflow before the CLI reference, retains cargo install amnion-ai, and reflects Decapod v0.201.0.",
+      "falsifier": "README omits cargo install amnion-ai, retains stale v0.199.0 badge, or decapod validate fails.",
       "status": "supported",
       "proof_refs": [
-        "decapod validate",
-        "tests/attention_routing_qualification_43.rs"
+        "decapod validate"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-amnion-43-1",
-      "summary": "Implement attention routing, revision-bound receipt, lifecycle resurfacing, scoped correction delivery, qualification suite, and living specs (#43)",
-      "input_digest": "sha256:843b55867ef8bcc85b57fe1ce20504ef5ef0725cb96265698632f38648b0d2e9"
+      "id": "chk-amnion-1",
+      "summary": "Polish Amnion README front door, sync v0.201.0 badge, and refresh living specs/governance",
+      "input_digest": "sha256:d869f163ada430bf46d2996aebaf00c73df08288b38d97d323692b3d6424b278"
     },
     {
-      "id": "cp-amnion-43-2",
-      "summary": "Refresh Decapod 0.199.0 entrypoints, .gitignore memoria rules, plan approval, and spec reviews (#43)",
-      "input_digest": "sha256:5a30f5ad3b02917799c39179de65dd202a981b8fd795bed48c9e09486236114d"
-    },
-    {
-      "id": "cp-amnion-43-3",
-      "summary": "Re-bind spec reviews to refreshed repo signal fingerprint (#43)",
-      "input_digest": "sha256:ddae68e01c7d55dffac5bb3ff9ece1b579186f1e6b5ce8742fd079ced44b9be7"
-    },
-    {
-      "id": "cp-amnion-43-4",
-      "summary": "Fix clippy lints, verify 8/8 qualification tests, refresh specs and spec reviews (#43)",
-      "input_digest": "sha256:31c7217e87ea70a2a3520541d0f4b49a98be3f04c058c80a9a7745aa5bb2477d"
+      "id": "chk-amnion-2",
+      "summary": "Refresh release-bound 0.201.0 agent entrypoints and specs manifest",
+      "input_digest": "sha256:a31b79a611b1ed24b3d0537e75ad5057236e803b91cd88e1c67eb47087075d3f"
     }
   ],
   "intents": {
-    "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1": {
+    "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -76,14 +64,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+      "id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Qualify attention routing, revision-bound acknowledgment, and scoped correction delivery (DecapodLabs/amnion#43)",
-      "refined_intent": "Qualify attention routing, revision-bound acknowledgment, and scoped correction delivery (DecapodLabs/amnion#43)",
+      "raw_intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
+      "refined_intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -96,130 +84,74 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Qualify attention routing, revision-bound acknowledgment, and scoped correction delivery (DecapodLabs/amnion#43)",
+      "intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented #43 risk mitigations for passive model wakes, receipt/comprehension separation, evidence preservation, and scoped correction delivery",
-          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
-          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
-          "spec_material_hash": "121b8e53803cc743df1de1c1a6f289f52210f1d9cec043af5b077c0925a7efd7"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented #43 decapod.attention.routing.v1 types, engine APIs, and pull-vs-targeted comparison helpers",
-          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
-          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
-          "spec_material_hash": "fb06501fb697af6f88038ba0268ea130221411cbabda6802fdbb5ed7cda0121f"
-        },
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "No change to CLI/TUI deployment or operational runtime topology; #43 adds pure foreground library qualification primitives",
-          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
-          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
-          "spec_material_hash": "e620511a77880dde2171f2041b0fe2b3a1fc603b8e3d2976bb8d75e740d71c9f"
-        },
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "No change to security enforcement profile or trust boundaries; #43 enforces existing Decapod authority and private compartment isolation",
-          "reviewed_code_fingerprint": "a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9",
-          "reviewed_diff_fingerprint": "e1e7a2b9d3663fbf1e438674d1810ce9fa362cb3deb0de2a558da40c5429b647",
-          "spec_material_hash": "989ccab3150e3f1e73cb118a4279802f7d678c15d80e051902717c18e2f653b0"
-        }
-      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Qualify attention routing, revision-bound acknowledgment, and scoped correction delivery (DecapodLabs/amnion#43)",
+      "title": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
       "todo_ids": [
-        "code_01mafvzwfj67dqfy"
+        "docs_01makby8aq2p7anq"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1797977802Z"
+      "updated_at": "1798094534Z"
     },
     "trajectory": {
       "active_boundaries": [
-        "Current claimed task and isolated work branch"
+        "Current claimed task and isolated work branch",
+        "Public repository hygiene; preserve cargo install amnion-ai and all CLI reference commands"
       ],
-      "artifact_hash": "sha256:0feaedf7847b52126fe63a542de2a1f173bbd4b6efa6d741daa84747120414a9",
-      "checks": [
-        {
-          "name": "attention_routing_qualification_43",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-clippy",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-fmt",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "intent",
+      "artifact_hash": "sha256:644fda33dab4ab744006dd7e46ec94d07c7576974a6305105cd99509319413f6",
+      "checks": [],
+      "current_phase": "verify",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAFW3YKGZ7QX284FFJBFA6XX",
+            "detail": "trajectory:branch_01MAKCB2WASTWYYG87ES78JARQ",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01MAFW3YKGZ7QX284FFJBFA6XX",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
-          },
-          {
-            "detail": "trajectory:branch_01MAFW3YKGZ7QX284FFJBFA6XX",
-            "event_id": "event:6",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
-            "kind": "trajectory_step_recorded",
-            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 6,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAFW3YKGZ7QX284FFJBFA6XX": {
+          "branch_01MAKCB2WASTWYYG87ES78JARQ": {
             "evidence_only": true,
-            "id": "branch_01MAFW3YKGZ7QX284FFJBFA6XX",
-            "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+            "id": "branch_01MAKCB2WASTWYYG87ES78JARQ",
+            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
             "steps": [
               {
-                "action": "trajectory.record",
+                "action": "verify",
+                "command": "decapod rpc --op specs.refresh",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/actions.rs",
-                  "src/thread_interaction.rs",
-                  "src/orchestration.rs",
-                  "src/projection.rs",
-                  ".decapod/managed/specs/INTENT.md"
+                  "README.md",
+                  "Cargo.toml",
+                  "tests/release_liveness_41.rs",
+                  "README.md",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  "Verified amnion-ai v0.4.1 README retains cargo install amnion-ai and lifts capability-first quick workflow above raw cargo run dev commands"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -227,73 +159,44 @@
                 ],
                 "sequence": 4,
                 "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:5",
-                "observations": [
-                  "src/attention_routing.rs",
-                  "src/lib.rs",
-                  "tests/attention_routing_qualification_43.rs",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md"
-                ],
-                "proof_refs": [],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 5,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:6",
-                "observations": [],
-                "proof_refs": [
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "attention_routing_qualification_43"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 6,
-                "validation_findings": []
               }
             ]
           }
         }
       },
-      "declared_commands": [],
-      "destination": "pull request",
-      "evidence": [],
-      "inspected_files": [
-        ".decapod/managed/specs/INTENT.md",
-        "src/actions.rs",
-        "src/orchestration.rs",
-        "src/projection.rs",
-        "src/thread_interaction.rs"
+      "declared_commands": [
+        "decapod rpc --op specs.refresh",
+        "decapod validate --format json"
       ],
-      "intent_id": "intent:change_01MAFW3YBYS7KP9M7QZD9N1JF1",
+      "destination": "pull request",
+      "evidence": [
+        "Verified amnion-ai v0.4.1 README retains cargo install amnion-ai and lifts capability-first quick workflow above raw cargo run dev commands"
+      ],
+      "inspected_files": [
+        "Cargo.toml",
+        "README.md",
+        "tests/release_liveness_41.rs"
+      ],
+      "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
       "modified_files": [
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
-        "src/attention_routing.rs",
-        "src/lib.rs",
-        "tests/attention_routing_qualification_43.rs"
+        "README.md"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
+        ".decapod/managed/",
+        ".decapod/managed/specs/",
+        "README.md",
         "root"
       ],
-      "run_id": "branch_01MAFW3YKGZ7QX284FFJBFA6XX",
+      "run_id": "branch_01MAKCB2WASTWYYG87ES78JARQ",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "code_01mafvzwfj67dqfy",
+      "task_id": "docs_01makby8aq2p7anq",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

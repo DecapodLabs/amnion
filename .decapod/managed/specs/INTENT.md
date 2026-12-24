@@ -5,7 +5,8 @@ Amnion is the calm, projection-first human interaction layer for session-native,
 
 ## Product Outcome & Users
 - **Primary users:** Engineers delegating and observing Pincher-executed, Decapod-governed autonomous software delivery locally from the terminal (`amnion` v0.4.1 or `darkmatter amnion`), distributed as the publishable `amnion-ai` crates.io package (`Cargo.toml` with `[package] name = "amnion-ai"`, `[lib] name = "amnion"`, `[[bin]] name = "amnion"`, MIT license, `repository`, and `readme` metadata; installed via `cargo install amnion-ai`) and standalone GitHub release binary.
-- **Core separation of authority:** Decapod (`v0.194.2` machine-adjudicated session-native contract transitions) is the sole authority for custody, contract transition adjudication, validation, proofs, and verified delivery; Pincher executes inference, tools, patches, and autonomous remediation; Amnion renders reconciled projections and routes optional receipt-backed session controls without mandatory approval routing.
+- **Core separation of authority:** Decapod (`v0.201.0` machine-adjudicated session-native contract transitions) is the sole authority for custody, contract transition adjudication, validation, proofs, and verified delivery; Pincher executes inference, tools, patches, and autonomous remediation; Amnion renders reconciled projections and routes optional receipt-backed session controls without mandatory approval routing.
+- **Public documentation front door:** `README.md` opens with a plain-English capability summary and 4-step quickstart workflow (`amnion --fixture`, `--repo`, `--pincher-url`, `--scan`/`--json`) ahead of the full `cargo run --` CLI reference, retains `cargo install amnion-ai`, and reflects the `v0.201.0` Decapod release badge.
 
 ## Release Milestone (`v0.4.0`, PRs `#17`–`#39`, crates.io package `amnion-ai`)
 `v0.4.0` consolidates the full post-`v0.3.2` session-native, Horizon-1, conformance, and orchestration release wave into the crates.io-publishable `amnion-ai` package (preserving the `amnion` Rust library target and `amnion` CLI binary unchanged, with `.github/workflows/publish-crates.yml` targeting `crates.io/api/v1/crates/amnion-ai`) and standalone release artifact:
@@ -82,7 +83,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9`
+- Repository signal fingerprint: `68961a89a809701996ae8980bddc2279b7bed550ae05df1300d9fd8b2dabdba8`
 - Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (19 files), `tests/` (20 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
