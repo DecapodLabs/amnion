@@ -1,12 +1,19 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.199.0-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.201.0-dc2626)](https://github.com/DecapodLabs/decapod)
 
-Amnion is the human-facing terminal UI/UX for governed agent work: the quiet
-place where Pincher execution becomes visible and Decapod evidence stays
-legible. The primary unit is a governed intent, not a log stream.
+**A calm terminal UI for supervising Decapod-governed coding agent work.**
 
-The boundary is deliberate:
+Amnion lets you watch concurrent coding-agent sessions without drowning in raw log streams. Instead of chasing scrolling terminal output, you move cleanly across governed intents, inspect custody, diffs, validation receipts, and multi-repo health only when you want detail, author Decapod todos directly without an LLM, and route optional pause, resume, cancel, or handoff controls backed by verified receipts.
+
+## What Amnion Enables
+
+- **Intent-first calm supervision:** Track active runs, autonomous repair loops, external blockers, and verified deliveries from a quiet summary view, expanding into diffs, proofs, or raw events progressively on demand.
+- **Strict authority clarity:** Local runtime events from Pincher (`run.ready`, progress updates, simulations) remain non-authoritative observations until Decapod confirms exact validation and proof receipts. Missing, stale, unavailable, or contradictory evidence stays visibly labeled.
+- **Multi-repo fleet & review workflows:** Supervise portfolios across repositories (`--group`, `--scan`), inspect Decapod Inquisition blast-radius and blind-spot lenses (`amnion inquisition`), review agent PRs with counterfactual simulations (`amnion review`), triage incidents (`amnion warroom`), and monitor engineering scorecards (`amnion scorecard`).
+- **LLM-free todo authoring & ticket intake:** Author Decapod todos directly from the terminal or from SDLC/postmortem signals (`amnion todo ...`), and normalize or mirror external tickets (`amnion intake ...`) without requiring a live model provider.
+
+### Architectural boundary
 
 ```text
 Amnion   -> projects reconciled state, routes attention, sends receipt-backed human actions
@@ -15,12 +22,7 @@ Decapod  -> owns sessions, todos, workspaces, approvals, validation, proofs,
             and promotion truth
 ```
 
-Amnion does not run an agent loop, call a model provider, execute tools, apply
-patches, persist governance state, or locally grant approval/proof. A local
-Pincher event such as `ready` or `run.ready` remains an observation until both
-validation and proof evidence are explicitly confirmed by Decapod. Missing,
-stale, unavailable, malformed, unknown, and contradictory source data remain
-visible as such.
+Amnion never runs an agent loop, calls a model provider, executes repository mutations, persists a parallel governance database, or locally grants approval or proof readiness.
 
 ## Install
 
@@ -29,7 +31,26 @@ visible as such.
 cargo install amnion-ai
 ```
 
-## Usage (v0.4.1)
+## Quick Workflow
+
+```bash
+# 1. Try the interactive TUI immediately with deterministic fixtures (13 contract states)
+amnion --fixture
+
+# 2. Watch live Pincher events + read-only Decapod governance state for the current repo
+amnion --repo .
+
+# 3. Connect to a running `pincher serve` HTTP endpoint (honors PINCHER_AUTH_TOKEN)
+amnion --repo . --pincher-url http://127.0.0.1:7700
+
+# 4. Supervise a multi-repo estate or emit a headless JSON snapshot
+amnion --scan ./workspace-repos
+amnion --repo . --json
+```
+
+## CLI & Development Reference (`v0.4.1`)
+
+When running from a local source checkout, replace `amnion` with `cargo run --`:
 
 ```bash
 # Live mode: reads persisted Pincher `pincher.host.v1` JSONL events + read-only Decapod enrichment
@@ -52,15 +73,15 @@ cargo run -- --fixture --json
 cargo run -- inquisition --fixture --json
 cargo run -- inquisition --fixture --degraded --json
 
-# Multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs & delivery approvals (#28)
+# Multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs & delivery approvals
 cargo run -- --group decapod-group.toml
 cargo run -- --scan ./workspace-repos
 cargo run -- fleet --fixture --json
 
-# Interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer (#29)
+# Interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer
 cargo run -- review --fixture --simulate --json
 
-# Terminal Incident War-Room & Engineering Maturity Scorecard Monitor (#30)
+# Terminal Incident War-Room & Engineering Maturity Scorecard Monitor
 cargo run -- warroom --fixture --capture-postmortem --json
 cargo run -- scorecard --fixture --json
 cargo run -- scorecard --group decapod-group.toml --json

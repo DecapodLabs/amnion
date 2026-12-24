@@ -1,7 +1,7 @@
 # Architecture
 
 ## Direction
-Amnion is a single-crate foreground Rust library and CLI (crates.io package `amnion-ai` v0.4.1, exposing `[lib] name = "amnion"` and `[[bin]] name = "amnion"`, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.196.1` session-native baseline.
+Amnion is a single-crate foreground Rust library and CLI (crates.io package `amnion-ai` v0.4.1, exposing `[lib] name = "amnion"` and `[[bin]] name = "amnion"`, edition 2024, `unsafe_code = "forbid"`, `clippy::all = "deny"`) built on `ratatui`, `crossterm`, `clap`, `ureq`, and `serde_json`. It runs strictly in the foreground with zero background daemons and zero governance databases, governed under the Decapod `v0.201.0` session-native baseline with refreshed managed Dockerfile and manifest surfaces.
 
 ## Current Facts
 - Single-crate Cargo package (`Cargo.toml`, `[package] name = "amnion-ai"`, `[lib] name = "amnion"`, `[[bin]] name = "amnion"`, version `0.4.0`, `rust-version = "1.90"`, crates.io-ready metadata `repository = "https://github.com/DecapodLabs/amnion"`, `readme = "README.md"`, `license = "MIT"`), consolidating PRs `#17`–`#39` across 18 core modules (`src/*.rs`) and 17 integration test suites (`tests/*.rs`). Keeping `[lib] name = "amnion"` and `[[bin]] name = "amnion"` preserves all `use amnion::...` imports and the `amnion` CLI executable name across `cargo install amnion-ai` and release binaries.
@@ -85,7 +85,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `a57991d8e332ec49f6dc7504f98ff6ceb21cee00749255ed038f37bcfdf462b9`
+- Repository signal fingerprint: `68961a89a809701996ae8980bddc2279b7bed550ae05df1300d9fd8b2dabdba8`
 - Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (19 files), `tests/` (20 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
