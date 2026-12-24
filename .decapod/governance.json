@@ -46,6 +46,11 @@
       "id": "chk-amnion-1",
       "summary": "Polish Amnion README front door, sync v0.201.0 badge, and refresh living specs/governance",
       "input_digest": "sha256:d869f163ada430bf46d2996aebaf00c73df08288b38d97d323692b3d6424b278"
+    },
+    {
+      "id": "chk-amnion-2",
+      "summary": "Refresh release-bound 0.201.0 agent entrypoints and specs manifest",
+      "input_digest": "sha256:a31b79a611b1ed24b3d0537e75ad5057236e803b91cd88e1c67eb47087075d3f"
     }
   ],
   "intents": {
