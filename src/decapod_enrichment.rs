@@ -3928,10 +3928,10 @@ pub fn answer_observation_inquiry(
                     .first_broken_link
                     .as_deref()
                     .unwrap_or("none");
-                if let Some(ref rcpt) = inq.delivery_chain.receipt {
-                    if let Some(ref digest) = rcpt.result_digest {
-                        cited_refs.push(format!("delivery_chain:{digest}"));
-                    }
+                if let Some(ref rcpt) = inq.delivery_chain.receipt
+                    && let Some(ref digest) = rcpt.result_digest
+                {
+                    cited_refs.push(format!("delivery_chain:{digest}"));
                 }
                 for link in &inq.delivery_chain.links {
                     if let Some(ref er) = link.evidence_ref {

@@ -62,6 +62,11 @@
       "id": "cp-amnion-37-spec-reviews",
       "summary": "Record current-content-bound spec reviews for ARCHITECTURE/INTERFACES/SECURITY/OPERATIONS and mark #37 claims supported",
       "input_digest": "sha256:8052684ceec7487f371a1c608b32778ab0d5acc01fbb8db90c5d939cfae3073f"
+    },
+    {
+      "id": "cp-amnion-37-fix-clippy-and-redaction",
+      "summary": "Fix clippy lints, harden private reasoning-channel scrubbing, preserve numeric token counters, and re-bind canonical spec reviews (#37)",
+      "input_digest": "sha256:8d2928e01bb3690799e57f6d2808aa26eff5590ef03012893d879d2f0f54980a"
     }
   ],
   "intents": {
@@ -105,33 +110,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated current facts and risk mitigations for capability negotiation, observe.causal_graph/observe.discover alignment, typed CommitCorrelationRef resource accounting, causal lineage, and raw-prompt/hidden-reasoning scrubbing (#37)",
-          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
-          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "reason": "Re-bound architecture spec review after fixing streaming reasoning-channel scrubbing, numeric token redaction preservation, and clippy lints (#37)",
+          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
+          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
           "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented DecapodCapabilitySet, NotAdvertised state, ResourceAccountingBasis, SessionCausalReference, sanitize_observed_value, and amnion.inquiry_answer.v1 ObservationInquiryAnswer contracts (#37)",
-          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
-          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "reason": "Re-bound interfaces spec review after final redaction and clippy fixes (#37)",
+          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
+          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
           "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Documented operational capability negotiation and explicit NotAdvertised vs CapabilityUnavailable degradation without modal ceremony (#37)",
-          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
-          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "reason": "Re-bound operations spec review after final candidate fixes (#37)",
+          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
+          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
           "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented raw-prompt/hidden-reasoning scrubbing boundary and fail-closed repository authorization in answer_observation_inquiry (#37)",
-          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
-          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "reason": "Re-bound security spec review after hardening sanitize_observed_value against private reasoning channels while preserving numeric token counters (#37)",
+          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
+          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
           "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
         }
       ],
@@ -143,7 +148,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798142925Z"
+      "updated_at": "1798143568Z"
     },
     "trajectory": {
       "active_boundaries": [

@@ -5531,7 +5531,7 @@ fn is_causal_basis_established(event: &SourceEvent, item: Option<&Value>) -> boo
     // Require either explicit `causal_established == true` / `established == true` OR
     // a concrete non-empty causal evidence reference / established relationship_basis
     // OR an explicit spawn event (`session.child.spawned` / `subagent.spawned`).
-    let explicitly_established = read_bool("causal_established") == Some(true)
+    read_bool("causal_established") == Some(true)
         || read_bool("established") == Some(true)
         || read_str("relationship_basis")
             .or_else(|| read_str("causal_basis"))
@@ -5552,8 +5552,7 @@ fn is_causal_basis_established(event: &SourceEvent, item: Option<&Value>) -> boo
         || matches!(
             event.event_type.as_str(),
             "session.child.spawned" | "subagent.spawned"
-        );
-    explicitly_established
+        )
 }
 
 fn validate_causal_session_id(raw: &str, current_session_id: Option<&str>) -> Option<String> {

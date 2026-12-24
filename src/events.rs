@@ -1919,21 +1919,33 @@ fn redact_line_secrets(line: &str) -> String {
 
         if let Some((lhs, rhs)) = trimmed.split_once('=') {
             let lhs_lower = lhs.to_ascii_lowercase();
-            let sensitive_key = [
-                "token",
-                "password",
-                "passwd",
-                "secret",
-                "api_key",
-                "apikey",
-                "access_key",
-                "private_key",
-                "session_password",
-                "auth_token",
-                "credential",
-            ]
-            .iter()
-            .any(|k| lhs_lower.contains(k));
+            let rhs_clean = rhs.trim_end_matches(|c: char| matches!(c, ',' | ';' | '.' | ')'));
+            let is_numeric_token_counter = matches!(
+                lhs_lower.as_str(),
+                "total_tokens"
+                    | "input_tokens"
+                    | "output_tokens"
+                    | "token_budget"
+                    | "max_tokens"
+                    | "tokens"
+            ) && !rhs_clean.is_empty()
+                && rhs_clean.chars().all(|c| c.is_ascii_digit());
+            let sensitive_key = !is_numeric_token_counter
+                && [
+                    "token",
+                    "password",
+                    "passwd",
+                    "secret",
+                    "api_key",
+                    "apikey",
+                    "access_key",
+                    "private_key",
+                    "session_password",
+                    "auth_token",
+                    "credential",
+                ]
+                .iter()
+                .any(|k| lhs_lower.contains(k));
             if sensitive_key && !rhs.is_empty() {
                 if lhs_lower.contains("decapod_session_password")
                     || lhs_lower.contains("pincher_auth_token")
@@ -2062,10 +2074,7 @@ pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
     for tag in TAGS {
         let open = format!("<{tag}");
         let close = format!("</{tag}>");
-        loop {
-            let Some(start) = find_ascii_case_insensitive(&text, &open) else {
-                break;
-            };
+        while let Some(start) = find_ascii_case_insensitive(&text, &open) {
             // Ensure this is an actual opening tag (`<tag>` or `<tag ...>`), not a prefix word.
             let after_name = text[start + open.len()..].chars().next();
             if !matches!(after_name, Some('>') | Some(' ') | Some('\t') | Some('\n')) {
@@ -2107,14 +2116,40 @@ pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
     redact_secrets(cleaned.trim())
 }
 
-/// Recursively strips raw-prompt and hidden-reasoning keys and scrubs private tags
-/// and secrets from observed JSON payloads before storing them in read-only projections (#37).
+/// Recursively strips raw-prompt and hidden-reasoning keys (including streaming
+/// hidden-reasoning channel payloads) and scrubs private tags and secrets from
+/// observed JSON payloads before storing them in read-only projections (#37).
 pub fn sanitize_observed_value(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
+            let is_private_channel = map
+                .get("channel")
+                .or_else(|| map.get("kind"))
+                .and_then(Value::as_str)
+                .is_some_and(|ch| {
+                    matches!(
+                        ch.trim().to_ascii_lowercase().as_str(),
+                        "thinking"
+                            | "reasoning"
+                            | "hidden_reasoning"
+                            | "thought"
+                            | "scratchpad"
+                            | "system_prompt"
+                            | "developer_prompt"
+                            | "raw_prompt"
+                    )
+                });
             let mut clean = serde_json::Map::with_capacity(map.len());
             for (k, v) in map {
                 if is_forbidden_private_telemetry_key(k) {
+                    continue;
+                }
+                if is_private_channel
+                    && matches!(
+                        k.trim().to_ascii_lowercase().as_str(),
+                        "delta" | "text" | "content" | "message"
+                    )
+                {
                     continue;
                 }
                 clean.insert(k.clone(), sanitize_observed_value(v));
