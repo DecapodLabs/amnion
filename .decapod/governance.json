@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "7d40e867512a5781549aebd7bf77d266b398b655",
+    "accepted_commit": "5b410b9f2ba58126401e4b8498ca53a7cf04f3c3",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -27,65 +27,33 @@
     }
   },
   "change": {
-    "id": "change_01MAMSMZ3JP8S53KSCFCT7340W",
-    "base_commit": "7d40e867512a5781549aebd7bf77d266b398b655",
+    "id": "change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
+    "base_commit": "5b410b9f2ba58126401e4b8498ca53a7cf04f3c3",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-37-observe-rpc-reconcile": {
-      "statement": "Amnion negotiates read-only Decapod observe.* and inquisition.* capabilities via decapod capabilities --format json, aligns SDLC enrichment with observe.causal_graph/observe.discover and typed CommitCorrelationRef on observe.resource_accounting, parses live Decapod v0.201.2 nested inquisition.* responses, avoids false Unknown operation diagnostics for unadvertised optional probes while preserving explicit unavailable capability states and grants_current_readiness=false.",
-      "falsifier": "Live decapod 0.201.2 enrichment emits false observe.sdlc/observe.verification_envelopes/observe.compliance/observe.resource_accounting diagnostics, sends null CommitCorrelationRef, invents unavailable telemetry, or allows grants_current_readiness=true.",
-      "status": "supported",
+    "claim-amnion-49-unattended-intake": {
+      "statement": "Amnion qualifies scheduled/polled signals through canonical intake with stable cross-transport logical operation identity, separately authorized evidence-backed writeback, durable asynchronous human decisions with fail-closed fresh-agent resume admissibility and real local Decapod readback, and opt-in pinned-cursor return-to-work evidence digests via library and CLI.",
+      "falsifier": "Any test in tests/scheduled_signal_decisions_49.rs fails, untrusted comment/label grants authorization, duplicate poll/webhook/schedule creates duplicate work, unverified/stale/ungranted writeback mirrors, replayed/expired/denied/foreign/revoked/out-of-order/offline decision resumes work, digest leaks transcripts/secrets or activates unconfigured channels, or decapod validate fails.",
+      "status": "open",
       "proof_refs": [
         "decapod validate",
-        "tests/inquisition_lens_26.rs",
-        "tests/observe_rpc_reconcile_37.rs"
-      ]
-    },
-    "claim-amnion-37-readonly-projection-acceptance": {
-      "statement": "Amnion extends read-only projection acceptance for Pincher #60 and Darkmatter #130: session/child causal references are attached only when established, resource accounting distinguishes actual/estimated/unknown with explicit source freshness and missing/partial/corrected reconciliation, raw prompts and hidden reasoning are scrubbed from read-only projections with zero modal/manual ceremony and zero grants_current_readiness from telemetry, and read-only inquiry consumes revision-qualified observations to answer the asked question and scope without parroting identical summaries or inventing facts.",
-      "falsifier": "Unestablished/speculative causal refs attach, unknown/missing resource metrics coerce to actual or zero, raw prompts or hidden reasoning leak into ObservedEvent/InquisitionProjection/InquiryAnswer, read-only telemetry triggers modal ceremony or grants readiness, or unrelated/unauthorized inquiries parrot canned counter summaries or invent facts.",
-      "status": "supported",
-      "proof_refs": [
-        "decapod validate",
-        "tests/observe_rpc_reconcile_37.rs"
+        "tests/scheduled_signal_decisions_49.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-amnion-37-reconcile-observe-rpc",
-      "summary": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (#37)",
-      "input_digest": "sha256:da2e4b192376ee7766f0bf3087c92f3f60a4da10345773a830288e154e1c3966"
-    },
-    {
-      "id": "cp-amnion-37-spec-reviews",
-      "summary": "Record current-content-bound spec reviews for ARCHITECTURE/INTERFACES/SECURITY/OPERATIONS and mark #37 claims supported",
-      "input_digest": "sha256:8052684ceec7487f371a1c608b32778ab0d5acc01fbb8db90c5d939cfae3073f"
-    },
-    {
-      "id": "cp-amnion-37-fix-clippy-and-redaction",
-      "summary": "Fix clippy lints, harden private reasoning-channel scrubbing, preserve numeric token counters, and re-bind canonical spec reviews (#37)",
-      "input_digest": "sha256:8d2928e01bb3690799e57f6d2808aa26eff5590ef03012893d879d2f0f54980a"
-    },
-    {
-      "id": "cp-amnion-37-final-proof",
-      "summary": "Fix clippy pattern comparison and harden restricted-PATH Decapod RPC and test execution for #37",
-      "input_digest": "sha256:0a721b58f1e0ea6f4443b9e8374817f87fd74f03ecf222adabcf92453d0e0024"
-    },
-    {
-      "id": "cp-amnion-37-viewport-fix",
-      "summary": "Use 140x120 monochrome test viewport so Section 6 resource burn renders in observe_rpc_reconcile_37 (#37)",
-      "input_digest": "sha256:4416d2b033224fd1c20ad50188083320f8eb1a7d3ff98f62d6b5bd9c75ca3169"
-    },
-    {
-      "id": "cp-amnion-37-delta-whitespace-fix",
-      "summary": "Preserve leading/trailing whitespace in streaming assistant deltas while scrubbing hidden reasoning and raw prompts (#37)",
-      "input_digest": "sha256:521886471e09175bf43e4edc994bd3692b6dae9bdb3a90abbc0d95c3890efa5e"
+      "id": "cp-amnion-49-initial",
+      "summary": "Implement #49 unattended scheduled/polled signal intake, separately authorized writeback, durable async human decisions, and pinned-cursor return-to-work digest with CLI and integration tests",
+      "input_digest": "sha256:d1742afa2bc0135deb9097ccc3f82ba46575aebe7d27c10725d2620b999f0669",
+      "proof_refs": [
+        "tests/scheduled_signal_decisions_49.rs"
+      ]
     }
   ],
   "intents": {
-    "intent:change_01MAMSMZ3JP8S53KSCFCT7340W": {
+    "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -95,14 +63,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+      "id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
-      "refined_intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
+      "raw_intent": "Qualify scheduled/polled signals, authorized evidence writeback, durable async human decisions, and pinned-cursor return-to-work digest (DecapodLabs/amnion#49)",
+      "refined_intent": "Qualify scheduled/polled signals, authorized evidence writeback, durable async human decisions, and pinned-cursor return-to-work digest (DecapodLabs/amnion#49)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -115,7 +83,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
+      "intent": "Qualify scheduled/polled signals, authorized evidence writeback, durable async human decisions, and pinned-cursor return-to-work digest (DecapodLabs/amnion#49)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -125,156 +93,102 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Re-bound architecture spec review after preserving streaming delta whitespace in private prompt/reasoning sanitizer (#37)",
-          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
-          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
-          "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
+          "reason": "Documented #49 unattended_intake composition, cross-transport dedupe, writeback ledger, async decision store, and digest boundaries",
+          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
+          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "spec_material_hash": "bcc5ce6046d5dde444ce41b93053aa7ad25d4a2dfb9325eaf3034e1ec4bee522"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-bound interfaces spec review after adding strip_private_prompt_and_reasoning_preserving_whitespace for incremental deltas (#37)",
-          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
-          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
-          "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
+          "reason": "Documented src/unattended_intake.rs public library contracts and amnion digest / amnion decisions CLI surfaces",
+          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
+          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "spec_material_hash": "f7b8abd4cf92dea4aaf4b73384bfd47d8127e977596f7b47a0141951ce04f7e1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Re-bound operations spec review after delta whitespace regression fix (#37)",
-          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
-          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
-          "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
+          "reason": "Documented foreground JSON-serializable ledgers and terminal client digest/decision retrieval operations for #49",
+          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
+          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-bound security spec review after preserving streaming token spacing while scrubbing private reasoning/prompt blocks and channels (#37)",
-          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
-          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
-          "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
+          "reason": "Documented #49 threat model: untrusted signal rejection, revocable writeback grants, fail-closed async resume matrix, and zero-leak digests",
+          "reviewed_code_fingerprint": "39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce",
+          "reviewed_diff_fingerprint": "4178884eade9a99a0528f02f665bb1f8046511076fd70a402f215f6de14ba63f",
+          "spec_material_hash": "e267c1f0e32a48ec855b8255d9ab230d6d9994bdaa4c09a61b0d5ece928af701"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
+      "title": "Qualify scheduled/polled signals, authorized evidence writeback, durable async human decisions, and pinned-cursor return-to-work digest (DecapodLabs/amnion#49)",
       "todo_ids": [
-        "bugs_01mams8t8q7yg1c2"
+        "bugs_01mamy71zgaf55dk"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798145201Z"
+      "updated_at": "1798147432Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:98f30f52a7b1b43e265e59be61ce945426c364f49d3532bdb0e688b290dd309a",
-      "checks": [
-        {
-          "name": "cargo-clippy",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-fmt",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-test",
-          "status": "passed"
-        }
-      ],
+      "artifact_hash": "sha256:7f4c95fe3256a732fc50f5424db96006b8196c73d802c184ea3ed07253e47281",
+      "checks": [],
       "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "intent_id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "intent_id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "detail": "trajectory:branch_01MAMY8QW108H23RN5AV6P5JTN",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "intent_id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
-          },
-          {
-            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
-            "event_id": "event:6",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
-            "kind": "trajectory_step_recorded",
-            "sequence": 6
-          },
-          {
-            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
-            "event_id": "event:7",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
-            "kind": "trajectory_step_recorded",
-            "sequence": 7
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 7,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y": {
+          "branch_01MAMY8QW108H23RN5AV6P5JTN": {
             "evidence_only": true,
-            "id": "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
-            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "id": "branch_01MAMY8QW108H23RN5AV6P5JTN",
+            "intent_id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
             "steps": [
               {
                 "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/decapod_enrichment.rs",
-                  "src/projection.rs",
-                  "src/events.rs",
-                  "src/ui.rs",
-                  "src/fixtures.rs",
                   "src/lib.rs",
-                  "tests/inquisition_lens_26.rs"
-                ],
-                "proof_refs": [],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 4,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:5",
-                "observations": [
-                  "src/decapod_enrichment.rs",
+                  "src/main.rs",
+                  "src/ticket_intake.rs",
+                  "src/attention_routing.rs",
                   "src/events.rs",
-                  "src/fixtures.rs",
-                  "src/fleet.rs",
-                  "src/lib.rs",
                   "src/projection.rs",
-                  "src/ui.rs",
-                  "src/warroom.rs",
-                  "src/workbench.rs",
-                  "tests/observe_rpc_reconcile_37.rs",
-                  "tests/orchestration_envelope_38.rs",
+                  "src/unattended_intake.rs",
+                  "src/lib.rs",
+                  "src/main.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
                   ".decapod/managed/specs/INTENT.md",
                   ".decapod/managed/specs/ARCHITECTURE.md",
                   ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
                   ".decapod/managed/specs/SECURITY.md",
                   ".decapod/managed/specs/VALIDATION.md"
                 ],
@@ -282,41 +196,7 @@
                 "scope": [
                   "root"
                 ],
-                "sequence": 5,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:6",
-                "observations": [
-                  ".decapod/managed/specs/README.md",
-                  ".decapod/managed/specs/OPERATIONS.md"
-                ],
-                "proof_refs": [
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "cargo-test"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 6,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:7",
-                "observations": [
-                  "src/events.rs",
-                  "src/decapod_enrichment.rs",
-                  "tests/observe_rpc_reconcile_37.rs",
-                  "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
-                ],
-                "proof_refs": [],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 7,
+                "sequence": 4,
                 "validation_findings": []
               }
             ]
@@ -325,39 +205,27 @@
       },
       "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
-      ],
+      "evidence": [],
       "inspected_files": [
-        "src/decapod_enrichment.rs",
+        "src/attention_routing.rs",
         "src/events.rs",
-        "src/fixtures.rs",
         "src/lib.rs",
+        "src/main.rs",
         "src/projection.rs",
-        "src/ui.rs",
-        "tests/inquisition_lens_26.rs"
+        "src/ticket_intake.rs"
       ],
-      "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+      "intent_id": "intent:change_01MAMY8QP7BQZ204PBZ0SJ5XXW",
       "modified_files": [
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/OPERATIONS.md",
-        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
-        ".decapod/managed/specs/SEMANTICS.md",
         ".decapod/managed/specs/VALIDATION.md",
-        "src/decapod_enrichment.rs",
-        "src/events.rs",
-        "src/fixtures.rs",
-        "src/fleet.rs",
         "src/lib.rs",
-        "src/projection.rs",
-        "src/ui.rs",
-        "src/warroom.rs",
-        "src/workbench.rs",
-        "tests/observe_rpc_reconcile_37.rs",
-        "tests/orchestration_envelope_38.rs"
+        "src/main.rs",
+        "src/unattended_intake.rs",
+        "tests/scheduled_signal_decisions_49.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -365,10 +233,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+      "run_id": "branch_01MAMY8QW108H23RN5AV6P5JTN",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01mams8t8q7yg1c2",
+      "task_id": "bugs_01mamy71zgaf55dk",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

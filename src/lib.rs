@@ -23,6 +23,7 @@ pub mod sources;
 pub mod thread_interaction;
 pub mod ticket_intake;
 pub mod ui;
+pub mod unattended_intake;
 pub mod warroom;
 pub mod workbench;
 
@@ -134,6 +135,24 @@ pub use ticket_intake::{
     ShortcutAdapter, SignalDeliveryLedger, StatusMirrorReceipt, TicketAdapterConfig,
     TicketIntakeAdapter, TicketIntakeError, TicketIntakeQuery, TicketProviderKind,
     VerifiedStatusTransition, adapter_for_provider, evaluate_mirror_truth,
+};
+pub use unattended_intake::{
+    AuthenticatedIssuer, BlockageClassification, CanonicalDecapodReadback,
+    DURABLE_HUMAN_DECISION_SCHEMA_V1, DecisionContinuation, DecisionResumeRejection,
+    DecisionSubject, DigestBlockedDisposition, DigestCoverageGap, DigestDeliveryLedger,
+    DigestDeliveryOutcome, DigestOutstandingDecision, DigestScopeChange, DigestVerifiedOutcomeRef,
+    DurableDecisionStore, DurableHumanDecision, DurableHumanDecisionStatus, HumanDecisionResponse,
+    HumanDecisionResponseKind, LatestIntentRevision, LogicalOperationId, MinimumInfoNotification,
+    MirroredMilestoneRecord, NotificationChannelConfig, PinnedObservationCursor, PollCadenceConfig,
+    PolledSignalEnvelope, RETURN_TO_WORK_DIGEST_SCHEMA_V1, RecordedLogicalOperation,
+    ResumeAdmissibilityVerdict, ResumeVerificationRequest, ReturnToWorkDigest,
+    ScheduledSignalOccurrence, SignalIntakeCoordinator, SignalIntakeDisposition,
+    SignalIntakeOutcome, SignalMismatchKind, SignalTriggerKind, UNATTENDED_INTAKE_SCHEMA_V1,
+    UnattendedIntakeError, VERSIONED_SOURCE_CONFIG_SCHEMA_V1, VersionedSourceConfig,
+    WritebackAuthorizationGrant, WritebackMilestone, WritebackMirrorLedger, WritebackMirrorOutcome,
+    WritebackMirrorRequest, WritebackRejectionReason, authorize_and_mirror_milestone,
+    classify_blockage, demo_durable_decision_store, pinned_cursor_from_projections,
+    readback_decapod_task_binding, render_terminal_digest,
 };
 pub use warroom::{
     ActiveMitigation, DeploymentLineageNode, DeploymentNodeState, DimensionVerdict,

@@ -18,6 +18,7 @@
 - During active incidents when web UIs are unavailable, operators can switch directly to Tab `9` (`DetailTab::WarRoom`) or run `amnion warroom` for monochrome-safe incident timelines, deployment/rollback lineage anchored to commit SHAs, competing hypotheses, governed rollback `ActionAdmissionDecision` prompts (`ObserveOnly` fail-closed), live secret-redacted postmortem notes, and direct handoff into `PostmortemHardeningPlan`, while inspecting single-repo or group-wide `decapod.scorecard.v1` health via Tab `0` (`DetailTab::Scorecard`) or `amnion scorecard`.
 - External issue/CI candidate signals (`#34`) and independent-sender thread notifications (`#35`) run purely inside Amnion's foreground projection and CLI without background dispatchers, webhook servers, or collaboration services; bounded coalescing caps and `promote_starving_deferred` keep attention responsive and starvation-free while stale, conflicting, or unverified remote inputs degrade cleanly to visible deferred/uncertain entries without interrupting unrelated work.
 - Read-only Decapod Inquisition & `observe.*` enrichment (`#26`, `#37`) negotiates supported operations via `decapod capabilities --format json` before querying RPCs, aligns SDLC enrichment with `observe.causal_graph`/`observe.discover` and typed 40-char hex `CommitCorrelationRef` `observe.resource_accounting`, degrades unadvertised optional probes to explicit `NotAdvertised` without false error noise while keeping absent required capabilities explicitly `CapabilityUnavailable`, and surfaces actual/estimated/unknown resource accounting and source freshness without modal ceremony or readiness grants.
+- Scheduled/polled signal intake, durable asynchronous human decisions, and pinned-cursor return-to-work digests (`#49`) operate foreground-only with JSON-serializable ledgers (`SignalIntakeCoordinator`, `WritebackMirrorLedger`, `DurableDecisionStore`, `DigestDeliveryLedger`) surviving absent UI/sessions and restarts without introducing background daemons, shadow task stores, or unsolicited notification channels; returning operators and terminal clients inspect the exact same minimal 6-section pinned-cursor digest and outstanding human-only decisions via `amnion digest` and `amnion decisions` in monochrome text or `--json`.
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -40,7 +41,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (19 files), `tests/` (21 files)
+- Repository signal fingerprint: `39b7ba28a73233d74d27093a3fd66c241028dcbed5f39465c27d0121121478ce`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (20 files), `tests/` (22 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
