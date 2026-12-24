@@ -815,8 +815,9 @@ fn no_leaked_raw_prompts_hidden_reasoning_or_modal_ceremony_in_readonly_projecti
     assert_eq!(app.active_tab, DetailTab::Inquisition);
     assert_eq!(app.input_mode, InputMode::Normal);
 
-    let screen = render_screen(&app, 140, 60);
+    let screen = render_screen(&app, 140, 120);
     assert!(screen.contains("[METER:ACTUAL]"));
+    assert!(screen.contains("[BURN]"));
     assert!(screen.contains("grants_current_readiness=false"));
     assert!(!screen.contains(secret_cot));
     assert!(!screen.contains(secret_sys));

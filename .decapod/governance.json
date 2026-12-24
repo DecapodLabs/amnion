@@ -72,6 +72,11 @@
       "id": "cp-amnion-37-final-proof",
       "summary": "Fix clippy pattern comparison and harden restricted-PATH Decapod RPC and test execution for #37",
       "input_digest": "sha256:0a721b58f1e0ea6f4443b9e8374817f87fd74f03ecf222adabcf92453d0e0024"
+    },
+    {
+      "id": "cp-amnion-37-viewport-fix",
+      "summary": "Use 140x120 monochrome test viewport so Section 6 resource burn renders in observe_rpc_reconcile_37 (#37)",
+      "input_digest": "sha256:4416d2b033224fd1c20ad50188083320f8eb1a7d3ff98f62d6b5bd9c75ca3169"
     }
   ],
   "intents": {
@@ -115,33 +120,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated architecture spec for capability-negotiated observe.* reconciliation, standard PATH preservation for read-only Decapod RPCs, CommitCorrelationRef resolution, established-only causal refs, and inquiry scoping (#37)",
-          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
-          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
+          "reason": "Re-bound architecture spec review after sizing monochrome Inquisition test viewport (#37)",
+          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
+          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
           "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated interfaces spec for DecapodCapabilitySet, NotAdvertised vs CapabilityUnavailable, typed CommitCorrelationRef, ResourceAccountingBasis, SessionCausalReference, and ObservationInquiryAnswer (#37)",
-          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
-          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
+          "reason": "Re-bound interfaces spec review after sizing monochrome Inquisition test viewport (#37)",
+          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
+          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
           "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Updated operations spec for live Decapod 0.201.2 capability negotiation, restricted-PATH resilience for observe.discover and git commit anchor resolution, and read-only inquiry troubleshooting (#37)",
-          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
-          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
+          "reason": "Re-bound operations spec review after sizing monochrome Inquisition test viewport (#37)",
+          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
+          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
           "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated security spec for fail-closed grants_current_readiness=false, raw-prompt/hidden-reasoning scrubbing across channels/payloads, numeric token counter preservation without weakening auth-token redaction, and repo authorization fail-closed inquiry (#37)",
-          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
-          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
+          "reason": "Re-bound security spec review after sizing monochrome Inquisition test viewport (#37)",
+          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
+          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
           "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
         }
       ],
@@ -153,7 +158,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798144172Z"
+      "updated_at": "1798144757Z"
     },
     "trajectory": {
       "active_boundaries": [
