@@ -22,6 +22,10 @@ use amnion::ticket_intake::{
     MirrorOptions, TicketAdapterConfig, TicketProviderKind, VerifiedStatusTransition,
     adapter_for_provider,
 };
+use amnion::unattended_intake::{
+    DURABLE_HUMAN_DECISION_SCHEMA_V1, DurableDecisionStore, ReturnToWorkDigest,
+    demo_durable_decision_store, pinned_cursor_from_projections, render_terminal_digest,
+};
 use amnion::warroom::{
     GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, demo_group_scorecard,
     demo_repo_scorecard, demo_warroom_state,
@@ -128,6 +132,24 @@ enum Commands {
     },
     /// Engineering Maturity Scorecard monitor (`decapod.scorecard.v1`) for repo or group (#30)
     Scorecard,
+    /// Opt-in pinned-cursor return-to-work evidence digest derived from canonical receipts (#49)
+    Digest {
+        /// Pinned observation cursor identifier
+        #[arg(long)]
+        cursor: Option<String>,
+        /// Optional path to a durable asynchronous human decisions JSON snapshot
+        #[arg(long)]
+        decisions_file: Option<PathBuf>,
+    },
+    /// Retrieve durable outstanding human-only decisions surviving absent UI/session (#49)
+    Decisions {
+        /// Optional path to a durable asynchronous human decisions JSON snapshot
+        #[arg(long)]
+        decisions_file: Option<PathBuf>,
+        /// Optional repository filter
+        #[arg(long)]
+        repo_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -538,6 +560,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return run_warroom_command(&cli, &repo, *capture_postmortem);
         }
         Some(Commands::Scorecard) => return run_scorecard_command(&cli, &repo),
+        Some(Commands::Digest {
+            cursor,
+            decisions_file,
+        }) => return run_digest_command(&cli, &repo, cursor.as_deref(), decisions_file.as_deref()),
+        Some(Commands::Decisions {
+            decisions_file,
+            repo_id,
+        }) => return run_decisions_command(&cli, decisions_file.as_deref(), repo_id.as_deref()),
         None => {}
     }
 
@@ -1686,6 +1716,119 @@ fn run_scorecard_command(cli: &Cli, repo: &Path) -> Result<(), Box<dyn std::erro
                 dim.label,
                 dim.denominator_display()
             );
+        }
+    }
+    Ok(())
+}
+
+fn load_decision_store(
+    cli: &Cli,
+    decisions_file: Option<&Path>,
+) -> Result<DurableDecisionStore, Box<dyn std::error::Error>> {
+    if let Some(path) = decisions_file {
+        return Ok(DurableDecisionStore::load_from_path(path)?);
+    }
+    if cli.fixture {
+        Ok(demo_durable_decision_store())
+    } else {
+        Ok(DurableDecisionStore::new())
+    }
+}
+
+fn run_digest_command(
+    cli: &Cli,
+    repo: &Path,
+    cursor: Option<&str>,
+    decisions_file: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let default_repo_id = canonical_repo_id(repo);
+    let (repo_id, projections, observed_at) = if cli.fixture {
+        let state = Reducer::new().reduce(fixtures::demo_events());
+        (
+            "repo:amnion-fixture".to_string(),
+            state.projections(),
+            "2026-12-24T18:10:00Z".to_string(),
+        )
+    } else {
+        let mut runtime = LiveRuntime::new(cli, repo.to_path_buf());
+        let projections = runtime.refresh();
+        (default_repo_id, projections, now_iso8601())
+    };
+
+    let decisions = load_decision_store(cli, decisions_file)?;
+    let effective_cursor = if cursor.is_none() && cli.fixture {
+        Some("cursor:fixture")
+    } else {
+        cursor
+    };
+    let pinned = pinned_cursor_from_projections(
+        effective_cursor,
+        &repo_id,
+        &projections,
+        Some(&observed_at),
+    );
+    let digest = ReturnToWorkDigest::from_canonical_receipts(
+        pinned,
+        &projections,
+        &decisions,
+        &observed_at,
+    )?;
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(&digest)?);
+    } else {
+        println!("{}", render_terminal_digest(&digest));
+    }
+    Ok(())
+}
+
+fn run_decisions_command(
+    cli: &Cli,
+    decisions_file: Option<&Path>,
+    repo_id: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let decisions = load_decision_store(cli, decisions_file)?;
+    let now = if cli.fixture && decisions_file.is_none() {
+        "2026-12-24T18:10:00Z".to_string()
+    } else {
+        now_iso8601()
+    };
+    let outstanding = decisions.retrieve_outstanding(repo_id, &now);
+    if cli.json {
+        let payload = serde_json::json!({
+            "schema_version": DURABLE_HUMAN_DECISION_SCHEMA_V1,
+            "observed_at": now,
+            "count": outstanding.len(),
+            "grants_authority": false,
+            "decisions": outstanding,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        println!(
+            "Durable Outstanding Human Decisions ({}) [AUTH:NONE]",
+            outstanding.len()
+        );
+        if outstanding.is_empty() {
+            println!("  (none)");
+        } else {
+            for dec in &outstanding {
+                println!(
+                    "  - [DEC:HUMAN] {} (r{}) repo={} task={} rev={} scope={} auth={} exp={}",
+                    dec.decision_id,
+                    dec.decision_revision,
+                    dec.subject.repo_id,
+                    dec.subject.task_id,
+                    dec.subject.subject_rev,
+                    dec.scope,
+                    dec.authority,
+                    dec.expires_at,
+                );
+                println!("    Question: {}", dec.question);
+                println!("    Consequence: {}", dec.consequence);
+                println!(
+                    "    Continuation: {} ({})",
+                    dec.continuation.admissible_action, dec.continuation.next_step_summary
+                );
+            }
         }
     }
     Ok(())
