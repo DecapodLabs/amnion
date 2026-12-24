@@ -159,6 +159,7 @@ fn usage_budget_steering_and_concise_lifecycle_tray_transitions() {
         ci_flake_waste_seconds: None,
         regression_flags: vec![],
         telemetry_source: "pincher".to_string(),
+        ..ResourceBurnSummary::default()
     };
     let critical =
         UsageBudgetPosture::from_resource_burn(&burn, Some(100_000), None, Some(secondary.clone()));

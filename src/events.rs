@@ -2006,6 +2006,127 @@ fn is_sensitive_path(path: &str) -> bool {
         || lower.contains("credentials.json")
 }
 
+/// Returns true for JSON keys that carry raw/system prompts or hidden reasoning
+/// and MUST NEVER leak into read-only Amnion projections or telemetry views (#37).
+///
+/// Benign public configuration keys like `reasoning_effort` are explicitly preserved.
+pub fn is_forbidden_private_telemetry_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "raw_prompt"
+            | "system_prompt"
+            | "developer_prompt"
+            | "full_prompt"
+            | "raw_system_prompt"
+            | "prompt_messages"
+            | "raw_messages"
+            | "raw_transcript"
+            | "full_transcript"
+            | "hidden_instructions"
+            | "system_instructions"
+            | "reasoning"
+            | "hidden_reasoning"
+            | "reasoning_content"
+            | "reasoning_trace"
+            | "reasoning_tokens_text"
+            | "chain_of_thought"
+            | "thought"
+            | "thoughts"
+            | "thinking"
+            | "thinking_content"
+            | "internal_monologue"
+            | "scratchpad"
+            | "private_reasoning"
+            | "redacted_thinking"
+            | "encrypted_thinking"
+    )
+}
+
+/// Strips embedded hidden-reasoning and raw/system-prompt blocks (including unclosed
+/// streaming fragments) and redacts secrets so read-only projections never leak
+/// private prompts or hidden reasoning (#37).
+pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
+    const TAGS: [&str; 8] = [
+        "thinking",
+        "thought",
+        "reasoning",
+        "hidden_reasoning",
+        "system_prompt",
+        "developer_prompt",
+        "scratchpad",
+        "internal_monologue",
+    ];
+
+    let mut text = input.to_string();
+    for tag in TAGS {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        loop {
+            let Some(start) = find_ascii_case_insensitive(&text, &open) else {
+                break;
+            };
+            // Ensure this is an actual opening tag (`<tag>` or `<tag ...>`), not a prefix word.
+            let after_name = text[start + open.len()..].chars().next();
+            if !matches!(after_name, Some('>') | Some(' ') | Some('\t') | Some('\n')) {
+                break;
+            }
+            let Some(open_end_rel) = text[start..].find('>') else {
+                // Unclosed opening tag fragment: drop to end of string.
+                text.truncate(start);
+                break;
+            };
+            let content_start = start + open_end_rel + 1;
+            if let Some(close_rel) = find_ascii_case_insensitive(&text[content_start..], &close) {
+                let end = content_start + close_rel + close.len();
+                text.replace_range(start..end, "");
+            } else {
+                // Unclosed reasoning/prompt block (e.g., partial stream): scrub tail fail-closed.
+                text.truncate(start);
+                break;
+            }
+        }
+    }
+
+    // Also scrub standalone `System prompt:` / `Hidden reasoning:` / `Chain of thought:` lines.
+    let mut kept_lines = Vec::new();
+    for line in text.lines() {
+        let trimmed_lower = line.trim_start().to_ascii_lowercase();
+        if trimmed_lower.starts_with("system prompt:")
+            || trimmed_lower.starts_with("developer prompt:")
+            || trimmed_lower.starts_with("raw prompt:")
+            || trimmed_lower.starts_with("hidden reasoning:")
+            || trimmed_lower.starts_with("chain of thought:")
+            || trimmed_lower.starts_with("internal monologue:")
+        {
+            continue;
+        }
+        kept_lines.push(line);
+    }
+    let cleaned = kept_lines.join("\n");
+    redact_secrets(cleaned.trim())
+}
+
+/// Recursively strips raw-prompt and hidden-reasoning keys and scrubs private tags
+/// and secrets from observed JSON payloads before storing them in read-only projections (#37).
+pub fn sanitize_observed_value(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut clean = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                if is_forbidden_private_telemetry_key(k) {
+                    continue;
+                }
+                clean.insert(k.clone(), sanitize_observed_value(v));
+            }
+            Value::Object(clean)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_observed_value).collect()),
+        Value::String(s) => Value::String(strip_private_prompt_and_reasoning(s)),
+        other => other.clone(),
+    }
+}
+
 /// The producer boundary identifies where an event originated.
 /// `Fixture` is intentionally distinct from live Pincher and authoritative Decapod producers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2083,6 +2204,10 @@ pub struct SourceEvent {
     pub run_id: Option<String>,
     #[serde(default, alias = "session_id")]
     pub decapod_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_session_id: Option<String>,
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -2136,6 +2261,8 @@ impl SourceEvent {
             intent_id: Some(intent_id.into()),
             run_id: None,
             decapod_session_id: None,
+            parent_session_id: None,
+            child_session_id: None,
             agent_id: None,
             todo_id: None,
             work_unit_id: None,
@@ -2201,6 +2328,16 @@ impl SourceEvent {
 
     pub fn with_session(mut self, session_id: impl Into<String>) -> Self {
         self.decapod_session_id = Some(session_id.into());
+        self
+    }
+
+    pub fn with_parent_session(mut self, parent_session_id: impl Into<String>) -> Self {
+        self.parent_session_id = Some(parent_session_id.into());
+        self
+    }
+
+    pub fn with_child_session(mut self, child_session_id: impl Into<String>) -> Self {
+        self.child_session_id = Some(child_session_id.into());
         self
     }
 

@@ -5,9 +5,9 @@ use crate::projection::{
     BlastRadiusRing, CbomBlocker, ComplianceControlFinding, CoverageProjection, DeliveryChainLink,
     DeliveryChainProjection, DeliveryLinkState, FlakyCheckBlocker, HandoffInquisitionProjection,
     INQUISITION_PROJECTION_SCHEMA_V1, ImpactProjection, InquisitionCapabilityState,
-    InquisitionProjection, InquisitionReceiptMeta, MigrationBlocker, ResourceBurnSummary,
-    RootCauseHypothesis, RootCauseProjection, SdlcEnrichmentProjection, SdlcSignalItem,
-    StaleAssumptionRecord, StaleDrBlocker,
+    InquisitionProjection, InquisitionReceiptMeta, MigrationBlocker, ResourceAccountingBasis,
+    ResourceBurnSummary, RootCauseHypothesis, RootCauseProjection, SdlcEnrichmentProjection,
+    SdlcSignalItem, StaleAssumptionRecord, StaleDrBlocker,
 };
 use serde_json::json;
 
@@ -321,6 +321,7 @@ pub fn demo_inquisition_projection() -> InquisitionProjection {
     };
     InquisitionProjection {
         schema_version: INQUISITION_PROJECTION_SCHEMA_V1.to_string(),
+        negotiated_decapod_version: None,
         commit_anchor: Some(anchor.clone()),
         overall_freshness: SourceFreshness::Fresh,
         impact: ImpactProjection {
@@ -604,6 +605,12 @@ pub fn demo_inquisition_projection() -> InquisitionProjection {
                 ci_flake_waste_seconds: Some(245),
                 regression_flags: vec!["ci_flake_waste_elevated".to_string()],
                 telemetry_source: "observe.resource_accounting".to_string(),
+                accounting_basis: ResourceAccountingBasis::Actual,
+                source_freshness: SourceFreshness::Fresh,
+                accounting_revision: None,
+                partial: false,
+                corrected: false,
+                grants_current_readiness: false,
             },
             stale_assumptions: vec![StaleAssumptionRecord {
                 assumption_id: "assump-zero-downtime".to_string(),
@@ -612,6 +619,7 @@ pub fn demo_inquisition_projection() -> InquisitionProjection {
                 revision_anchor: Some(anchor.commit_sha),
             }],
         },
+        causal_session_refs: Vec::new(),
         diagnostics: Vec::new(),
         grants_current_readiness: false,
     }
@@ -626,6 +634,7 @@ pub fn degraded_inquisition_projection() -> InquisitionProjection {
     };
     InquisitionProjection {
         schema_version: INQUISITION_PROJECTION_SCHEMA_V1.to_string(),
+        negotiated_decapod_version: None,
         commit_anchor: Some(RevisionAnchor::new("cand-sha-7f3e").with_branch("agent/pincher/refac")),
         overall_freshness: SourceFreshness::Stale { age_seconds: 317 },
         impact: ImpactProjection {
@@ -662,9 +671,16 @@ pub fn degraded_inquisition_projection() -> InquisitionProjection {
                 ci_flake_waste_seconds: None,
                 regression_flags: Vec::new(),
                 telemetry_source: "observe.telemetry (fallback)".to_string(),
+                accounting_basis: ResourceAccountingBasis::Unknown,
+                source_freshness: SourceFreshness::Stale { age_seconds: 317 },
+                accounting_revision: None,
+                partial: true,
+                corrected: false,
+                grants_current_readiness: false,
             },
             ..SdlcEnrichmentProjection::default()
         },
+        causal_session_refs: Vec::new(),
         diagnostics: vec![
             "Installed Decapod binary does not expose inquisition.* RPCs; rendering truthful unavailable/fallback badges"
                 .to_string(),

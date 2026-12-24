@@ -44,8 +44,10 @@ pub use attention_routing::{
     contains_instruction_injection, evaluate_pull_vs_targeted,
 };
 pub use decapod_enrichment::{
-    DecapodEnrichmentAdapter, DecapodEnrichmentConfig, DecapodEnrichmentReport, DecapodSourceMode,
-    InquisitionRpcInputs, RpcOpOutcome, synthesize_from_supervisory_output,
+    DecapodCapabilitySet, DecapodEnrichmentAdapter, DecapodEnrichmentConfig,
+    DecapodEnrichmentReport, DecapodSourceMode, INQUIRY_ANSWER_SCHEMA_V1, InquiryScope,
+    InquisitionRpcInputs, ObservationInquiryAnswer, ObservationInquiryRequest, RpcOpOutcome,
+    answer_observation_inquiry, query_decapod_capabilities, synthesize_from_supervisory_output,
     synthesize_inquisition_from_rpc_outputs,
 };
 pub use decapod_todo::{
@@ -70,7 +72,8 @@ pub use events::{
     SELECTION_CONTEXT_SCHEMA_V1, SelectionContext, SelectionContextError, SelectionEntityKind,
     SelectionProvenance, SelectionRevalidation, SelectionScope, SourceEvent, SourceFreshness,
     SourceReportedOutcome, SourceType, VisualFunctionalObservation, is_canonical_sdlc_ref,
-    redact_secrets,
+    is_forbidden_private_telemetry_key, redact_secrets, sanitize_observed_value,
+    strip_private_prompt_and_reasoning,
 };
 pub use fleet::{
     CrossRepoEdge, CrossRepoReceiptRef, DeliveryApprovalAlternative, DeliveryApprovalDecision,
@@ -102,15 +105,15 @@ pub use pincher_adapter::{
 };
 pub use projection::{
     AttentionCategory, AttentionInbox, AttentionItem, AttentionKind, AttentionNotificationPolicy,
-    AuthoritativeProofState, BlastRadiusRing, CanonicalValidationReceipt, CbomBlocker,
-    ComplianceControlFinding, ContractEvolutionEvent, CoverageProjection, DeliveryChainLink,
-    DeliveryChainProjection, DeliveryLinkState, ExternalBlockerRecord, FlakyCheckBlocker,
-    HandoffInquisitionProjection, INQUISITION_PROJECTION_SCHEMA_V1, ImpactProjection,
-    InquisitionCapabilityState, InquisitionProjection, InquisitionReceiptMeta, IntentProjection,
-    MigrationBlocker, OperationalState, ProjectionEngine, ProvenanceSummary, Reducer,
-    ResourceBurnSummary, RootCauseHypothesis, RootCauseProjection, RunProjection,
-    SdlcEnrichmentProjection, SdlcSignalItem, SessionSummary, StaleAssumptionRecord,
-    StaleDrBlocker,
+    AuthoritativeProofState, BlastRadiusRing, CanonicalValidationReceipt, CausalLinkStatus,
+    CbomBlocker, ComplianceControlFinding, ContractEvolutionEvent, CoverageProjection,
+    DeliveryChainLink, DeliveryChainProjection, DeliveryLinkState, ExternalBlockerRecord,
+    FlakyCheckBlocker, HandoffInquisitionProjection, INQUISITION_PROJECTION_SCHEMA_V1,
+    ImpactProjection, InquisitionCapabilityState, InquisitionProjection, InquisitionReceiptMeta,
+    IntentProjection, MigrationBlocker, OperationalState, ProjectionEngine, ProvenanceSummary,
+    Reducer, ResourceAccountingBasis, ResourceBurnSummary, RootCauseHypothesis,
+    RootCauseProjection, RunProjection, SdlcEnrichmentProjection, SdlcSignalItem,
+    SessionCausalReference, SessionSummary, StaleAssumptionRecord, StaleDrBlocker,
 };
 pub use thread_interaction::{
     AuthorityProofClaim, CoalescedNotificationBucket, CoalescingPolicy, DeferredOrUncertainRecord,
