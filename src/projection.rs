@@ -12,8 +12,9 @@ use crate::events::{
     ProgressObservationRecord, ProviderErrorDisposition, ProviderErrorEvent, QuietActivityClass,
     QuietAttentionIndicator, QuietAttentionSignal, RequestMode, RevisionAnchor, RunModelBinding,
     SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness,
-    SourceReportedOutcome, SourceType, VisualFunctionalObservation, parse_iso8601_unix_seconds,
-    timestamp_is_plausible,
+    SourceReportedOutcome, SourceType, VisualFunctionalObservation, contains_sensitive_material,
+    parse_iso8601_unix_seconds, sanitize_observed_value, strip_private_prompt_and_reasoning,
+    strip_private_prompt_and_reasoning_preserving_whitespace, timestamp_is_plausible,
 };
 use crate::orchestration::{
     CanonicalHarness, ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
@@ -1522,10 +1523,43 @@ pub struct Handoff {
     pub authoritative: bool,
 }
 
+/// Causal establishment status for session/child lineage references (#37, Pincher #60, Darkmatter #130).
+/// Only explicitly established causal references are projected; heuristic/speculative links are rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CausalLinkStatus {
+    Established,
+    #[default]
+    Unestablished,
+}
+
+/// Established read-only parent/child session causal reference (#37).
+/// Observed causal references never grant current readiness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionCausalReference {
+    pub relation: String,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ref: Option<String>,
+    pub source: SourceType,
+    #[serde(default)]
+    pub status: CausalLinkStatus,
+    #[serde(default)]
+    pub grants_current_readiness: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Custody {
     pub run_id: Option<String>,
     pub decapod_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causal_session_refs: Vec<SessionCausalReference>,
     pub agent_id: Option<String>,
     pub todo: Option<TodoClaim>,
     pub work_unit_id: Option<String>,
@@ -1559,7 +1593,7 @@ impl From<&SourceEvent> for ObservedEvent {
             source_type: event.source_type.clone(),
             sequence: event.sequence,
             schema_version: event.schema_version.clone(),
-            payload: event.payload.clone(),
+            payload: sanitize_observed_value(&event.payload),
         }
     }
 }
@@ -1587,6 +1621,12 @@ pub struct SessionSummary {
     pub run_id: Option<String>,
     #[serde(default)]
     pub decapod_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub child_session_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causal_session_refs: Vec<SessionCausalReference>,
     pub status: IntentStatus,
     #[serde(default)]
     pub operational_state: OperationalState,
@@ -1610,6 +1650,8 @@ pub struct SessionSummary {
     pub last_provider_error: Option<ProviderErrorEvent>,
     #[serde(default)]
     pub observation_publication: Option<ObservationPublicationState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_burn: Option<ResourceBurnSummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1683,6 +1725,8 @@ pub struct IntentProjection {
     pub ack_outcomes: Vec<ReceiptAckOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inquisition: Option<InquisitionProjection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_burn: Option<ResourceBurnSummary>,
     pub events: Vec<ObservedEvent>,
     pub unknown_events: Vec<ObservedEvent>,
     pub diagnostics: Vec<String>,
@@ -1733,6 +1777,7 @@ impl IntentProjection {
             deferred_thread_events: Vec::new(),
             ack_outcomes: Vec::new(),
             inquisition: None,
+            resource_burn: None,
             events: Vec::new(),
             unknown_events: Vec::new(),
             diagnostics: Vec::new(),
@@ -1969,6 +2014,12 @@ impl IntentProjection {
         self.is_verified_delivery()
     }
 
+    pub fn effective_resource_burn(&self) -> Option<&ResourceBurnSummary> {
+        self.resource_burn
+            .as_ref()
+            .or_else(|| self.inquisition.as_ref().map(|i| &i.sdlc.resource_burn))
+    }
+
     pub fn session_summary(&self) -> SessionSummary {
         let verified = self.is_verified_delivery();
         SessionSummary {
@@ -1976,6 +2027,9 @@ impl IntentProjection {
             repo_id: self.repo_id.clone(),
             run_id: self.custody.run_id.clone(),
             decapod_session_id: self.custody.decapod_session_id.clone(),
+            parent_session_id: self.custody.parent_session_id.clone(),
+            child_session_ids: self.custody.child_session_ids.clone(),
+            causal_session_refs: self.custody.causal_session_refs.clone(),
             status: self.status.clone(),
             operational_state: self.operational_state,
             proof_state: self.proof_state,
@@ -1989,6 +2043,7 @@ impl IntentProjection {
             config_revision: self.model_binding.config_revision.clone(),
             last_provider_error: self.last_provider_error.clone(),
             observation_publication: self.observation_publication.clone(),
+            resource_burn: self.effective_resource_burn().cloned(),
         }
     }
 
@@ -2841,13 +2896,17 @@ impl Reducer {
                 let title = event
                     .payload_string("title")
                     .or_else(|| event.payload_string("prompt"))
-                    .or_else(|| event.payload_string("intent"));
+                    .or_else(|| event.payload_string("intent"))
+                    .map(|t| strip_private_prompt_and_reasoning(&t))
+                    .filter(|t| !t.is_empty());
                 if title.is_some() {
                     projection.title = title;
                 }
                 if let Some(prompt) = event
                     .payload_string("prompt")
                     .or_else(|| event.payload_string("message"))
+                    .map(|p| strip_private_prompt_and_reasoning(&p))
+                    .filter(|p| !p.is_empty())
                 {
                     push_conversation_turn(
                         projection,
@@ -2921,6 +2980,7 @@ impl Reducer {
                     .payload_string("content")
                     .or_else(|| event.payload_string("text"))
                     .or_else(|| event.payload_string("message"))
+                    .map(|t| strip_private_prompt_and_reasoning(&t))
                     .unwrap_or_default();
                 if !text.is_empty() {
                     push_conversation_turn(
@@ -3505,6 +3565,19 @@ impl Reducer {
             }
             "inquisition.observed" => {
                 handle_inquisition_observed(projection, &event);
+            }
+            "resource.observed"
+            | "resource.accounting"
+            | "resource.corrected"
+            | "usage.observed"
+            | "telemetry.usage" => {
+                handle_resource_observed(projection, &event);
+            }
+            "session.child.spawned"
+            | "subagent.spawned"
+            | "session.causal.linked"
+            | "session.causal.corrected" => {
+                handle_session_causal_event(projection, &event);
             }
             "signal.candidate" | "intake.signal.observed" => {
                 handle_candidate_signal(projection, &event);
@@ -4618,10 +4691,22 @@ fn handle_run_state_changed(
 }
 
 fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent) {
+    let channel = event
+        .payload_string("channel")
+        .or_else(|| event.payload_string("kind"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        channel.as_str(),
+        "thinking" | "reasoning" | "hidden_reasoning" | "thought" | "scratchpad" | "system_prompt"
+    ) {
+        return;
+    }
     let chunk = event
         .payload_string("delta")
         .or_else(|| event.payload_string("text"))
         .or_else(|| event.payload_string("content"))
+        .map(|s| strip_private_prompt_and_reasoning_preserving_whitespace(&s))
         .unwrap_or_default();
     if chunk.is_empty() {
         return;
@@ -4665,10 +4750,22 @@ fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent
 }
 
 fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEvent) {
+    let channel = event
+        .payload_string("channel")
+        .or_else(|| event.payload_string("kind"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        channel.as_str(),
+        "thinking" | "reasoning" | "hidden_reasoning" | "thought" | "scratchpad" | "system_prompt"
+    ) {
+        return;
+    }
     let text = event
         .payload_string("content")
         .or_else(|| event.payload_string("text"))
         .or_else(|| event.payload_string("message"))
+        .map(|s| strip_private_prompt_and_reasoning(&s))
         .unwrap_or_default();
     let turn_id = event
         .payload_string("turn_id")
@@ -5180,10 +5277,19 @@ fn handle_context_renewed(projection: &mut IntentProjection, event: &SourceEvent
 
 fn handle_inquisition_observed(projection: &mut IntentProjection, event: &SourceEvent) {
     let raw = event.payload.get("inquisition").unwrap_or(&event.payload);
-    match serde_json::from_value::<InquisitionProjection>(raw.clone()) {
+    let sanitized = sanitize_observed_value(raw);
+    match serde_json::from_value::<InquisitionProjection>(sanitized) {
         Ok(mut inq) => {
             // Read-only inquisition observations NEVER grant readiness or mutate proof gates.
             inq.clamp_non_authoritative();
+            let current_session = projection.custody.decapod_session_id.clone();
+            for cref in &inq.causal_session_refs {
+                if cref.status == CausalLinkStatus::Established
+                    && current_session.as_deref() != Some(cref.session_id.as_str())
+                {
+                    attach_established_causal_ref(projection, cref.clone());
+                }
+            }
             projection.inquisition = Some(inq);
             add_activity(
                 projection,
@@ -5196,6 +5302,433 @@ fn handle_inquisition_observed(projection: &mut IntentProjection, event: &Source
             projection.diagnostics.push(format!(
                 "Failed to parse inquisition.observed payload: {err}"
             ));
+        }
+    }
+}
+
+fn handle_resource_observed(projection: &mut IntentProjection, event: &SourceEvent) {
+    let is_correction = event.event_type == "resource.corrected"
+        || event.payload_bool("corrected").unwrap_or(false)
+        || event.payload_string("supersedes_revision").is_some();
+
+    let raw_basis = event
+        .payload_string("accounting_basis")
+        .or_else(|| event.payload_string("basis"))
+        .or_else(|| event.payload_string("metering_status"));
+    let mut basis = raw_basis
+        .as_deref()
+        .map(ResourceAccountingBasis::parse)
+        .unwrap_or(ResourceAccountingBasis::Unknown);
+
+    let input_tokens = event.payload.get("input_tokens").and_then(Value::as_u64);
+    let output_tokens = event.payload.get("output_tokens").and_then(Value::as_u64);
+    let total_tokens = event.payload.get("total_tokens").and_then(Value::as_u64);
+    let retry_count = event.payload.get("retry_count").and_then(Value::as_u64);
+    let ci_flake_waste_seconds = event
+        .payload
+        .get("ci_flake_waste_seconds")
+        .and_then(Value::as_u64);
+
+    // Never coerce `unknown` / `unobserved` status into fabricated numeric counters.
+    let explicitly_unobserved = raw_basis.as_deref().is_some_and(|s| {
+        matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "unknown" | "unobserved" | "unavailable" | "missing"
+        )
+    });
+    let (input_tokens, output_tokens, total_tokens) = if explicitly_unobserved {
+        basis = ResourceAccountingBasis::Unknown;
+        (None, None, None)
+    } else {
+        (input_tokens, output_tokens, total_tokens)
+    };
+
+    let partial = event.payload_bool("partial").unwrap_or(false)
+        || (input_tokens.is_some() != output_tokens.is_some())
+        || (basis == ResourceAccountingBasis::Estimated
+            && (input_tokens.is_none() || output_tokens.is_none()));
+
+    let freshness = event
+        .payload_string("source_freshness")
+        .or_else(|| event.payload_string("freshness"))
+        .map(|raw| match raw.trim().to_ascii_lowercase().as_str() {
+            "fresh" => SourceFreshness::Fresh,
+            "stale" => SourceFreshness::Stale {
+                age_seconds: event
+                    .payload
+                    .get("age_seconds")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1),
+            },
+            "unavailable" => SourceFreshness::Unavailable {
+                reason: event
+                    .payload_string("unavailable_reason")
+                    .unwrap_or_else(|| "resource source unavailable".to_string()),
+            },
+            _ => SourceFreshness::Unknown,
+        })
+        .unwrap_or_else(|| event.freshness.clone());
+
+    let telemetry_source = event
+        .payload_string("telemetry_source")
+        .or_else(|| event.transport.clone())
+        .unwrap_or_else(|| event.source_type.label().to_string());
+    let accounting_revision = event
+        .payload_string("accounting_revision")
+        .or_else(|| event.payload_string("revision"))
+        .or_else(|| Some(event.event_id.clone()));
+
+    let mut summary = ResourceBurnSummary {
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        retry_count,
+        ci_flake_waste_seconds,
+        regression_flags: event
+            .payload_strings("regression_flags")
+            .into_iter()
+            .map(|s| strip_private_prompt_and_reasoning(&s))
+            .filter(|s| !s.is_empty())
+            .collect(),
+        telemetry_source: strip_private_prompt_and_reasoning(&telemetry_source),
+        accounting_basis: basis,
+        source_freshness: freshness,
+        accounting_revision,
+        partial,
+        corrected: is_correction,
+        grants_current_readiness: false,
+    };
+    summary.clamp_non_authoritative();
+
+    // Corrections supersede prior estimated/partial readings cleanly; otherwise merge without
+    // losing an earlier verified correction unless the incoming record supersedes it.
+    let replace = match (&projection.resource_burn, is_correction) {
+        (None, _) => true,
+        (Some(_), true) => true,
+        (Some(prev), false) => {
+            !prev.corrected || summary.accounting_basis == ResourceAccountingBasis::Actual
+        }
+    };
+    if replace {
+        projection.resource_burn = Some(summary.clone());
+        if let Some(ref mut inq) = projection.inquisition {
+            inq.sdlc.resource_burn = summary;
+            inq.clamp_non_authoritative();
+        }
+    }
+    add_activity(
+        projection,
+        event,
+        if is_correction {
+            "Resource accounting corrected (read-only)"
+        } else {
+            "Resource accounting observed (read-only)"
+        },
+        false,
+    );
+}
+
+fn handle_session_causal_event(projection: &mut IntentProjection, event: &SourceEvent) {
+    let is_correction = event.event_type == "session.causal.corrected"
+        || event.payload_bool("revoked").unwrap_or(false)
+        || event.payload_string("supersedes_session_id").is_some();
+
+    if is_correction {
+        if let Some(removed) = event
+            .payload_string("supersedes_session_id")
+            .or_else(|| event.payload_string("removed_session_id"))
+            .or_else(|| {
+                if event.payload_bool("revoked").unwrap_or(false) {
+                    event
+                        .child_session_id
+                        .clone()
+                        .or_else(|| event.payload_string("child_session_id"))
+                        .or_else(|| event.parent_session_id.clone())
+                        .or_else(|| event.payload_string("parent_session_id"))
+                } else {
+                    None
+                }
+            })
+        {
+            if projection.custody.parent_session_id.as_deref() == Some(removed.as_str()) {
+                projection.custody.parent_session_id = None;
+            }
+            projection
+                .custody
+                .child_session_ids
+                .retain(|id| id != &removed);
+            projection
+                .custody
+                .causal_session_refs
+                .retain(|r| r.session_id != removed);
+        }
+        if event.payload_bool("revoked").unwrap_or(false) {
+            add_activity(
+                projection,
+                event,
+                "Session causal reference revoked by correction (read-only)",
+                false,
+            );
+            return;
+        }
+    }
+
+    ingest_established_causal_refs(projection, event);
+    add_activity(
+        projection,
+        event,
+        if is_correction {
+            "Session causal reference corrected (read-only)"
+        } else {
+            "Session causal reference observed (read-only)"
+        },
+        false,
+    );
+}
+
+fn is_causal_basis_established(event: &SourceEvent, item: Option<&Value>) -> bool {
+    let read_bool = |key: &str| {
+        item.and_then(|v| v.get(key).and_then(Value::as_bool))
+            .or_else(|| event.payload_bool(key))
+    };
+    let read_str = |key: &str| {
+        item.and_then(|v| v.get(key).and_then(Value::as_str))
+            .map(str::to_owned)
+            .or_else(|| event.payload_string(key))
+    };
+
+    if read_bool("causal_established") == Some(false)
+        || read_bool("established") == Some(false)
+        || read_bool("inferred") == Some(true)
+        || read_bool("speculative") == Some(true)
+    {
+        return false;
+    }
+    if let Some(status) = read_str("causal_status").or_else(|| read_str("status")) {
+        let lower = status.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "unestablished" | "inferred" | "speculative" | "heuristic" | "unverified" | "unknown"
+        ) {
+            return false;
+        }
+    }
+    if let Some(basis) = read_str("relationship_basis").or_else(|| read_str("causal_basis")) {
+        let lower = basis.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "heuristic"
+                | "inferred"
+                | "unverified"
+                | "unknown"
+                | "temporal_proximity"
+                | "correlation_only"
+                | "speculative"
+        ) {
+            return false;
+        }
+    }
+    // Require either explicit `causal_established == true` / `established == true` OR
+    // a concrete non-empty causal evidence reference / established relationship_basis
+    // OR an explicit spawn event (`session.child.spawned` / `subagent.spawned`).
+    read_bool("causal_established") == Some(true)
+        || read_bool("established") == Some(true)
+        || read_str("relationship_basis")
+            .or_else(|| read_str("causal_basis"))
+            .is_some_and(|b| {
+                matches!(
+                    b.trim().to_ascii_lowercase().as_str(),
+                    "cryptographic_binding"
+                        | "explicit_spawn"
+                        | "explicit_parent_child"
+                        | "kernel_custody"
+                        | "decapod_witnessed"
+                        | "established"
+                )
+            })
+        || read_str("evidence_ref")
+            .or_else(|| read_str("spawn_receipt_id"))
+            .is_some_and(|r| !r.trim().is_empty())
+        || matches!(
+            event.event_type.as_str(),
+            "session.child.spawned" | "subagent.spawned"
+        )
+}
+
+fn validate_causal_session_id(raw: &str, current_session_id: Option<&str>) -> Option<String> {
+    let cleaned = strip_private_prompt_and_reasoning(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || contains_sensitive_material(trimmed)
+    {
+        return None;
+    }
+    if current_session_id == Some(trimmed) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn attach_established_causal_ref(
+    projection: &mut IntentProjection,
+    mut cref: SessionCausalReference,
+) {
+    if cref.status != CausalLinkStatus::Established {
+        return;
+    }
+    cref.grants_current_readiness = false;
+    if cref.relation == "parent_session" {
+        projection.custody.parent_session_id = Some(cref.session_id.clone());
+    } else if cref.relation == "child_session"
+        && !projection
+            .custody
+            .child_session_ids
+            .contains(&cref.session_id)
+    {
+        projection
+            .custody
+            .child_session_ids
+            .push(cref.session_id.clone());
+    }
+    if !projection
+        .custody
+        .causal_session_refs
+        .iter()
+        .any(|existing| {
+            existing.relation == cref.relation && existing.session_id == cref.session_id
+        })
+    {
+        projection.custody.causal_session_refs.push(cref);
+    }
+}
+
+fn ingest_established_causal_refs(projection: &mut IntentProjection, event: &SourceEvent) {
+    let current_session = projection.custody.decapod_session_id.clone();
+    let default_evidence = event
+        .payload_string("evidence_ref")
+        .or_else(|| event.payload_string("spawn_receipt_id"))
+        .or_else(|| event.receipt_id.clone());
+
+    if let Some(raw_parent) = event
+        .parent_session_id
+        .clone()
+        .or_else(|| event.payload_string("parent_session_id"))
+    {
+        if is_causal_basis_established(event, None) {
+            if let Some(parent_id) =
+                validate_causal_session_id(&raw_parent, current_session.as_deref())
+            {
+                attach_established_causal_ref(
+                    projection,
+                    SessionCausalReference {
+                        relation: "parent_session".to_string(),
+                        session_id: parent_id,
+                        run_id: event.payload_string("parent_run_id"),
+                        evidence_ref: default_evidence.clone(),
+                        source: event.source_type.clone(),
+                        status: CausalLinkStatus::Established,
+                        grants_current_readiness: false,
+                    },
+                );
+            }
+        } else {
+            projection.diagnostics.push(format!(
+                "event {}: ignored unestablished parent_session_id reference",
+                event.event_id
+            ));
+        }
+    }
+
+    let mut candidate_children = Vec::new();
+    if let Some(c) = event
+        .child_session_id
+        .clone()
+        .or_else(|| event.payload_string("child_session_id"))
+    {
+        candidate_children.push(c);
+    }
+    for c in event.payload_strings("child_session_ids") {
+        if !candidate_children.contains(&c) {
+            candidate_children.push(c);
+        }
+    }
+    for raw_child in candidate_children {
+        if is_causal_basis_established(event, None) {
+            if let Some(child_id) =
+                validate_causal_session_id(&raw_child, current_session.as_deref())
+            {
+                attach_established_causal_ref(
+                    projection,
+                    SessionCausalReference {
+                        relation: "child_session".to_string(),
+                        session_id: child_id,
+                        run_id: event.payload_string("child_run_id"),
+                        evidence_ref: default_evidence.clone(),
+                        source: event.source_type.clone(),
+                        status: CausalLinkStatus::Established,
+                        grants_current_readiness: false,
+                    },
+                );
+            }
+        } else {
+            projection.diagnostics.push(format!(
+                "event {}: ignored unestablished child_session_id reference",
+                event.event_id
+            ));
+        }
+    }
+
+    if let Some(links) = event.payload.get("causal_links").and_then(Value::as_array) {
+        for link in links {
+            let relation = link
+                .get("relation")
+                .and_then(Value::as_str)
+                .unwrap_or("child_session")
+                .trim()
+                .to_ascii_lowercase();
+            if !matches!(
+                relation.as_str(),
+                "parent_session" | "child_session" | "parent_run" | "child_run"
+            ) {
+                continue;
+            }
+            let Some(raw_sid) = link
+                .get("session_id")
+                .or_else(|| link.get("target_session_id"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            if is_causal_basis_established(event, Some(link)) {
+                if let Some(sid) = validate_causal_session_id(raw_sid, current_session.as_deref()) {
+                    attach_established_causal_ref(
+                        projection,
+                        SessionCausalReference {
+                            relation,
+                            session_id: sid,
+                            run_id: link
+                                .get("run_id")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned),
+                            evidence_ref: link
+                                .get("evidence_ref")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                                .or_else(|| default_evidence.clone()),
+                            source: event.source_type.clone(),
+                            status: CausalLinkStatus::Established,
+                            grants_current_readiness: false,
+                        },
+                    );
+                }
+            } else {
+                projection.diagnostics.push(format!(
+                    "event {}: ignored unestablished causal_link ({relation})",
+                    event.event_id
+                ));
+            }
         }
     }
 }
@@ -5403,12 +5936,20 @@ fn handle_thread_deferred(projection: &mut IntentProjection, event: &SourceEvent
     }
 }
 
-/// Truthful capability availability state for read-only Decapod Inquisition & SDLC surfaces (#26).
+/// Truthful capability availability state for read-only Decapod Inquisition & SDLC surfaces (#26, #37).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum InquisitionCapabilityState {
     Available,
     Stale {
+        reason: String,
+    },
+    /// Optional read-only probe gated off after negotiating `decapod capabilities --format json`
+    /// because the installed Decapod release does not advertise this `observe.*` operation.
+    /// Explicitly distinct from `Available` (never fabricates data) and from `CapabilityUnavailable`
+    /// (does not emit a false error diagnostic for unadvertised optional probes).
+    NotAdvertised {
+        operation: String,
         reason: String,
     },
     CapabilityUnavailable {
@@ -5428,6 +5969,7 @@ impl InquisitionCapabilityState {
         match self {
             Self::Available => "[INQ:OK]",
             Self::Stale { .. } => "[INQ:STALE]",
+            Self::NotAdvertised { .. } => "[INQ:NOT-ADV]",
             Self::CapabilityUnavailable { .. } => "[INQ:UNAVAIL]",
             Self::Unsupported { .. } => "[INQ:UNSUPP]",
             Self::Degraded => "[INQ:DEGRADED]",
@@ -5438,6 +5980,9 @@ impl InquisitionCapabilityState {
         match self {
             Self::Available => "Available".to_string(),
             Self::Stale { reason } => format!("Stale ({reason})"),
+            Self::NotAdvertised { operation, reason } => {
+                format!("Not advertised ({operation}: {reason})")
+            }
             Self::CapabilityUnavailable { operation, reason } => {
                 format!("Unavailable ({operation}: {reason})")
             }
@@ -5450,6 +5995,10 @@ impl InquisitionCapabilityState {
 
     pub fn is_available(&self) -> bool {
         matches!(self, Self::Available)
+    }
+
+    pub fn is_not_advertised(&self) -> bool {
+        matches!(self, Self::NotAdvertised { .. })
     }
 
     pub fn is_unavailable(&self) -> bool {
@@ -5606,7 +6155,8 @@ impl DeliveryLinkState {
         match raw.trim().to_ascii_lowercase().as_str() {
             "verified" | "passed" | "ok" | "satisfied" => Self::Verified,
             "degraded_stale" | "stale" | "drifted" | "degraded" => Self::DegradedStale,
-            "broken" | "failed" | "missing_required" | "gap" => Self::Broken,
+            "broken" | "failed" | "missing" | "missing_required" | "present_unverified" | "gap"
+            | "mismatch" => Self::Broken,
             "unavailable" | "unsupported" => Self::Unavailable,
             _ => Self::Unobserved,
         }
@@ -5769,7 +6319,46 @@ impl ComplianceControlFinding {
     }
 }
 
+/// Accuracy class for observed resource accounting (#37, Pincher #60, Darkmatter #130).
+/// Strictly separates measured actuals, partial/heuristic estimates, and unknown/unobserved metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceAccountingBasis {
+    Actual,
+    Estimated,
+    #[default]
+    Unknown,
+}
+
+impl ResourceAccountingBasis {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Actual => "actual",
+            Self::Estimated => "estimated",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub const fn text_badge(self) -> &'static str {
+        match self {
+            Self::Actual => "[METER:ACTUAL]",
+            Self::Estimated => "[METER:EST]",
+            Self::Unknown => "[METER:UNK]",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "actual" | "measured" | "exact" | "observed" => Self::Actual,
+            "estimated" | "estimate" | "approximate" | "incomplete" => Self::Estimated,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// Neutral exact-numeric token and retry burn summary. Unavailable metrics stay `None`.
+/// Preserves actual/estimated/unknown accounting basis, source freshness, partial/corrected
+/// flags, and strictly `grants_current_readiness = false` (#37).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ResourceBurnSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5786,6 +6375,44 @@ pub struct ResourceBurnSummary {
     pub regression_flags: Vec<String>,
     #[serde(default)]
     pub telemetry_source: String,
+    #[serde(default)]
+    pub accounting_basis: ResourceAccountingBasis,
+    #[serde(default)]
+    pub source_freshness: SourceFreshness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accounting_revision: Option<String>,
+    #[serde(default)]
+    pub partial: bool,
+    #[serde(default)]
+    pub corrected: bool,
+    /// Observed resource telemetry NEVER grants validation or publication readiness.
+    #[serde(default)]
+    pub grants_current_readiness: bool,
+}
+
+impl ResourceBurnSummary {
+    pub fn clamp_non_authoritative(&mut self) {
+        self.grants_current_readiness = false;
+        if self.input_tokens.is_some() != self.output_tokens.is_some() {
+            self.partial = true;
+        }
+        if self.input_tokens.is_none()
+            && self.output_tokens.is_none()
+            && self.total_tokens.is_none()
+            && self.retry_count.is_none()
+            && self.ci_flake_waste_seconds.is_none()
+            && self.accounting_basis == ResourceAccountingBasis::Actual
+        {
+            self.accounting_basis = ResourceAccountingBasis::Unknown;
+        }
+        self.telemetry_source = strip_private_prompt_and_reasoning(&self.telemetry_source);
+        self.regression_flags = self
+            .regression_flags
+            .iter()
+            .map(|f| strip_private_prompt_and_reasoning(f))
+            .filter(|f| !f.is_empty())
+            .collect();
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -5820,10 +6447,12 @@ pub struct SdlcEnrichmentProjection {
     pub stale_assumptions: Vec<StaleAssumptionRecord>,
 }
 
-/// Reconciled read-only Terminal Inquisition & SDLC enrichment projection (`amnion.inquisition.v1`, #26).
+/// Reconciled read-only Terminal Inquisition & SDLC enrichment projection (`amnion.inquisition.v1`, #26, #37).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InquisitionProjection {
     pub schema_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negotiated_decapod_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit_anchor: Option<RevisionAnchor>,
     #[serde(default)]
@@ -5840,6 +6469,8 @@ pub struct InquisitionProjection {
     pub handoff: HandoffInquisitionProjection,
     #[serde(default)]
     pub sdlc: SdlcEnrichmentProjection,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub causal_session_refs: Vec<SessionCausalReference>,
     #[serde(default)]
     pub diagnostics: Vec<String>,
     /// Read-only inquisition projections NEVER grant validation or publication readiness.
@@ -5851,6 +6482,7 @@ impl Default for InquisitionProjection {
     fn default() -> Self {
         Self {
             schema_version: INQUISITION_PROJECTION_SCHEMA_V1.to_string(),
+            negotiated_decapod_version: None,
             commit_anchor: None,
             overall_freshness: SourceFreshness::Unknown,
             impact: ImpactProjection::default(),
@@ -5859,6 +6491,7 @@ impl Default for InquisitionProjection {
             delivery_chain: DeliveryChainProjection::default(),
             handoff: HandoffInquisitionProjection::default(),
             sdlc: SdlcEnrichmentProjection::default(),
+            causal_session_refs: Vec::new(),
             diagnostics: Vec::new(),
             grants_current_readiness: false,
         }
@@ -5866,7 +6499,8 @@ impl Default for InquisitionProjection {
 }
 
 impl InquisitionProjection {
-    /// Clamps `grants_current_readiness = false` across this projection and every sub-receipt.
+    /// Clamps `grants_current_readiness = false`, strips unestablished causal refs,
+    /// and scrubs hidden reasoning / raw prompts across this projection and every sub-receipt.
     pub fn clamp_non_authoritative(&mut self) {
         self.grants_current_readiness = false;
         for receipt in [
@@ -5880,6 +6514,46 @@ impl InquisitionProjection {
         .flatten()
         {
             receipt.grants_current_readiness = false;
+        }
+        self.sdlc.resource_burn.clamp_non_authoritative();
+        self.causal_session_refs.retain(|r| {
+            r.status == CausalLinkStatus::Established && !r.session_id.trim().is_empty()
+        });
+        for cref in &mut self.causal_session_refs {
+            cref.grants_current_readiness = false;
+        }
+        self.diagnostics = self
+            .diagnostics
+            .iter()
+            .map(|d| strip_private_prompt_and_reasoning(d))
+            .filter(|d| !d.is_empty())
+            .collect();
+        for hyp in &mut self.root_cause.hypotheses {
+            hyp.summary = strip_private_prompt_and_reasoning(&hyp.summary);
+            if let Some(ref mut note) = hyp.counterfactual_note {
+                *note = strip_private_prompt_and_reasoning(note);
+            }
+        }
+        for assump in &mut self.root_cause.broken_assumptions {
+            assump.summary = strip_private_prompt_and_reasoning(&assump.summary);
+            assump.stale_reason = strip_private_prompt_and_reasoning(&assump.stale_reason);
+        }
+        for assump in &mut self.handoff.stale_assumptions {
+            assump.summary = strip_private_prompt_and_reasoning(&assump.summary);
+            assump.stale_reason = strip_private_prompt_and_reasoning(&assump.stale_reason);
+        }
+        for assump in &mut self.sdlc.stale_assumptions {
+            assump.summary = strip_private_prompt_and_reasoning(&assump.summary);
+            assump.stale_reason = strip_private_prompt_and_reasoning(&assump.stale_reason);
+        }
+        for link in &mut self.delivery_chain.links {
+            if let Some(ref mut detail) = link.detail {
+                *detail = strip_private_prompt_and_reasoning(detail);
+            }
+        }
+        for sig in &mut self.sdlc.signals {
+            sig.title = strip_private_prompt_and_reasoning(&sig.title);
+            sig.summary = strip_private_prompt_and_reasoning(&sig.summary);
         }
     }
 
@@ -6929,6 +7603,15 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
     if event.decapod_session_id.is_some() {
         projection.custody.decapod_session_id = event.decapod_session_id.clone();
     }
+    if event.parent_session_id.is_some()
+        || event.child_session_id.is_some()
+        || event.payload.get("parent_session_id").is_some()
+        || event.payload.get("child_session_id").is_some()
+        || event.payload.get("child_session_ids").is_some()
+        || event.payload.get("causal_links").is_some()
+    {
+        ingest_established_causal_refs(projection, event);
+    }
     if event.agent_id.is_some() {
         projection.custody.agent_id = event.agent_id.clone();
     }
@@ -7110,10 +7793,15 @@ fn add_activity(
     text: &str,
     meaningful: bool,
 ) {
+    let safe_text = strip_private_prompt_and_reasoning(text);
     projection.recent_activity.push(Activity {
         event_id: event.event_id.clone(),
         timestamp: event.source_timestamp.clone(),
-        text: text.to_string(),
+        text: if safe_text.is_empty() {
+            text.to_string()
+        } else {
+            safe_text
+        },
         meaningful,
     });
     if projection.recent_activity.len() > MAX_RECENT_ACTIVITY {

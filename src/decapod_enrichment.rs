@@ -1,21 +1,108 @@
 use crate::events::{
     RevisionAnchor, SelectionEntityKind, SourceEvent, SourceFreshness, SourceType,
     is_canonical_sdlc_ref, normalize_timestamp, now_iso8601, redact_secrets,
+    strip_private_prompt_and_reasoning,
 };
 use crate::pincher_adapter::canonical_repo_id;
 use crate::projection::{
-    BlastRadiusRing, CbomBlocker, ComplianceControlFinding, CoverageProjection, DeliveryChainLink,
-    DeliveryChainProjection, DeliveryLinkState, FlakyCheckBlocker, HandoffInquisitionProjection,
-    INQUISITION_PROJECTION_SCHEMA_V1, ImpactProjection, InquisitionCapabilityState,
-    InquisitionProjection, InquisitionReceiptMeta, IntentProjection, MigrationBlocker,
-    ResourceBurnSummary, RootCauseHypothesis, RootCauseProjection, SdlcEnrichmentProjection,
-    SdlcSignalItem, StaleAssumptionRecord, StaleDrBlocker,
+    BlastRadiusRing, CausalLinkStatus, CbomBlocker, ComplianceControlFinding, CoverageProjection,
+    DeliveryChainLink, DeliveryChainProjection, DeliveryLinkState, FlakyCheckBlocker,
+    HandoffInquisitionProjection, INQUISITION_PROJECTION_SCHEMA_V1, ImpactProjection,
+    InquisitionCapabilityState, InquisitionProjection, InquisitionReceiptMeta, IntentProjection,
+    MigrationBlocker, ResourceAccountingBasis, ResourceBurnSummary, RootCauseHypothesis,
+    RootCauseProjection, SdlcEnrichmentProjection, SdlcSignalItem, SessionCausalReference,
+    StaleAssumptionRecord, StaleDrBlocker,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub const INQUIRY_ANSWER_SCHEMA_V1: &str = "amnion.inquiry_answer.v1";
+
+/// Negotiated read-only Decapod capability set returned by `decapod capabilities --format json` (#37).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecapodCapabilitySet {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub operations: BTreeSet<String>,
+    #[serde(default)]
+    pub negotiated: bool,
+}
+
+impl DecapodCapabilitySet {
+    pub fn supports(&self, op: &str) -> bool {
+        self.operations.contains(op)
+    }
+
+    pub fn parse_json(raw: &str) -> Option<Self> {
+        let val = parse_rpc_json(raw)?;
+        let caps = val.get("capabilities").and_then(Value::as_array)?;
+        let mut operations = BTreeSet::new();
+        for item in caps {
+            if let Some(name) = item.get("name").and_then(Value::as_str) {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    operations.insert(trimmed.to_string());
+                }
+            } else if let Some(name) = item.as_str() {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    operations.insert(trimmed.to_string());
+                }
+            }
+        }
+        let version = val
+            .get("version")
+            .and_then(Value::as_str)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        Some(Self {
+            version,
+            operations,
+            negotiated: true,
+        })
+    }
+}
+
+/// Preserves inherited `PATH` precedence while ensuring standard POSIX system tool directories
+/// (`/usr/bin`, `/bin`) are available so Decapod read-only RPCs (e.g. `observe.discover` invoking
+/// `git`) succeed even inside restricted toolchain-only `PATH` environments.
+fn apply_standard_tool_path(cmd: &mut Command) {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for standard in ["/usr/bin", "/bin"] {
+        let p = PathBuf::from(standard);
+        if !dirs.iter().any(|existing| existing == &p) {
+            dirs.push(p);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        cmd.env("PATH", joined);
+    }
+}
+
+/// Queries `decapod capabilities --format json` read-only to negotiate supported RPC operations (#37).
+pub fn query_decapod_capabilities(bin: &Path, repo: &Path) -> Option<DecapodCapabilitySet> {
+    let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
+    let output = cmd
+        .current_dir(repo)
+        .arg("capabilities")
+        .arg("--format")
+        .arg("json")
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    DecapodCapabilitySet::parse_json(&stdout)
+}
 
 #[derive(Debug, Clone)]
 pub struct DecapodEnrichmentConfig {
@@ -220,47 +307,224 @@ impl DecapodEnrichmentAdapter {
     }
 
     /// Queries Decapod's read-only Inquisition (`inquisition.*`) and SDLC (`observe.*`)
-    /// surfaces with graceful degradation on older Decapod binaries (#26).
+    /// surfaces with capability negotiation (`decapod capabilities --format json`, #37)
+    /// and graceful degradation on older Decapod binaries (#26).
     ///
-    /// Strictly zero-write: never mutates `.decapod/` state and never fabricates verdicts
-    /// when a capability is absent in the installed binary.
+    /// Strictly zero-write: never mutates `.decapod/` state, never sends `null` for
+    /// `observe.resource_accounting` `CommitCorrelationRef`, never probes unadvertised
+    /// optional operations on negotiated binaries, and never fabricates verdicts or
+    /// telemetry when a capability is absent.
     pub fn enrich_inquisition(
         &self,
         commit_anchor: Option<RevisionAnchor>,
     ) -> InquisitionProjection {
         let bin = self.config.effective_bin();
-        let inputs = InquisitionRpcInputs {
-            impact: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.impact"),
-            coverage: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.coverage"),
-            root_cause: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.root_cause"),
-            delivery_chain: run_decapod_rpc_typed(
-                &bin,
-                &self.config.repo,
-                "inquisition.delivery_chain",
-            ),
-            handoff: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.handoff"),
-            sdlc: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.sdlc"),
-            supply_chain: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.supply_chain"),
-            verification_envelopes: run_decapod_rpc_typed(
-                &bin,
-                &self.config.repo,
-                "observe.verification_envelopes",
-            ),
-            resource_accounting: run_decapod_rpc_typed(
-                &bin,
-                &self.config.repo,
-                "observe.resource_accounting",
-            ),
-            compliance: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.compliance"),
-            supervisory: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.supervisory"),
-            telemetry: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.telemetry"),
-            validation_plan: run_decapod_rpc_typed(
-                &bin,
-                &self.config.repo,
-                "observe.validation_plan",
-            ),
-            specs: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.specs"),
-            commit_anchor,
+        let capabilities = query_decapod_capabilities(&bin, &self.config.repo);
+        let resolved_anchor =
+            resolve_git_head_anchor(&self.config.repo, commit_anchor.as_ref()).or(commit_anchor);
+
+        let inputs = if let Some(ref caps) = capabilities
+            && caps.negotiated
+        {
+            let version_label = caps.version.as_deref().unwrap_or("installed Decapod");
+            let query_required = |op: &str| -> RpcOpOutcome {
+                if caps.supports(op) {
+                    run_decapod_rpc_typed(&bin, &self.config.repo, op)
+                } else {
+                    RpcOpOutcome::CapabilityUnavailable {
+                        operation: op.to_string(),
+                        reason: format!(
+                            "operation '{op}' not advertised by {version_label} capabilities"
+                        ),
+                    }
+                }
+            };
+            let query_optional = |op: &str, alternative: &str| -> RpcOpOutcome {
+                if caps.supports(op) {
+                    run_decapod_rpc_typed(&bin, &self.config.repo, op)
+                } else {
+                    RpcOpOutcome::NotAdvertised {
+                        operation: op.to_string(),
+                        reason: format!(
+                            "not advertised as a read-only observe.* RPC by {version_label}; {alternative}"
+                        ),
+                    }
+                }
+            };
+
+            let sdlc = if caps.supports("observe.sdlc") {
+                run_decapod_rpc_typed(&bin, &self.config.repo, "observe.sdlc")
+            } else if caps.supports("observe.causal_graph") || caps.supports("observe.discover") {
+                RpcOpOutcome::NotAdvertised {
+                    operation: "observe.sdlc".to_string(),
+                    reason: format!(
+                        "reconciled via observe.causal_graph/observe.discover on {version_label}"
+                    ),
+                }
+            } else {
+                RpcOpOutcome::CapabilityUnavailable {
+                    operation: "observe.sdlc".to_string(),
+                    reason: format!(
+                        "neither observe.sdlc nor observe.causal_graph/observe.discover advertised by {version_label}"
+                    ),
+                }
+            };
+
+            let causal_graph = if caps.supports("observe.causal_graph") {
+                run_decapod_rpc_typed(&bin, &self.config.repo, "observe.causal_graph")
+            } else {
+                RpcOpOutcome::NotAdvertised {
+                    operation: "observe.causal_graph".to_string(),
+                    reason: format!("not advertised by {version_label}"),
+                }
+            };
+            let discover = if caps.supports("observe.discover") {
+                run_decapod_rpc_typed(&bin, &self.config.repo, "observe.discover")
+            } else {
+                RpcOpOutcome::NotAdvertised {
+                    operation: "observe.discover".to_string(),
+                    reason: format!("not advertised by {version_label}"),
+                }
+            };
+
+            let effective_ra_anchor = resolved_anchor
+                .clone()
+                .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
+                .or_else(|| {
+                    [causal_graph.ok_value(), discover.ok_value()]
+                        .into_iter()
+                        .flatten()
+                        .find_map(extract_commit_anchor_from_value)
+                        .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
+                });
+
+            let resource_accounting = if caps.supports("observe.resource_accounting") {
+                if let Some(ref anchor) = effective_ra_anchor {
+                    let params = build_resource_accounting_params(anchor);
+                    run_decapod_rpc_typed_with_params(
+                        &bin,
+                        &self.config.repo,
+                        "observe.resource_accounting",
+                        Some(&params),
+                    )
+                } else {
+                    RpcOpOutcome::CapabilityUnavailable {
+                        operation: "observe.resource_accounting".to_string(),
+                        reason: "40-char hex commit_sha unavailable for typed CommitCorrelationRef"
+                            .to_string(),
+                    }
+                }
+            } else {
+                RpcOpOutcome::CapabilityUnavailable {
+                    operation: "observe.resource_accounting".to_string(),
+                    reason: format!(
+                        "operation 'observe.resource_accounting' not advertised by {version_label}"
+                    ),
+                }
+            };
+
+            InquisitionRpcInputs {
+                impact: query_required("inquisition.impact"),
+                coverage: query_required("inquisition.coverage"),
+                root_cause: query_required("inquisition.root_cause"),
+                delivery_chain: query_required("inquisition.delivery_chain"),
+                handoff: query_required("inquisition.handoff"),
+                sdlc,
+                causal_graph,
+                discover,
+                supply_chain: query_required("observe.supply_chain"),
+                verification_envelopes: query_optional(
+                    "observe.verification_envelopes",
+                    "Decapod exposes parameterized verify.envelope.evaluate and read-only observe.validation_plan/observe.scorecard",
+                ),
+                resource_accounting,
+                compliance: query_optional(
+                    "observe.compliance",
+                    "Decapod exposes parameterized compliance.check and read-only observe.scorecard",
+                ),
+                scorecard: query_optional(
+                    "observe.scorecard",
+                    "maturity scorecard surface not advertised",
+                ),
+                supervisory: query_optional(
+                    "observe.supervisory",
+                    "supervisory projection not advertised",
+                ),
+                telemetry: query_optional(
+                    "observe.telemetry",
+                    "execution telemetry projection not advertised",
+                ),
+                validation_plan: query_optional(
+                    "observe.validation_plan",
+                    "validation plan projection not advertised",
+                ),
+                specs: query_optional("observe.specs", "specs projection not advertised"),
+                commit_anchor: resolved_anchor,
+                capabilities: Some(caps.clone()),
+            }
+        } else {
+            // Fallback for older Decapod binaries (or mocks) without `capabilities --format json`:
+            // probe directly and degrade truthfully with explicit CapabilityUnavailable states,
+            // while still supplying typed CommitCorrelationRef when a full commit SHA is available.
+            let ra_params = resolved_anchor
+                .as_ref()
+                .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
+                .map(build_resource_accounting_params);
+            InquisitionRpcInputs {
+                impact: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.impact"),
+                coverage: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.coverage"),
+                root_cause: run_decapod_rpc_typed(
+                    &bin,
+                    &self.config.repo,
+                    "inquisition.root_cause",
+                ),
+                delivery_chain: run_decapod_rpc_typed(
+                    &bin,
+                    &self.config.repo,
+                    "inquisition.delivery_chain",
+                ),
+                handoff: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.handoff"),
+                sdlc: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.sdlc"),
+                causal_graph: RpcOpOutcome::not_advertised(
+                    "observe.causal_graph",
+                    "capabilities not negotiated",
+                ),
+                discover: RpcOpOutcome::not_advertised(
+                    "observe.discover",
+                    "capabilities not negotiated",
+                ),
+                supply_chain: run_decapod_rpc_typed(
+                    &bin,
+                    &self.config.repo,
+                    "observe.supply_chain",
+                ),
+                verification_envelopes: run_decapod_rpc_typed(
+                    &bin,
+                    &self.config.repo,
+                    "observe.verification_envelopes",
+                ),
+                resource_accounting: run_decapod_rpc_typed_with_params(
+                    &bin,
+                    &self.config.repo,
+                    "observe.resource_accounting",
+                    ra_params.as_ref(),
+                ),
+                compliance: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.compliance"),
+                scorecard: RpcOpOutcome::not_advertised(
+                    "observe.scorecard",
+                    "capabilities not negotiated",
+                ),
+                supervisory: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.supervisory"),
+                telemetry: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.telemetry"),
+                validation_plan: run_decapod_rpc_typed(
+                    &bin,
+                    &self.config.repo,
+                    "observe.validation_plan",
+                ),
+                specs: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.specs"),
+                commit_anchor: resolved_anchor,
+                capabilities: None,
+            }
         };
         synthesize_inquisition_from_rpc_outputs(&inputs, &now_iso8601())
     }
@@ -282,9 +546,23 @@ fn unavailable_report(reason: String) -> DecapodEnrichmentReport {
 #[derive(Debug, Clone, PartialEq)]
 pub enum RpcOpOutcome {
     Available(Value),
-    CapabilityUnavailable { operation: String, reason: String },
-    TransportUnavailable { operation: String, reason: String },
-    Failed { operation: String, reason: String },
+    /// Optional probe gated off because `decapod capabilities --format json` did not advertise it.
+    NotAdvertised {
+        operation: String,
+        reason: String,
+    },
+    CapabilityUnavailable {
+        operation: String,
+        reason: String,
+    },
+    TransportUnavailable {
+        operation: String,
+        reason: String,
+    },
+    Failed {
+        operation: String,
+        reason: String,
+    },
 }
 
 impl Default for RpcOpOutcome {
@@ -299,6 +577,13 @@ impl Default for RpcOpOutcome {
 impl RpcOpOutcome {
     pub fn capability_unavailable(operation: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::CapabilityUnavailable {
+            operation: operation.into(),
+            reason: reason.into(),
+        }
+    }
+
+    pub fn not_advertised(operation: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self::NotAdvertised {
             operation: operation.into(),
             reason: reason.into(),
         }
@@ -321,25 +606,145 @@ pub struct InquisitionRpcInputs {
     pub delivery_chain: RpcOpOutcome,
     pub handoff: RpcOpOutcome,
     pub sdlc: RpcOpOutcome,
+    pub causal_graph: RpcOpOutcome,
+    pub discover: RpcOpOutcome,
     pub supply_chain: RpcOpOutcome,
     pub verification_envelopes: RpcOpOutcome,
     pub resource_accounting: RpcOpOutcome,
     pub compliance: RpcOpOutcome,
+    pub scorecard: RpcOpOutcome,
     pub supervisory: RpcOpOutcome,
     pub telemetry: RpcOpOutcome,
     pub validation_plan: RpcOpOutcome,
     pub specs: RpcOpOutcome,
     pub commit_anchor: Option<RevisionAnchor>,
+    pub capabilities: Option<DecapodCapabilitySet>,
+}
+
+fn is_full_hex_commit_sha(sha: &str) -> bool {
+    let s = sha.trim();
+    s.len() == 40
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn run_git_read_only(repo: &Path, args: &[&str]) -> Option<String> {
+    for git_bin in ["git", "/usr/bin/git", "/opt/homebrew/bin/git"] {
+        if let Ok(out) = Command::new(git_bin).current_dir(repo).args(args).output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_git_head_anchor(
+    repo: &Path,
+    existing: Option<&RevisionAnchor>,
+) -> Option<RevisionAnchor> {
+    if let Some(anchor) = existing
+        && is_full_hex_commit_sha(&anchor.commit_sha)
+    {
+        return Some(anchor.clone());
+    }
+    let head = run_git_read_only(repo, &["rev-parse", "HEAD"])
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| is_full_hex_commit_sha(s))?;
+    let mut anchor = RevisionAnchor::new(head);
+    if let Some(br) = existing.and_then(|a| a.branch.clone()).or_else(|| {
+        run_git_read_only(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .filter(|b| !b.is_empty() && b != "HEAD")
+    }) {
+        anchor = anchor.with_branch(br);
+    }
+    if let Some(tag) = existing.and_then(|a| a.tag.clone()) {
+        anchor = anchor.with_tag(tag);
+    }
+    Some(anchor)
+}
+
+fn extract_commit_anchor_from_value(candidate: &Value) -> Option<RevisionAnchor> {
+    let (outer, inner) = inquisition_envelope_parts(candidate);
+    let sha = outer
+        .pointer("/receipt/revision_anchor/commit_sha")
+        .or_else(|| outer.pointer("/revision_anchor/commit_sha"))
+        .or_else(|| outer.pointer("/anchor/commit_sha"))
+        .or_else(|| outer.pointer("/discovery/anchor/commit_sha"))
+        .or_else(|| outer.pointer("/snapshot/worktree/head_commit"))
+        .or_else(|| inner.get("target_commit"))
+        .or_else(|| inner.get("commit_sha"))
+        .or_else(|| outer.get("commit_sha"))
+        .or_else(|| outer.pointer("/endpoint_semantics/source_revision"))
+        .or_else(|| outer.pointer("/applicable_receipt/base_commit_sha"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut anchor = RevisionAnchor::new(sha);
+    if let Some(br) = outer
+        .pointer("/receipt/revision_anchor/branch")
+        .or_else(|| outer.pointer("/revision_anchor/branch"))
+        .or_else(|| outer.pointer("/anchor/branch"))
+        .or_else(|| outer.pointer("/discovery/anchor/branch"))
+        .or_else(|| outer.pointer("/snapshot/worktree/branch"))
+        .or_else(|| inner.get("branch"))
+        .or_else(|| outer.get("branch"))
+        .and_then(Value::as_str)
+    {
+        anchor = anchor.with_branch(br);
+    }
+    if let Some(tag) = outer
+        .pointer("/receipt/revision_anchor/tag")
+        .or_else(|| outer.pointer("/revision_anchor/tag"))
+        .or_else(|| outer.pointer("/anchor/tag"))
+        .or_else(|| inner.get("tag"))
+        .or_else(|| outer.get("tag"))
+        .and_then(Value::as_str)
+    {
+        anchor = anchor.with_tag(tag);
+    }
+    Some(anchor)
+}
+
+fn build_resource_accounting_params(anchor: &RevisionAnchor) -> Value {
+    let mut correlation = serde_json::Map::new();
+    correlation.insert(
+        "commit_sha".to_string(),
+        json!(anchor.commit_sha.trim().to_ascii_lowercase()),
+    );
+    if let Some(ref br) = anchor.branch {
+        correlation.insert("branch".to_string(), json!(br));
+    }
+    if let Some(ref tag) = anchor.tag {
+        correlation.insert("tag".to_string(), json!(tag));
+    }
+    json!({
+        "mode": "record",
+        "correlation": Value::Object(correlation),
+        "counters": []
+    })
 }
 
 pub(crate) fn run_decapod_rpc_typed(bin: &Path, repo: &Path, op: &str) -> RpcOpOutcome {
-    let output = match Command::new(bin)
-        .current_dir(repo)
-        .arg("rpc")
-        .arg("--op")
-        .arg(op)
-        .output()
-    {
+    run_decapod_rpc_typed_with_params(bin, repo, op, None)
+}
+
+pub(crate) fn run_decapod_rpc_typed_with_params(
+    bin: &Path,
+    repo: &Path,
+    op: &str,
+    params: Option<&Value>,
+) -> RpcOpOutcome {
+    let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
+    cmd.current_dir(repo).arg("rpc").arg("--op").arg(op);
+    if let Some(p) = params {
+        cmd.arg("--params").arg(p.to_string());
+    }
+    let output = match cmd.output() {
         Ok(out) => out,
         Err(err) => {
             return RpcOpOutcome::TransportUnavailable {
@@ -445,7 +850,9 @@ fn parse_rpc_json(raw: &str) -> Option<Value> {
 }
 
 fn run_decapod_rpc(bin: &Path, repo: &Path, op: &str) -> Result<Value, String> {
-    let output = Command::new(bin)
+    let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
+    let output = cmd
         .current_dir(repo)
         .arg("rpc")
         .arg("--op")
@@ -1305,12 +1712,15 @@ pub fn synthesize_from_governance_json(
 }
 
 /// Pure synthesizer converting Decapod read-only `inquisition.*` and `observe.*` RPC outputs
-/// into a deterministic, non-authoritative `InquisitionProjection` (`amnion.inquisition.v1`, #26).
+/// into a deterministic, non-authoritative `InquisitionProjection` (`amnion.inquisition.v1`, #26, #37).
 ///
-/// Gracefully degrades on older Decapod binaries (e.g. `0.192.0`) by emitting explicit
-/// `InquisitionCapabilityState::CapabilityUnavailable` badges for missing surfaces while
-/// harvesting supported read-only `observe.supervisory`, `observe.telemetry`,
-/// `observe.validation_plan`, and `observe.specs` signals without fabricating verdicts.
+/// Reconciles live Decapod `v0.194.1`–`v0.201.2+` nested `inquisition.*` envelopes,
+/// `observe.causal_graph`, `observe.discover`, `observe.supply_chain`, and typed
+/// `observe.resource_accounting` (`decapod.resource-metering.v1`) while preserving
+/// graceful degradation on older Decapod binaries (`0.192.0`) with explicit
+/// `CapabilityUnavailable` / `NotAdvertised` badges, actual/estimated/unknown resource
+/// accounting with freshness, established-only causal session refs, zero leaked raw
+/// prompts/hidden reasoning, and strictly `grants_current_readiness = false`.
 pub fn synthesize_inquisition_from_rpc_outputs(
     inputs: &InquisitionRpcInputs,
     observed_at_iso: &str,
@@ -1329,8 +1739,9 @@ pub fn synthesize_inquisition_from_rpc_outputs(
     let mut handoff = parse_handoff(&inputs.handoff, observed_at_iso, &mut diagnostics);
 
     let mut sdlc = parse_sdlc_enrichment(inputs, commit_anchor.as_ref(), &mut diagnostics);
+    let causal_session_refs = extract_established_causal_refs_from_inputs(inputs);
 
-    // Harvest 0.192.0 read-only fallback signals (observe.supervisory / observe.telemetry /
+    // Harvest 0.192.0+ read-only fallback signals (observe.supervisory / observe.telemetry /
     // observe.validation_plan) without pretending unavailable inquisition.* ops succeeded.
     if let Some(sup) = inputs.supervisory.ok_value() {
         let sup_res = sup.get("result").unwrap_or(sup);
@@ -1341,17 +1752,15 @@ pub fn synthesize_inquisition_from_rpc_outputs(
             for (k, v) in delta_obj {
                 let rec = StaleAssumptionRecord {
                     assumption_id: k.clone(),
-                    summary: v
-                        .get("summary")
-                        .and_then(Value::as_str)
-                        .unwrap_or(k)
-                        .to_string(),
-                    stale_reason: v
-                        .get("reason")
-                        .or_else(|| v.get("status"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("assumption proof delta observed via observe.supervisory")
-                        .to_string(),
+                    summary: strip_private_prompt_and_reasoning(
+                        v.get("summary").and_then(Value::as_str).unwrap_or(k),
+                    ),
+                    stale_reason: strip_private_prompt_and_reasoning(
+                        v.get("reason")
+                            .or_else(|| v.get("status"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("assumption proof delta observed via observe.supervisory"),
+                    ),
                     revision_anchor: commit_anchor.as_ref().map(|a| a.commit_sha.clone()),
                 };
                 if !sdlc
@@ -1373,10 +1782,15 @@ pub fn synthesize_inquisition_from_rpc_outputs(
     }
 
     if let Some(tel) = inputs.telemetry.ok_value()
-        && sdlc.resource_burn.telemetry_source.is_empty()
+        && (sdlc.resource_burn.telemetry_source.is_empty()
+            || (sdlc.resource_burn.accounting_basis == ResourceAccountingBasis::Unknown
+                && sdlc.resource_burn.retry_count.is_none()
+                && sdlc.resource_burn.total_tokens.is_none()))
     {
         let tel_res = tel.get("result").unwrap_or(tel);
-        sdlc.resource_burn.telemetry_source = "observe.telemetry (fallback)".to_string();
+        if sdlc.resource_burn.telemetry_source.is_empty() {
+            sdlc.resource_burn.telemetry_source = "observe.telemetry (fallback)".to_string();
+        }
         if sdlc.resource_burn.retry_count.is_none() {
             sdlc.resource_burn.retry_count = tel_res
                 .get("retry_count")
@@ -1392,6 +1806,26 @@ pub fn synthesize_inquisition_from_rpc_outputs(
         if sdlc.resource_burn.output_tokens.is_none() {
             sdlc.resource_burn.output_tokens = tel_res.get("output_tokens").and_then(Value::as_u64);
         }
+        let has_missing_measurements = tel_res
+            .get("missing_measurements")
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty());
+        if has_missing_measurements {
+            sdlc.resource_burn.partial = true;
+        }
+        if sdlc.resource_burn.source_freshness == SourceFreshness::Unknown {
+            sdlc.resource_burn.source_freshness = SourceFreshness::Fresh;
+        }
+        // Fallback telemetry never promotes unobserved tokens to Actual.
+        if sdlc.resource_burn.total_tokens.is_none()
+            && sdlc.resource_burn.input_tokens.is_none()
+            && sdlc.resource_burn.output_tokens.is_none()
+        {
+            sdlc.resource_burn.accounting_basis = ResourceAccountingBasis::Unknown;
+        } else if sdlc.resource_burn.accounting_basis == ResourceAccountingBasis::Unknown {
+            sdlc.resource_burn.accounting_basis = ResourceAccountingBasis::Estimated;
+        }
+        sdlc.resource_burn.grants_current_readiness = false;
     }
 
     if let Some(vp) = inputs.validation_plan.ok_value()
@@ -1436,7 +1870,10 @@ pub fn synthesize_inquisition_from_rpc_outputs(
     let any_fallback = inputs.supervisory.ok_value().is_some()
         || inputs.telemetry.ok_value().is_some()
         || inputs.validation_plan.ok_value().is_some()
-        || inputs.specs.ok_value().is_some();
+        || inputs.specs.ok_value().is_some()
+        || inputs.causal_graph.ok_value().is_some()
+        || inputs.discover.ok_value().is_some()
+        || inputs.scorecard.ok_value().is_some();
 
     let overall_freshness = if any_stale {
         SourceFreshness::Stale { age_seconds: 1 }
@@ -1451,6 +1888,7 @@ pub fn synthesize_inquisition_from_rpc_outputs(
 
     let mut projection = InquisitionProjection {
         schema_version: INQUISITION_PROJECTION_SCHEMA_V1.to_string(),
+        negotiated_decapod_version: inputs.capabilities.as_ref().and_then(|c| c.version.clone()),
         commit_anchor,
         overall_freshness,
         impact,
@@ -1459,6 +1897,7 @@ pub fn synthesize_inquisition_from_rpc_outputs(
         delivery_chain,
         handoff,
         sdlc,
+        causal_session_refs,
         diagnostics,
         grants_current_readiness: false,
     };
@@ -1466,10 +1905,22 @@ pub fn synthesize_inquisition_from_rpc_outputs(
     projection
 }
 
+fn inquisition_envelope_parts(val: &Value) -> (&Value, &Value) {
+    let outer = val.get("result").unwrap_or(val);
+    let inner = outer
+        .get("result")
+        .filter(|v| v.is_object())
+        .unwrap_or(outer);
+    (outer, inner)
+}
+
 fn infer_commit_anchor_from_inputs(inputs: &InquisitionRpcInputs) -> Option<RevisionAnchor> {
     for candidate in [
+        inputs.causal_graph.ok_value(),
         inputs.delivery_chain.ok_value(),
         inputs.impact.ok_value(),
+        inputs.discover.ok_value(),
+        inputs.supply_chain.ok_value(),
         inputs.sdlc.ok_value(),
         inputs.specs.ok_value(),
         inputs.validation_plan.ok_value(),
@@ -1477,27 +1928,41 @@ fn infer_commit_anchor_from_inputs(inputs: &InquisitionRpcInputs) -> Option<Revi
     .into_iter()
     .flatten()
     {
-        let res = candidate.get("result").unwrap_or(candidate);
-        let sha = res
-            .get("commit_sha")
-            .or_else(|| res.pointer("/anchor/commit_sha"))
-            .or_else(|| res.pointer("/endpoint_semantics/source_revision"))
-            .or_else(|| res.pointer("/applicable_receipt/base_commit_sha"))
+        let (outer, inner) = inquisition_envelope_parts(candidate);
+        let sha = outer
+            .pointer("/receipt/revision_anchor/commit_sha")
+            .or_else(|| outer.pointer("/revision_anchor/commit_sha"))
+            .or_else(|| outer.pointer("/anchor/commit_sha"))
+            .or_else(|| outer.pointer("/discovery/anchor/commit_sha"))
+            .or_else(|| outer.pointer("/snapshot/worktree/head_commit"))
+            .or_else(|| inner.get("target_commit"))
+            .or_else(|| inner.get("commit_sha"))
+            .or_else(|| outer.get("commit_sha"))
+            .or_else(|| outer.pointer("/endpoint_semantics/source_revision"))
+            .or_else(|| outer.pointer("/applicable_receipt/base_commit_sha"))
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty());
         if let Some(sha) = sha {
             let mut anchor = RevisionAnchor::new(sha);
-            if let Some(br) = res
-                .get("branch")
-                .or_else(|| res.pointer("/anchor/branch"))
+            if let Some(br) = outer
+                .pointer("/receipt/revision_anchor/branch")
+                .or_else(|| outer.pointer("/revision_anchor/branch"))
+                .or_else(|| outer.pointer("/anchor/branch"))
+                .or_else(|| outer.pointer("/discovery/anchor/branch"))
+                .or_else(|| outer.pointer("/snapshot/worktree/branch"))
+                .or_else(|| inner.get("branch"))
+                .or_else(|| outer.get("branch"))
                 .and_then(Value::as_str)
             {
                 anchor = anchor.with_branch(br);
             }
-            if let Some(tag) = res
-                .get("tag")
-                .or_else(|| res.pointer("/anchor/tag"))
+            if let Some(tag) = outer
+                .pointer("/receipt/revision_anchor/tag")
+                .or_else(|| outer.pointer("/revision_anchor/tag"))
+                .or_else(|| outer.pointer("/anchor/tag"))
+                .or_else(|| inner.get("tag"))
+                .or_else(|| outer.get("tag"))
                 .and_then(Value::as_str)
             {
                 anchor = anchor.with_tag(tag);
@@ -1515,19 +1980,23 @@ fn capability_state_from_outcome(
 ) -> Option<InquisitionCapabilityState> {
     match outcome {
         RpcOpOutcome::Available(val) => {
-            let res = val.get("result").unwrap_or(val);
-            let stale = res
+            let (outer, inner) = inquisition_envelope_parts(val);
+            let stale = outer
                 .get("stale")
-                .or_else(|| res.get("stale_vs_head"))
+                .or_else(|| outer.get("stale_vs_head"))
+                .or_else(|| inner.get("stale"))
+                .or_else(|| inner.get("stale_vs_head"))
                 .and_then(Value::as_bool)
                 == Some(true)
-                || res
+                || outer
                     .get("freshness")
+                    .or_else(|| inner.get("freshness"))
                     .and_then(Value::as_str)
                     .is_some_and(|f| f.eq_ignore_ascii_case("stale"));
             if stale {
-                let reason = res
+                let reason = outer
                     .get("stale_reason")
+                    .or_else(|| inner.get("stale_reason"))
                     .and_then(Value::as_str)
                     .unwrap_or("snapshot behind current HEAD")
                     .to_string();
@@ -1536,6 +2005,14 @@ fn capability_state_from_outcome(
             } else {
                 None
             }
+        }
+        RpcOpOutcome::NotAdvertised { operation, reason } => {
+            // Gated optional probe not exposed by negotiated Decapod release:
+            // stays explicit in capability state without emitting a false error diagnostic.
+            Some(InquisitionCapabilityState::NotAdvertised {
+                operation: operation.clone(),
+                reason: reason.clone(),
+            })
         }
         RpcOpOutcome::CapabilityUnavailable { operation, reason } => {
             diagnostics.push(format!("{operation} unavailable: {reason}"));
@@ -1566,48 +2043,59 @@ fn extract_inquisition_receipt(
     val: &Value,
     observed_at_iso: &str,
 ) -> InquisitionReceiptMeta {
-    let res = val.get("result").unwrap_or(val);
-    let rcpt = res.get("receipt").or_else(|| val.get("receipt"));
-    let ts = rcpt
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let inq_rcpt = outer.get("receipt");
+    let rpc_rcpt = val.get("receipt");
+    let ts = rpc_rcpt
         .and_then(|r| r.get("timestamp"))
+        .or_else(|| inq_rcpt.and_then(|r| r.get("timestamp")))
         .and_then(Value::as_str)
         .and_then(normalize_timestamp)
         .unwrap_or_else(|| observed_at_iso.to_string());
     InquisitionReceiptMeta {
         operation: op_name.to_string(),
-        query_digest: res
-            .get("query_digest")
-            .or_else(|| rcpt.and_then(|r| r.get("inputs_hash")))
+        query_digest: inq_rcpt
+            .and_then(|r| r.get("query_digest"))
+            .or_else(|| outer.get("query_digest"))
+            .or_else(|| rpc_rcpt.and_then(|r| r.get("inputs_hash")))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        snapshot_revision: res
-            .get("snapshot_revision")
-            .or_else(|| res.pointer("/coverage/cursor_or_snapshot_id"))
+        snapshot_revision: inq_rcpt
+            .and_then(|r| r.get("snapshot_revision"))
+            .or_else(|| inq_rcpt.and_then(|r| r.pointer("/coverage/cursor_or_snapshot_id")))
+            .or_else(|| outer.get("snapshot_revision"))
+            .or_else(|| outer.pointer("/coverage/cursor_or_snapshot_id"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        result_digest: res
-            .get("result_digest")
-            .or_else(|| rcpt.and_then(|r| r.get("outputs_hash")))
+        result_digest: inq_rcpt
+            .and_then(|r| r.get("result_digest"))
+            .or_else(|| outer.get("result_digest"))
+            .or_else(|| rpc_rcpt.and_then(|r| r.get("outputs_hash")))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        bounded_coverage: res
-            .get("bounded_coverage")
-            .or_else(|| res.pointer("/coverage/totals_semantics"))
+        bounded_coverage: inq_rcpt
+            .and_then(|r| r.pointer("/coverage/totals_semantics"))
+            .or_else(|| outer.get("bounded_coverage"))
+            .or_else(|| outer.pointer("/coverage/totals_semantics"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        commit_sha: res
-            .get("commit_sha")
-            .or_else(|| res.pointer("/anchor/commit_sha"))
+        commit_sha: inq_rcpt
+            .and_then(|r| r.pointer("/revision_anchor/commit_sha"))
+            .or_else(|| inner.get("target_commit"))
+            .or_else(|| outer.get("commit_sha"))
+            .or_else(|| outer.pointer("/anchor/commit_sha"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        branch: res
-            .get("branch")
-            .or_else(|| res.pointer("/anchor/branch"))
+        branch: inq_rcpt
+            .and_then(|r| r.pointer("/revision_anchor/branch"))
+            .or_else(|| outer.get("branch"))
+            .or_else(|| outer.pointer("/anchor/branch"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        tag: res
-            .get("tag")
-            .or_else(|| res.pointer("/anchor/tag"))
+        tag: inq_rcpt
+            .and_then(|r| r.pointer("/revision_anchor/tag"))
+            .or_else(|| outer.get("tag"))
+            .or_else(|| outer.pointer("/anchor/tag"))
             .and_then(Value::as_str)
             .map(str::to_owned),
         observed_at: ts,
@@ -1627,10 +2115,12 @@ fn parse_impact(
             ..ImpactProjection::default()
         };
     };
-    let res = val.get("result").unwrap_or(val);
-    let rings = res
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let mut rings: Vec<BlastRadiusRing> = inner
         .get("blast_radius_rings")
-        .or_else(|| res.get("rings"))
+        .or_else(|| inner.get("rings"))
+        .or_else(|| outer.get("blast_radius_rings"))
+        .or_else(|| outer.get("rings"))
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
@@ -1638,15 +2128,43 @@ fn parse_impact(
                 .map(|(idx, r)| {
                     let hop = r
                         .get("hop")
+                        .or_else(|| r.get("ring_distance"))
                         .and_then(Value::as_u64)
                         .unwrap_or((idx + 1) as u64) as u32;
+                    let entities = r.get("entities").and_then(Value::as_array);
                     let category = r
                         .get("category")
                         .or_else(|| r.get("kind"))
                         .and_then(Value::as_str)
-                        .unwrap_or("impact")
-                        .to_string();
-                    let targets = json_string_array(r.get("targets"));
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            entities
+                                .and_then(|e| e.first())
+                                .and_then(|item| {
+                                    item.get("stratum")
+                                        .or_else(|| item.get("entity_kind"))
+                                        .and_then(Value::as_str)
+                                })
+                                .map(str::to_owned)
+                        })
+                        .unwrap_or_else(|| "impact".to_string());
+                    let mut targets = json_string_array(r.get("targets"));
+                    if targets.is_empty()
+                        && let Some(ents) = entities
+                    {
+                        for e in ents {
+                            let label = e
+                                .get("entity_id")
+                                .or_else(|| e.get("title"))
+                                .or_else(|| e.get("node_id"))
+                                .and_then(Value::as_str)
+                                .map(strip_private_prompt_and_reasoning)
+                                .filter(|s| !s.is_empty());
+                            if let Some(lbl) = label {
+                                targets.push(lbl);
+                            }
+                        }
+                    }
                     let risk_badge = r
                         .get("risk_badge")
                         .and_then(Value::as_str)
@@ -1663,6 +2181,69 @@ fn parse_impact(
         })
         .unwrap_or_default();
 
+    // Surface affected proof gates / specs if Decapod returned them outside `rings`.
+    if rings.is_empty() {
+        let proof_gates = json_string_array(inner.get("affected_proof_gates"));
+        if !proof_gates.is_empty() {
+            rings.push(BlastRadiusRing {
+                hop: 1,
+                category: "proof_gates".to_string(),
+                targets: proof_gates,
+                risk_badge: "[HOP:1]".to_string(),
+            });
+        }
+        let specs = json_string_array(inner.get("affected_specs"));
+        if !specs.is_empty() {
+            rings.push(BlastRadiusRing {
+                hop: 1,
+                category: "living_specs".to_string(),
+                targets: specs,
+                risk_badge: "[HOP:1]".to_string(),
+            });
+        }
+    }
+
+    let mut blind_spots = json_string_array(inner.get("blind_spots"));
+    if blind_spots.is_empty() {
+        blind_spots = json_string_array(outer.get("blind_spots"));
+    }
+    let mut receipt_has_structural_absent = false;
+    if let Some(rcpt_spots) = outer
+        .pointer("/receipt/blind_spots")
+        .and_then(Value::as_array)
+    {
+        for spot in rcpt_spots {
+            let code = spot
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("BLIND_SPOT");
+            if code.eq_ignore_ascii_case("STRUCTURAL_OBSERVATION_ABSENT") {
+                receipt_has_structural_absent = true;
+            }
+            let detail = spot.get("detail").and_then(Value::as_str).unwrap_or("");
+            let entry = if detail.is_empty() {
+                code.to_string()
+            } else {
+                format!("{code}: {}", strip_private_prompt_and_reasoning(detail))
+            };
+            if !blind_spots.contains(&entry) {
+                blind_spots.push(entry);
+            }
+        }
+    }
+
+    let structural_observation_absent = inner
+        .get("structural_observation_absent")
+        .or_else(|| outer.get("structural_observation_absent"))
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            inner
+                .get("structural_observation_present")
+                .and_then(Value::as_bool)
+                .map(|present| !present)
+                .unwrap_or(receipt_has_structural_absent)
+        });
+
     ImpactProjection {
         status: status_override.unwrap_or(InquisitionCapabilityState::Available),
         receipt: Some(extract_inquisition_receipt(
@@ -1671,13 +2252,41 @@ fn parse_impact(
             observed_at_iso,
         )),
         blast_radius_rings: rings,
-        unmapped_changed_paths: json_string_array(res.get("unmapped_changed_paths")),
-        structural_observation_absent: res
-            .get("structural_observation_absent")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        blind_spots: json_string_array(res.get("blind_spots")),
+        unmapped_changed_paths: json_string_array(
+            inner
+                .get("unmapped_changed_paths")
+                .or_else(|| outer.get("unmapped_changed_paths")),
+        ),
+        structural_observation_absent,
+        blind_spots,
     }
+}
+
+fn json_bucket_entries(val: Option<&Value>) -> Vec<String> {
+    val.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .map(strip_private_prompt_and_reasoning)
+                        .or_else(|| {
+                            let kind = item.get("entity_kind").and_then(Value::as_str);
+                            let id = item
+                                .get("entity_id")
+                                .or_else(|| item.get("node_id"))
+                                .or_else(|| item.get("title"))
+                                .and_then(Value::as_str)?;
+                            let label = match kind {
+                                Some(k) => format!("{k}:{id}"),
+                                None => id.to_string(),
+                            };
+                            Some(strip_private_prompt_and_reasoning(&label))
+                        })
+                })
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_coverage(
@@ -1693,7 +2302,21 @@ fn parse_coverage(
             ..CoverageProjection::default()
         };
     };
-    let res = val.get("result").unwrap_or(val);
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let buckets = inner.get("buckets").unwrap_or(inner);
+    let mut zero_evidence_blind_spots = json_bucket_entries(
+        buckets
+            .get("zero_evidence_blind_spots")
+            .or_else(|| outer.get("zero_evidence_blind_spots")),
+    );
+    if let Some(unobs_strata) = inner.get("unobserved_strata").and_then(Value::as_array) {
+        for s in unobs_strata.iter().filter_map(Value::as_str) {
+            let entry = format!("stratum:{s}");
+            if !zero_evidence_blind_spots.contains(&entry) {
+                zero_evidence_blind_spots.push(entry);
+            }
+        }
+    }
     CoverageProjection {
         status: status_override.unwrap_or(InquisitionCapabilityState::Available),
         receipt: Some(extract_inquisition_receipt(
@@ -1701,14 +2324,32 @@ fn parse_coverage(
             val,
             observed_at_iso,
         )),
-        verified_current: json_string_array(res.get("verified_current")),
-        asserted_unproven: json_string_array(res.get("asserted_unproven")),
-        stale_or_drifted: json_string_array(res.get("stale_or_drifted")),
-        contradicted_or_counterexampled: json_string_array(
-            res.get("contradicted_or_counterexampled"),
+        verified_current: json_bucket_entries(
+            buckets
+                .get("verified_current")
+                .or_else(|| outer.get("verified_current")),
         ),
-        abstained_or_inaccessible: json_string_array(res.get("abstained_or_inaccessible")),
-        zero_evidence_blind_spots: json_string_array(res.get("zero_evidence_blind_spots")),
+        asserted_unproven: json_bucket_entries(
+            buckets
+                .get("asserted_unproven")
+                .or_else(|| outer.get("asserted_unproven")),
+        ),
+        stale_or_drifted: json_bucket_entries(
+            buckets
+                .get("stale_or_drifted")
+                .or_else(|| outer.get("stale_or_drifted")),
+        ),
+        contradicted_or_counterexampled: json_bucket_entries(
+            buckets
+                .get("contradicted_or_counterexampled")
+                .or_else(|| outer.get("contradicted_or_counterexampled")),
+        ),
+        abstained_or_inaccessible: json_bucket_entries(
+            buckets
+                .get("abstained_or_inaccessible")
+                .or_else(|| outer.get("abstained_or_inaccessible")),
+        ),
+        zero_evidence_blind_spots,
     }
 }
 
@@ -1725,9 +2366,11 @@ fn parse_root_cause(
             ..RootCauseProjection::default()
         };
     };
-    let res = val.get("result").unwrap_or(val);
-    let hypotheses = res
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let hypotheses = inner
         .get("hypotheses")
+        .or_else(|| inner.get("ranked_hypotheses"))
+        .or_else(|| outer.get("hypotheses"))
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
@@ -1735,6 +2378,7 @@ fn parse_root_cause(
                 .map(|(idx, h)| RootCauseHypothesis {
                     hypothesis_id: h
                         .get("hypothesis_id")
+                        .or_else(|| h.get("cause_key"))
                         .or_else(|| h.get("id"))
                         .and_then(Value::as_str)
                         .map(str::to_owned)
@@ -1745,22 +2389,28 @@ fn parse_root_cause(
                         .unwrap_or((idx + 1) as u64) as u32,
                     domain: h
                         .get("domain")
+                        .or_else(|| h.get("category"))
                         .and_then(Value::as_str)
                         .unwrap_or("sdlc")
                         .to_string(),
-                    summary: redact_secrets(
+                    summary: strip_private_prompt_and_reasoning(
                         h.get("summary")
+                            .or_else(|| h.get("description"))
                             .and_then(Value::as_str)
                             .unwrap_or("unspecified hypothesis"),
                     ),
-                    warrant_refs: json_string_array(h.get("warrant_refs")),
+                    warrant_refs: json_string_array(
+                        h.get("warrant_refs").or_else(|| h.get("evidence_refs")),
+                    ),
                     retracted: h.get("retracted").and_then(Value::as_bool).unwrap_or(false),
                     counterfactual_note: h
                         .get("counterfactual_note")
+                        .or_else(|| h.get("disconfirming_note"))
                         .and_then(Value::as_str)
-                        .map(redact_secrets),
+                        .map(strip_private_prompt_and_reasoning),
                     confidence_class: h
                         .get("confidence_class")
+                        .or_else(|| h.get("epistemic_class"))
                         .and_then(Value::as_str)
                         .unwrap_or("inferred_hypothesized")
                         .to_string(),
@@ -1769,7 +2419,23 @@ fn parse_root_cause(
         })
         .unwrap_or_default();
 
-    let broken_assumptions = parse_stale_assumptions(res.get("broken_assumptions"));
+    let broken_assumptions = parse_stale_assumptions(
+        inner
+            .get("broken_assumptions")
+            .or_else(|| outer.get("broken_assumptions")),
+    );
+
+    let cause_unknown = inner
+        .get("cause_unknown")
+        .or_else(|| inner.get("cause_unknown_abstained"))
+        .or_else(|| outer.get("cause_unknown"))
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| {
+            inner
+                .get("overall_verdict")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.eq_ignore_ascii_case("cause_unknown"))
+        });
 
     RootCauseProjection {
         status: status_override.unwrap_or(InquisitionCapabilityState::Available),
@@ -1778,23 +2444,26 @@ fn parse_root_cause(
             val,
             observed_at_iso,
         )),
-        failure_signature: res
+        failure_signature: inner
             .get("failure_signature")
+            .or_else(|| inner.get("failure_subject"))
+            .or_else(|| outer.get("failure_signature"))
             .and_then(Value::as_str)
-            .map(redact_secrets),
-        baseline_rev: res
+            .map(strip_private_prompt_and_reasoning),
+        baseline_rev: inner
             .get("baseline_rev")
+            .or_else(|| inner.get("baseline_ref"))
+            .or_else(|| outer.get("baseline_rev"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        candidate_rev: res
+        candidate_rev: inner
             .get("candidate_rev")
+            .or_else(|| inner.get("failure_ref"))
+            .or_else(|| outer.get("candidate_rev"))
             .and_then(Value::as_str)
             .map(str::to_owned),
         hypotheses,
-        cause_unknown: res
-            .get("cause_unknown")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        cause_unknown,
         broken_assumptions,
     }
 }
@@ -1812,9 +2481,10 @@ fn parse_delivery_chain(
             ..DeliveryChainProjection::default()
         };
     };
-    let res = val.get("result").unwrap_or(val);
-    let links: Vec<DeliveryChainLink> = res
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let links: Vec<DeliveryChainLink> = inner
         .get("links")
+        .or_else(|| outer.get("links"))
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
@@ -1822,6 +2492,7 @@ fn parse_delivery_chain(
                 .map(|(idx, l)| {
                     let link_id = l
                         .get("link_id")
+                        .or_else(|| l.get("link_kind"))
                         .or_else(|| l.get("id"))
                         .and_then(Value::as_str)
                         .map(str::to_owned)
@@ -1836,33 +2507,54 @@ fn parse_delivery_chain(
                         .or_else(|| l.get("status"))
                         .and_then(Value::as_str)
                         .unwrap_or("unobserved");
+                    let evidence_ref = l
+                        .get("evidence_ref")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            l.get("evidence_refs")
+                                .and_then(Value::as_array)
+                                .and_then(|refs| refs.first())
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        });
                     DeliveryChainLink {
                         index: l
                             .get("index")
+                            .or_else(|| l.get("link_index"))
                             .and_then(Value::as_u64)
                             .unwrap_or((idx + 1) as u64) as u8,
                         link_id,
                         label,
                         state: DeliveryLinkState::parse(state_str),
-                        evidence_ref: l
-                            .get("evidence_ref")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                        evidence_ref,
                         commit_sha: l
                             .get("commit_sha")
+                            .or_else(|| l.get("observed_anchor"))
+                            .or_else(|| l.get("expected_anchor"))
                             .and_then(Value::as_str)
                             .map(str::to_owned),
-                        detail: l.get("detail").and_then(Value::as_str).map(redact_secrets),
+                        detail: l
+                            .get("detail")
+                            .and_then(Value::as_str)
+                            .map(strip_private_prompt_and_reasoning),
                     }
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    let first_broken_link = res
+    let first_broken_link = inner
         .get("first_broken_link")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+        .or_else(|| outer.get("first_broken_link"))
+        .and_then(|v| {
+            v.as_str().map(str::to_owned).or_else(|| {
+                v.get("link_kind")
+                    .or_else(|| v.get("link_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+        })
         .or_else(|| {
             links
                 .iter()
@@ -1895,7 +2587,32 @@ fn parse_handoff(
             ..HandoffInquisitionProjection::default()
         };
     };
-    let res = val.get("result").unwrap_or(val);
+    let (outer, inner) = inquisition_envelope_parts(val);
+    let bundle = inner
+        .get("bundle")
+        .filter(|v| v.is_object())
+        .unwrap_or(inner);
+    let mut unknowns = json_string_array(
+        bundle
+            .get("open_epistemic_unknowns")
+            .or_else(|| bundle.get("risk_and_abstention_signals"))
+            .or_else(|| outer.get("open_epistemic_unknowns")),
+    );
+    if unknowns.is_empty()
+        && let Some(unproven) = bundle.get("unproven_claims").and_then(Value::as_array)
+    {
+        for c in unproven {
+            if let Some(id) = c.get("claim_id").and_then(Value::as_str) {
+                unknowns.push(format!("unproven_claim:{id}"));
+            }
+        }
+    }
+    let pending_lesson_tasks = json_string_array(
+        bundle
+            .get("pending_lesson_tasks")
+            .or_else(|| bundle.get("lesson_regression_closures"))
+            .or_else(|| outer.get("pending_lesson_tasks")),
+    );
     HandoffInquisitionProjection {
         status: status_override.unwrap_or(InquisitionCapabilityState::Available),
         receipt: Some(extract_inquisition_receipt(
@@ -1903,16 +2620,97 @@ fn parse_handoff(
             val,
             observed_at_iso,
         )),
-        bundle_version: res
+        bundle_version: bundle
             .get("bundle_version")
-            .or_else(|| res.get("schema_version"))
+            .or_else(|| bundle.get("schema_version"))
+            .or_else(|| outer.get("bundle_version"))
+            .or_else(|| outer.get("schema_version"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        rejected_alternatives: json_string_array(res.get("rejected_alternatives")),
-        open_epistemic_unknowns: json_string_array(res.get("open_epistemic_unknowns")),
-        stale_assumptions: parse_stale_assumptions(res.get("stale_assumptions")),
-        pending_lesson_tasks: json_string_array(res.get("pending_lesson_tasks")),
+        rejected_alternatives: json_string_array(
+            bundle
+                .get("rejected_alternatives")
+                .or_else(|| outer.get("rejected_alternatives")),
+        ),
+        open_epistemic_unknowns: unknowns,
+        stale_assumptions: parse_stale_assumptions(
+            bundle
+                .get("stale_assumptions")
+                .or_else(|| bundle.get("unresolved_assumptions"))
+                .or_else(|| outer.get("stale_assumptions")),
+        ),
+        pending_lesson_tasks,
     }
+}
+
+fn extract_established_causal_refs_from_inputs(
+    inputs: &InquisitionRpcInputs,
+) -> Vec<SessionCausalReference> {
+    let mut out = Vec::new();
+    let Some(cg) = inputs.causal_graph.ok_value() else {
+        return out;
+    };
+    let res = cg.get("result").unwrap_or(cg);
+    let Some(edges) = res.get("edges").and_then(Value::as_array) else {
+        return out;
+    };
+    for edge in edges {
+        let basis = edge
+            .get("relationship_basis")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(
+            basis.as_str(),
+            "cryptographic_binding"
+                | "explicit_spawn"
+                | "explicit_parent_child"
+                | "kernel_custody"
+                | "decapod_witnessed"
+        ) {
+            continue;
+        }
+        let kind = edge
+            .get("edge_kind")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let relation = match kind.as_str() {
+            "spawned_child_session" | "child_session" => "child_session",
+            "parent_session" | "derived_from_session" => "parent_session",
+            _ => continue,
+        };
+        let Some(target) = edge.get("to_node_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let sid = target
+            .rsplit(':')
+            .next()
+            .unwrap_or(target)
+            .trim()
+            .to_string();
+        if sid.is_empty() {
+            continue;
+        }
+        if !out
+            .iter()
+            .any(|r: &SessionCausalReference| r.relation == relation && r.session_id == sid)
+        {
+            out.push(SessionCausalReference {
+                relation: relation.to_string(),
+                session_id: sid,
+                run_id: None,
+                evidence_ref: edge
+                    .get("evidence_ref")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                source: SourceType::Decapod,
+                status: CausalLinkStatus::Established,
+                grants_current_readiness: false,
+            });
+        }
+    }
+    out
 }
 
 fn parse_sdlc_enrichment(
@@ -1920,9 +2718,31 @@ fn parse_sdlc_enrichment(
     default_anchor: Option<&RevisionAnchor>,
     diagnostics: &mut Vec<String>,
 ) -> SdlcEnrichmentProjection {
+    let sdlc_status = if inputs.sdlc.ok_value().is_some() {
+        capability_state_from_outcome("observe.sdlc", &inputs.sdlc, diagnostics)
+            .unwrap_or(InquisitionCapabilityState::Available)
+    } else if inputs.causal_graph.ok_value().is_some() || inputs.discover.ok_value().is_some() {
+        let cg_state = capability_state_from_outcome(
+            "observe.causal_graph",
+            &inputs.causal_graph,
+            diagnostics,
+        );
+        let disc_state =
+            capability_state_from_outcome("observe.discover", &inputs.discover, diagnostics);
+        if let Some(InquisitionCapabilityState::Stale { reason }) = cg_state {
+            InquisitionCapabilityState::Stale { reason }
+        } else if let Some(InquisitionCapabilityState::Stale { reason }) = disc_state {
+            InquisitionCapabilityState::Stale { reason }
+        } else {
+            InquisitionCapabilityState::Available
+        }
+    } else {
+        capability_state_from_outcome("observe.sdlc", &inputs.sdlc, diagnostics)
+            .unwrap_or(InquisitionCapabilityState::Available)
+    };
+
     let mut out = SdlcEnrichmentProjection {
-        sdlc_status: capability_state_from_outcome("observe.sdlc", &inputs.sdlc, diagnostics)
-            .unwrap_or(InquisitionCapabilityState::Available),
+        sdlc_status,
         supply_chain_status: capability_state_from_outcome(
             "observe.supply_chain",
             &inputs.supply_chain,
@@ -1973,7 +2793,9 @@ fn parse_sdlc_enrichment(
                         .and_then(Value::as_str)
                         .unwrap_or("breaking_wire_or_lock")
                         .to_string(),
-                    detail: redact_secrets(m.get("detail").and_then(Value::as_str).unwrap_or("")),
+                    detail: strip_private_prompt_and_reasoning(
+                        m.get("detail").and_then(Value::as_str).unwrap_or(""),
+                    ),
                 });
             }
         }
@@ -1981,11 +2803,110 @@ fn parse_sdlc_enrichment(
             .extend(parse_stale_assumptions(res.get("stale_assumptions")));
     }
 
+    // Reconcile real Decapod v0.194.1+ / v0.201.2 `observe.discover` surfaces (CBOM,
+    // migrations, CI workflows, IaC definitions).
+    if let Some(val) = inputs.discover.ok_value() {
+        let res = val.get("result").unwrap_or(val);
+        let disc = res.get("discovery").unwrap_or(res);
+        let disc_anchor = disc
+            .get("anchor")
+            .and_then(|a| a.get("commit_sha").and_then(Value::as_str))
+            .map(|sha| {
+                let mut anchor = RevisionAnchor::new(sha);
+                if let Some(br) = disc.pointer("/anchor/branch").and_then(Value::as_str) {
+                    anchor = anchor.with_branch(br);
+                }
+                anchor
+            })
+            .or_else(|| default_anchor.cloned())
+            .unwrap_or_else(|| RevisionAnchor::new("HEAD"));
+
+        if let Some(algos) = disc.get("cbom_algorithms").and_then(Value::as_array) {
+            for (idx, algo) in algos.iter().enumerate() {
+                if algo.get("deprecated").and_then(Value::as_bool) != Some(true) {
+                    continue;
+                }
+                let name = algo
+                    .get("algorithm")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                let sample_path = algo
+                    .get("sample_paths")
+                    .and_then(Value::as_array)
+                    .and_then(|p| p.first())
+                    .and_then(Value::as_str)
+                    .unwrap_or("-");
+                let occ = algo
+                    .get("occurrence_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1);
+                let finding_id = format!("cbom-discover-{}-{}", name.to_ascii_lowercase(), idx + 1);
+                if !out.cbom_blockers.iter().any(|b| b.finding_id == finding_id) {
+                    out.cbom_blockers.push(CbomBlocker {
+                        finding_id,
+                        algorithm: name.to_string(),
+                        posture: "deprecated_algorithm_observed".to_string(),
+                        location: sample_path.to_string(),
+                        detail: format!(
+                            "Observed {occ} static reference(s) via observe.discover (read-only)"
+                        ),
+                    });
+                }
+            }
+        }
+
+        if let Some(migs) = disc.get("database_migrations").and_then(Value::as_array) {
+            for mig in migs {
+                if let Some(path) = mig
+                    .as_str()
+                    .or_else(|| mig.get("path").and_then(Value::as_str))
+                {
+                    let migration_ref = format!("sdlc:migration/{path}");
+                    if !out
+                        .migration_blockers
+                        .iter()
+                        .any(|m| m.migration_ref == migration_ref)
+                    {
+                        out.migration_blockers.push(MigrationBlocker {
+                            migration_ref,
+                            classification: "migration_observed".to_string(),
+                            detail: format!("Database migration discovered at {path} (read-only)"),
+                        });
+                    }
+                }
+            }
+        }
+
+        if let Some(workflows) = disc.get("ci_workflows").and_then(Value::as_array) {
+            for (idx, wf) in workflows.iter().enumerate() {
+                let path = wf.get("path").and_then(Value::as_str).unwrap_or("workflow");
+                let provider = wf.get("provider").and_then(Value::as_str).unwrap_or("ci");
+                let canonical_ref = format!("sdlc:ci/{provider}/{}", path.trim_start_matches('.'));
+                if !out.signals.iter().any(|s| s.canonical_ref == canonical_ref) {
+                    out.signals.push(SdlcSignalItem {
+                        signal_id: format!("discover-ci-{}", idx + 1),
+                        entity_kind: SelectionEntityKind::CiRun,
+                        canonical_ref,
+                        title: format!("CI workflow ({provider}): {path}"),
+                        summary: format!("Discovered read-only CI workflow definition at {path}"),
+                        severity: "low".to_string(),
+                        anchor: disc_anchor.clone(),
+                        artifact_or_check_id: Some(path.to_string()),
+                        failure_signature: None,
+                        scope_hint: Some(path.to_string()),
+                        freshness: SourceFreshness::Fresh,
+                    });
+                }
+            }
+        }
+    }
+
     if let Some(val) = inputs.supply_chain.ok_value() {
         let res = val.get("result").unwrap_or(val);
         out.supply_chain_provenance_tier = res
             .get("provenance_tier")
             .or_else(|| res.get("provenance_state"))
+            .or_else(|| res.pointer("/payload/provenance_state"))
             .and_then(Value::as_str)
             .map(str::to_owned);
         if let Some(arr) = res.get("cbom_blockers").and_then(Value::as_array) {
@@ -2012,7 +2933,9 @@ fn parse_sdlc_enrichment(
                         .and_then(Value::as_str)
                         .unwrap_or("-")
                         .to_string(),
-                    detail: redact_secrets(c.get("detail").and_then(Value::as_str).unwrap_or("")),
+                    detail: strip_private_prompt_and_reasoning(
+                        c.get("detail").and_then(Value::as_str).unwrap_or(""),
+                    ),
                 });
             }
         }
@@ -2047,7 +2970,9 @@ fn parse_sdlc_enrichment(
                         .to_string(),
                     classification,
                     retry_pass_masked,
-                    detail: redact_secrets(f.get("detail").and_then(Value::as_str).unwrap_or("")),
+                    detail: strip_private_prompt_and_reasoning(
+                        f.get("detail").and_then(Value::as_str).unwrap_or(""),
+                    ),
                     evidence_ref: f
                         .get("evidence_ref")
                         .and_then(Value::as_str)
@@ -2088,15 +3013,18 @@ fn parse_sdlc_enrichment(
 
     if let Some(val) = inputs.resource_accounting.ok_value() {
         let res = val.get("result").unwrap_or(val);
-        out.resource_burn = ResourceBurnSummary {
-            input_tokens: res.get("input_tokens").and_then(Value::as_u64),
-            output_tokens: res.get("output_tokens").and_then(Value::as_u64),
-            total_tokens: res.get("total_tokens").and_then(Value::as_u64),
-            retry_count: res.get("retry_count").and_then(Value::as_u64),
-            ci_flake_waste_seconds: res.get("ci_flake_waste_seconds").and_then(Value::as_u64),
-            regression_flags: json_string_array(res.get("regression_flags")),
-            telemetry_source: "observe.resource_accounting".to_string(),
+        let freshness = match &out.resource_accounting_status {
+            InquisitionCapabilityState::Stale { .. } => SourceFreshness::Stale { age_seconds: 1 },
+            InquisitionCapabilityState::Available => SourceFreshness::Fresh,
+            InquisitionCapabilityState::CapabilityUnavailable { reason, .. }
+            | InquisitionCapabilityState::Unsupported { reason, .. } => {
+                SourceFreshness::Unavailable {
+                    reason: reason.clone(),
+                }
+            }
+            _ => SourceFreshness::Unknown,
         };
+        out.resource_burn = parse_resource_burn_summary(res, freshness);
     }
 
     if let Some(val) = inputs.compliance.ok_value() {
@@ -2128,7 +3056,9 @@ fn parse_sdlc_enrichment(
                         .get("evidence_ref")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
-                    summary: redact_secrets(c.get("summary").and_then(Value::as_str).unwrap_or("")),
+                    summary: strip_private_prompt_and_reasoning(
+                        c.get("summary").and_then(Value::as_str).unwrap_or(""),
+                    ),
                 });
             }
         }
@@ -2156,13 +3086,175 @@ fn parse_sdlc_enrichment(
                         .and_then(Value::as_str)
                         .unwrap_or("-")
                         .to_string(),
-                    detail: redact_secrets(c.get("detail").and_then(Value::as_str).unwrap_or("")),
+                    detail: strip_private_prompt_and_reasoning(
+                        c.get("detail").and_then(Value::as_str).unwrap_or(""),
+                    ),
                 });
             }
         }
     }
 
     out
+}
+
+fn parse_resource_burn_summary(
+    res: &Value,
+    default_freshness: SourceFreshness,
+) -> ResourceBurnSummary {
+    // Live Decapod `decapod.resource-metering.v1` carries a `counters` array with explicit
+    // `measured` | `incomplete` | `unobserved` | `empty_denominator` statuses.
+    if let Some(counters) = res.get("counters").and_then(Value::as_array) {
+        let mut input_tokens: Option<u64> = None;
+        let mut output_tokens: Option<u64> = None;
+        let mut total_tokens: Option<u64> = None;
+        let mut retry_count: Option<u64> = None;
+        let mut ci_flake_waste_seconds: Option<u64> = None;
+        let mut any_measured = false;
+        let mut any_incomplete = false;
+        let mut any_unobserved = false;
+        let mut regression_flags = json_string_array(res.get("regression_flags"));
+
+        for c in counters {
+            let status = c
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unobserved")
+                .to_ascii_lowercase();
+            let metric = c
+                .get("metric_name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let unit = c
+                .get("unit")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let val = c.get("value").and_then(Value::as_u64);
+
+            match status.as_str() {
+                "measured" => {
+                    if val.is_some() {
+                        any_measured = true;
+                    } else {
+                        any_unobserved = true;
+                        continue;
+                    }
+                }
+                "incomplete" | "estimated" => {
+                    any_incomplete = true;
+                }
+                _ => {
+                    // `unobserved` or `empty_denominator`: preserve None, never coerce to 0.
+                    any_unobserved = true;
+                    continue;
+                }
+            }
+
+            if metric.contains("input_token") || unit == "tokens_input" {
+                input_tokens = val;
+            } else if metric.contains("output_token") || unit == "tokens_output" {
+                output_tokens = val;
+            } else if metric.contains("total_token") || unit == "tokens_total" || unit == "tokens" {
+                total_tokens = val;
+            } else if metric.contains("retry") || unit == "retries" {
+                retry_count = val;
+            } else if metric.contains("flake") || unit == "flake_wasted_seconds" {
+                ci_flake_waste_seconds = val;
+            }
+        }
+
+        if let Some(violations) = res.get("violations").and_then(Value::as_array) {
+            for v in violations {
+                if let Some(code) = v.get("code").and_then(Value::as_str) {
+                    regression_flags.push(strip_private_prompt_and_reasoning(code));
+                }
+            }
+        }
+
+        let accounting_basis = if any_incomplete {
+            ResourceAccountingBasis::Estimated
+        } else if any_measured {
+            ResourceAccountingBasis::Actual
+        } else {
+            ResourceAccountingBasis::Unknown
+        };
+        let partial = any_incomplete || (any_measured && any_unobserved);
+
+        let mut summary = ResourceBurnSummary {
+            input_tokens,
+            output_tokens,
+            total_tokens: total_tokens.or_else(|| match (input_tokens, output_tokens) {
+                (Some(i), Some(o)) => Some(i.saturating_add(o)),
+                _ => None,
+            }),
+            retry_count,
+            ci_flake_waste_seconds,
+            regression_flags,
+            telemetry_source: "observe.resource_accounting".to_string(),
+            accounting_basis,
+            source_freshness: default_freshness,
+            accounting_revision: res
+                .get("report_digest")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            partial,
+            corrected: res
+                .get("corrected")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            grants_current_readiness: false,
+        };
+        summary.clamp_non_authoritative();
+        return summary;
+    }
+
+    // Backwards-compatible flat JSON shape (fixtures & unit tests).
+    let input_tokens = res.get("input_tokens").and_then(Value::as_u64);
+    let output_tokens = res.get("output_tokens").and_then(Value::as_u64);
+    let total_tokens = res.get("total_tokens").and_then(Value::as_u64);
+    let retry_count = res.get("retry_count").and_then(Value::as_u64);
+    let ci_flake_waste_seconds = res.get("ci_flake_waste_seconds").and_then(Value::as_u64);
+    let accounting_basis = res
+        .get("accounting_basis")
+        .or_else(|| res.get("basis"))
+        .and_then(Value::as_str)
+        .map(ResourceAccountingBasis::parse)
+        .unwrap_or_else(|| {
+            if input_tokens.is_some()
+                || output_tokens.is_some()
+                || total_tokens.is_some()
+                || retry_count.is_some()
+            {
+                ResourceAccountingBasis::Actual
+            } else {
+                ResourceAccountingBasis::Unknown
+            }
+        });
+    let mut summary = ResourceBurnSummary {
+        input_tokens,
+        output_tokens,
+        total_tokens,
+        retry_count,
+        ci_flake_waste_seconds,
+        regression_flags: json_string_array(res.get("regression_flags")),
+        telemetry_source: "observe.resource_accounting".to_string(),
+        accounting_basis,
+        source_freshness: default_freshness,
+        accounting_revision: res
+            .get("accounting_revision")
+            .or_else(|| res.get("report_digest"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        partial: res.get("partial").and_then(Value::as_bool).unwrap_or(false),
+        corrected: res
+            .get("corrected")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        grants_current_readiness: false,
+    };
+    summary.clamp_non_authoritative();
+    summary
 }
 
 fn parse_sdlc_signal_item(
@@ -2522,10 +3614,688 @@ fn json_string_array(val: Option<&Value>) -> Vec<String> {
         .map(|arr| {
             arr.iter()
                 .filter_map(Value::as_str)
-                .map(redact_secrets)
+                .map(strip_private_prompt_and_reasoning)
+                .filter(|s| !s.is_empty())
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Explicit scope of a read-only observation inquiry (#37).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "scope_kind", rename_all = "snake_case")]
+pub enum InquiryScope {
+    SelectedObject {
+        repo_id: String,
+        entity_kind: SelectionEntityKind,
+        entity_id: String,
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+        #[serde(default)]
+        stale: bool,
+    },
+    Repository {
+        repo_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+    },
+    Estate {
+        #[serde(default)]
+        repo_ids: Vec<String>,
+        #[serde(default)]
+        unselected: bool,
+    },
+    NoAuthorizedRepository {
+        reason: String,
+    },
+}
+
+/// Read-only inquiry input evaluated strictly against revision-qualified observations (#37).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationInquiryRequest {
+    pub question: String,
+    pub scope: InquiryScope,
+    #[serde(default)]
+    pub authorized_repos: BTreeSet<String>,
+}
+
+/// Revision-qualified, non-authoritative answer consuming read-only observations rather
+/// than parroting generic counter summaries or inventing facts (#37).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ObservationInquiryAnswer {
+    pub schema_version: String,
+    pub scope_qualification: String,
+    pub authorized: bool,
+    pub abstained: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision_anchor: Option<RevisionAnchor>,
+    pub evidence_freshness: SourceFreshness,
+    pub answer: String,
+    #[serde(default)]
+    pub evidence_qualifications: Vec<String>,
+    #[serde(default)]
+    pub cited_evidence_refs: Vec<String>,
+    #[serde(default)]
+    pub unavailable_capabilities: Vec<String>,
+    /// Read-only inquiry answers NEVER grant validation or publication readiness.
+    pub grants_current_readiness: bool,
+    /// Read-only inquiry answers NEVER require modal or manual approval ceremony.
+    pub requires_modal_ceremony: bool,
+}
+
+/// Consumes read-only, revision-qualified observation results (`InquisitionProjection` and
+/// `IntentProjection`s) to answer the specific asked question within its authorized scope (#37).
+///
+/// Hard invariants:
+/// - Explicitly qualifies selected object, explicit estate scope, missing/stale evidence,
+///   and no authorized repository.
+/// - Answers the actual asked question facet instead of repeating identical counter summaries
+///   for unrelated questions; abstains explicitly when observations do not cover the question.
+/// - Never invents facts, never leaks raw prompts or hidden reasoning, never requires modal
+///   ceremony, and always keeps `grants_current_readiness = false`.
+pub fn answer_observation_inquiry(
+    request: &ObservationInquiryRequest,
+    inquisition: Option<&InquisitionProjection>,
+    projections: &[IntentProjection],
+) -> ObservationInquiryAnswer {
+    let clean_question = strip_private_prompt_and_reasoning(&request.question);
+    let q_lower = clean_question.to_ascii_lowercase();
+    let mut qualifications = Vec::new();
+    let mut cited_refs = Vec::new();
+    let mut unavailable_caps = Vec::new();
+
+    // 1. Fail-closed repository authorization check & explicit scope qualification.
+    let (authorized, scope_qualification, scoped_repo_filter): (bool, String, Option<String>) =
+        match &request.scope {
+            InquiryScope::NoAuthorizedRepository { reason } => {
+                let clean_reason = strip_private_prompt_and_reasoning(reason);
+                qualifications.push(format!("no_authorized_repository: {clean_reason}"));
+                (
+                    false,
+                    format!("No authorized repository ({clean_reason})"),
+                    None,
+                )
+            }
+            InquiryScope::SelectedObject {
+                repo_id,
+                entity_kind,
+                entity_id,
+                label,
+                revision,
+                stale,
+            } => {
+                let rev_str = revision.as_deref().unwrap_or("unpinned");
+                let qual = format!(
+                    "Selected {} '{}' ({}) in repo {} @{}",
+                    entity_kind.label(),
+                    strip_private_prompt_and_reasoning(label),
+                    strip_private_prompt_and_reasoning(entity_id),
+                    strip_private_prompt_and_reasoning(repo_id),
+                    strip_private_prompt_and_reasoning(rev_str),
+                );
+                if *stale {
+                    qualifications.push(format!(
+                        "selected_object_stale: selection '{}' is stale relative to current state",
+                        strip_private_prompt_and_reasoning(entity_id)
+                    ));
+                }
+                let ok = !request.authorized_repos.is_empty()
+                    && request.authorized_repos.contains(repo_id);
+                if !ok {
+                    qualifications.push(format!(
+                        "no_authorized_repository: repository '{repo_id}' is not authorized"
+                    ));
+                }
+                (ok, qual, Some(repo_id.clone()))
+            }
+            InquiryScope::Repository { repo_id, revision } => {
+                let rev_str = revision.as_deref().unwrap_or("unpinned");
+                let qual = format!(
+                    "Repository {} @{}",
+                    strip_private_prompt_and_reasoning(repo_id),
+                    strip_private_prompt_and_reasoning(rev_str)
+                );
+                let ok = !request.authorized_repos.is_empty()
+                    && request.authorized_repos.contains(repo_id);
+                if !ok {
+                    qualifications.push(format!(
+                        "no_authorized_repository: repository '{repo_id}' is not authorized"
+                    ));
+                }
+                (ok, qual, Some(repo_id.clone()))
+            }
+            InquiryScope::Estate {
+                repo_ids,
+                unselected,
+            } => {
+                if request.authorized_repos.is_empty() {
+                    qualifications.push(
+                        "no_authorized_repository: no repositories are authorized in this estate scope"
+                            .to_string(),
+                    );
+                    (
+                        false,
+                        "Estate scope (All Workspaces — no authorized repositories)".to_string(),
+                        None,
+                    )
+                } else {
+                    let visible: Vec<String> = if repo_ids.is_empty() {
+                        request.authorized_repos.iter().cloned().collect()
+                    } else {
+                        repo_ids
+                            .iter()
+                            .filter(|r| request.authorized_repos.contains(*r))
+                            .cloned()
+                            .collect()
+                    };
+                    if visible.is_empty() {
+                        qualifications.push(
+                            "no_authorized_repository: requested estate repos are not authorized"
+                                .to_string(),
+                        );
+                        (
+                            false,
+                            "Estate scope (requested repositories unauthorized)".to_string(),
+                            None,
+                        )
+                    } else {
+                        let mode_lbl = if *unselected {
+                            "All Workspaces (unselected estate focus)"
+                        } else {
+                            "Explicit multi-repo estate scope"
+                        };
+                        qualifications.push(
+                            "estate_scope: independent per-repository watermarks (non-atomic)"
+                                .to_string(),
+                        );
+                        (true, format!("{mode_lbl}: {}", visible.join(", ")), None)
+                    }
+                }
+            }
+        };
+
+    if !authorized {
+        return ObservationInquiryAnswer {
+            schema_version: INQUIRY_ANSWER_SCHEMA_V1.to_string(),
+            scope_qualification,
+            authorized: false,
+            abstained: true,
+            revision_anchor: None,
+            evidence_freshness: SourceFreshness::Unavailable {
+                reason: "no authorized repository".to_string(),
+            },
+            answer: "Cannot answer: no authorized repository is available for the requested scope; read-only observations are withheld rather than invented."
+                .to_string(),
+            evidence_qualifications: qualifications,
+            cited_evidence_refs: Vec::new(),
+            unavailable_capabilities: Vec::new(),
+            grants_current_readiness: false,
+            requires_modal_ceremony: false,
+        };
+    }
+
+    // Filter projections strictly to authorized repositories & scope.
+    let visible_projections: Vec<&IntentProjection> = projections
+        .iter()
+        .filter(|p| {
+            let Some(ref rid) = p.repo_id else {
+                return false;
+            };
+            if !request.authorized_repos.contains(rid) {
+                return false;
+            }
+            scoped_repo_filter
+                .as_deref()
+                .is_none_or(|wanted| wanted == rid.as_str())
+        })
+        .collect();
+
+    // Collect revision anchor, freshness, and explicit unavailable capabilities.
+    let revision_anchor = inquisition.and_then(|i| i.commit_anchor.clone());
+    let evidence_freshness = match inquisition {
+        Some(inq) => inq.overall_freshness.clone(),
+        None => visible_projections
+            .first()
+            .map(|p| p.freshness.clone())
+            .unwrap_or(SourceFreshness::Unavailable {
+                reason: "no read-only observation snapshot loaded".to_string(),
+            }),
+    };
+
+    if let InquiryScope::SelectedObject {
+        revision: Some(sel_rev),
+        ..
+    }
+    | InquiryScope::Repository {
+        revision: Some(sel_rev),
+        ..
+    } = &request.scope
+        && let Some(ref obs_anchor) = revision_anchor
+        && obs_anchor.commit_sha != *sel_rev
+    {
+        qualifications.push(format!(
+            "revision_mismatch: selected revision {} differs from observed snapshot {}",
+            strip_private_prompt_and_reasoning(sel_rev),
+            obs_anchor.commit_sha
+        ));
+    }
+
+    match &evidence_freshness {
+        SourceFreshness::Stale { age_seconds } => {
+            qualifications.push(format!(
+                "stale_evidence: observations are stale ({age_seconds}s)"
+            ));
+        }
+        SourceFreshness::Unavailable { reason } => {
+            qualifications.push(format!(
+                "missing_evidence: {}",
+                strip_private_prompt_and_reasoning(reason)
+            ));
+        }
+        SourceFreshness::Unknown => {
+            qualifications.push("unknown_freshness: source freshness is unknown".to_string());
+        }
+        SourceFreshness::Fresh => {}
+    }
+
+    if let Some(inq) = inquisition {
+        for (name, st) in [
+            ("inquisition.impact", &inq.impact.status),
+            ("inquisition.coverage", &inq.coverage.status),
+            ("inquisition.root_cause", &inq.root_cause.status),
+            ("inquisition.delivery_chain", &inq.delivery_chain.status),
+            ("inquisition.handoff", &inq.handoff.status),
+            ("sdlc", &inq.sdlc.sdlc_status),
+            ("observe.supply_chain", &inq.sdlc.supply_chain_status),
+            (
+                "observe.verification_envelopes",
+                &inq.sdlc.verification_envelopes_status,
+            ),
+            (
+                "observe.resource_accounting",
+                &inq.sdlc.resource_accounting_status,
+            ),
+            ("observe.compliance", &inq.sdlc.compliance_status),
+        ] {
+            if st.is_unavailable() || st.is_not_advertised() {
+                unavailable_caps.push(format!("{name}: {}", st.label()));
+            }
+        }
+    } else {
+        qualifications
+            .push("missing_evidence: no inquisition observation snapshot present".to_string());
+    }
+
+    let anchor_tag = revision_anchor
+        .as_ref()
+        .map(|a| a.compact_label())
+        .unwrap_or_else(|| "(revision unpinned)".to_string());
+
+    // 2. Dispatch answer synthesis to the concrete observation facet(s) asked by the question.
+    let asks_delivery = q_lower.contains("delivery")
+        || q_lower.contains("chain")
+        || q_lower.contains("broken link")
+        || q_lower.contains("ready")
+        || q_lower.contains("readiness")
+        || q_lower.contains("validation");
+    let asks_impact = q_lower.contains("impact")
+        || q_lower.contains("blast")
+        || q_lower.contains("ring")
+        || q_lower.contains("unmapped")
+        || q_lower.contains("affected");
+    let asks_root_cause = q_lower.contains("root cause")
+        || q_lower.contains("why")
+        || q_lower.contains("fail")
+        || q_lower.contains("hypothes")
+        || q_lower.contains("cause");
+    let asks_coverage = q_lower.contains("coverage")
+        || q_lower.contains("blind spot")
+        || q_lower.contains("epistemic")
+        || q_lower.contains("unproven");
+    let asks_resources = q_lower.contains("token")
+        || q_lower.contains("resource")
+        || q_lower.contains("burn")
+        || q_lower.contains("meter")
+        || q_lower.contains("retry")
+        || q_lower.contains("flake waste");
+    let asks_lineage = q_lower.contains("session")
+        || q_lower.contains("child")
+        || q_lower.contains("parent")
+        || q_lower.contains("subagent")
+        || q_lower.contains("lineage")
+        || q_lower.contains("causal");
+    let asks_capabilities = q_lower.contains("capabilit")
+        || q_lower.contains("compliance")
+        || q_lower.contains("supply chain")
+        || q_lower.contains("sbom")
+        || q_lower.contains("cbom")
+        || q_lower.contains("verification");
+    let asks_estate_status = q_lower.contains("estate")
+        || q_lower.contains("workspace")
+        || q_lower.contains("intent")
+        || q_lower.contains("blocker")
+        || q_lower.contains("status");
+
+    let mut answer_segments: Vec<String> = Vec::new();
+    let mut abstained = false;
+
+    if asks_delivery {
+        if let Some(inq) = inquisition {
+            if inq.delivery_chain.status.is_unavailable() {
+                abstained = true;
+                answer_segments.push(format!(
+                    "Delivery chain at {anchor_tag} is unavailable ({}).",
+                    inq.delivery_chain.status.label()
+                ));
+            } else {
+                let verified = inq
+                    .delivery_chain
+                    .links
+                    .iter()
+                    .filter(|l| l.state == DeliveryLinkState::Verified)
+                    .count();
+                let total = inq.delivery_chain.links.len();
+                let broken = inq
+                    .delivery_chain
+                    .first_broken_link
+                    .as_deref()
+                    .unwrap_or("none");
+                if let Some(ref rcpt) = inq.delivery_chain.receipt
+                    && let Some(ref digest) = rcpt.result_digest
+                {
+                    cited_refs.push(format!("delivery_chain:{digest}"));
+                }
+                for link in &inq.delivery_chain.links {
+                    if let Some(ref er) = link.evidence_ref {
+                        cited_refs.push(er.clone());
+                    }
+                }
+                answer_segments.push(format!(
+                    "Delivery chain at {anchor_tag}: {verified}/{total} links verified; first_broken_link={broken}; read-only observation grants_current_readiness=false."
+                ));
+            }
+        } else {
+            abstained = true;
+            answer_segments.push(
+                "Delivery chain evidence is missing for this scope; cannot report link status."
+                    .to_string(),
+            );
+        }
+    }
+
+    if asks_impact {
+        if let Some(inq) = inquisition {
+            if inq.impact.status.is_unavailable() {
+                abstained = true;
+                answer_segments.push(format!(
+                    "Impact observation at {anchor_tag} is unavailable ({}).",
+                    inq.impact.status.label()
+                ));
+            } else {
+                let ring_summary = if inq.impact.blast_radius_rings.is_empty() {
+                    "0 blast-radius rings observed".to_string()
+                } else {
+                    inq.impact
+                        .blast_radius_rings
+                        .iter()
+                        .map(|r| {
+                            format!("hop {} ({}: {})", r.hop, r.category, r.targets.join(", "))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                let struct_note = if inq.impact.structural_observation_absent {
+                    " STRUCTURAL_OBSERVATION_ABSENT (cross-service/runtime blast radius unobserved)."
+                } else {
+                    ""
+                };
+                if let Some(ref rcpt) = inq.impact.receipt
+                    && let Some(ref digest) = rcpt.result_digest
+                {
+                    cited_refs.push(format!("impact:{digest}"));
+                }
+                answer_segments.push(format!(
+                    "Blast-radius impact at {anchor_tag}: {ring_summary}; unmapped_changed_paths={}.{struct_note}",
+                    inq.impact.unmapped_changed_paths.len()
+                ));
+            }
+        } else {
+            abstained = true;
+            answer_segments.push("Blast-radius impact evidence is missing.".to_string());
+        }
+    }
+
+    if asks_root_cause {
+        if let Some(inq) = inquisition {
+            if inq.root_cause.status.is_unavailable() {
+                abstained = true;
+                answer_segments.push(format!(
+                    "Root-cause analysis at {anchor_tag} is unavailable ({}).",
+                    inq.root_cause.status.label()
+                ));
+            } else if inq.root_cause.cause_unknown || inq.root_cause.hypotheses.is_empty() {
+                abstained = true;
+                answer_segments.push(format!(
+                    "Root cause at {anchor_tag}: CAUSE_UNKNOWN (no warranted causal hypothesis observed; abstaining rather than guessing)."
+                ));
+            } else {
+                let active: Vec<String> = inq
+                    .root_cause
+                    .hypotheses
+                    .iter()
+                    .filter(|h| !h.retracted)
+                    .map(|h| format!("#{} [{}] {}", h.rank, h.domain, h.summary))
+                    .collect();
+                let retracted_count = inq
+                    .root_cause
+                    .hypotheses
+                    .iter()
+                    .filter(|h| h.retracted)
+                    .count();
+                for h in &inq.root_cause.hypotheses {
+                    cited_refs.extend(h.warrant_refs.iter().cloned());
+                }
+                answer_segments.push(format!(
+                    "Root-cause hypotheses at {anchor_tag}: {} (retracted={retracted_count}).",
+                    if active.is_empty() {
+                        "none active".to_string()
+                    } else {
+                        active.join("; ")
+                    }
+                ));
+            }
+        } else {
+            abstained = true;
+            answer_segments.push("Root-cause evidence is missing.".to_string());
+        }
+    }
+
+    if asks_coverage {
+        if let Some(inq) = inquisition {
+            if inq.coverage.status.is_unavailable() {
+                abstained = true;
+                answer_segments.push(format!(
+                    "Epistemic coverage at {anchor_tag} is unavailable ({}).",
+                    inq.coverage.status.label()
+                ));
+            } else {
+                answer_segments.push(format!(
+                    "Epistemic coverage at {anchor_tag} (no synthetic %): verified_current={}, asserted_unproven={}, stale_or_drifted={}, contradicted={}, abstained={}, zero_evidence_blind_spots={}.",
+                    inq.coverage.verified_current.len(),
+                    inq.coverage.asserted_unproven.len(),
+                    inq.coverage.stale_or_drifted.len(),
+                    inq.coverage.contradicted_or_counterexampled.len(),
+                    inq.coverage.abstained_or_inaccessible.len(),
+                    inq.coverage.zero_evidence_blind_spots.len(),
+                ));
+            }
+        } else {
+            abstained = true;
+            answer_segments.push("Epistemic coverage evidence is missing.".to_string());
+        }
+    }
+
+    if asks_resources {
+        let burn = visible_projections
+            .iter()
+            .find_map(|p| p.effective_resource_burn())
+            .or_else(|| inquisition.map(|i| &i.sdlc.resource_burn));
+        if let Some(burn) = burn {
+            let tok_str = match burn.total_tokens {
+                Some(t) => format!("{t}"),
+                None => "unknown/unobserved".to_string(),
+            };
+            if burn.accounting_basis == ResourceAccountingBasis::Unknown {
+                qualifications
+                    .push("resource_accounting_unknown: token counts unobserved".to_string());
+            } else if burn.accounting_basis == ResourceAccountingBasis::Estimated {
+                qualifications
+                    .push("resource_accounting_estimated: figures are estimates".to_string());
+            }
+            if burn.partial {
+                qualifications
+                    .push("resource_accounting_partial: subset of counters observed".to_string());
+            }
+            if burn.corrected {
+                qualifications
+                    .push("resource_accounting_corrected: superseded prior reading".to_string());
+            }
+            answer_segments.push(format!(
+                "Resource accounting at {anchor_tag}: basis={}, total_tokens={tok_str}, retries={}, freshness={}, source={}.",
+                burn.accounting_basis.as_str(),
+                burn.retry_count
+                    .map(|r| r.to_string())
+                    .unwrap_or_else(|| "unknown".to_string()),
+                burn.source_freshness.label(),
+                if burn.telemetry_source.is_empty() {
+                    "unavailable"
+                } else {
+                    burn.telemetry_source.as_str()
+                }
+            ));
+        } else {
+            abstained = true;
+            answer_segments.push("Resource accounting observations are missing.".to_string());
+        }
+    }
+
+    if asks_lineage {
+        let mut refs: Vec<String> = Vec::new();
+        for p in &visible_projections {
+            for r in &p.custody.causal_session_refs {
+                if r.status == CausalLinkStatus::Established {
+                    refs.push(format!("{}:{}", r.relation, r.session_id));
+                    if let Some(ref er) = r.evidence_ref {
+                        cited_refs.push(er.clone());
+                    }
+                }
+            }
+        }
+        if let Some(inq) = inquisition {
+            for r in &inq.causal_session_refs {
+                if r.status == CausalLinkStatus::Established {
+                    let entry = format!("{}:{}", r.relation, r.session_id);
+                    if !refs.contains(&entry) {
+                        refs.push(entry);
+                    }
+                }
+            }
+        }
+        if refs.is_empty() {
+            answer_segments.push(format!(
+                "Session/child lineage at {anchor_tag}: no established parent/child session causal references observed (unestablished/speculative links are excluded)."
+            ));
+        } else {
+            answer_segments.push(format!(
+                "Established session/child causal references at {anchor_tag}: {}.",
+                refs.join(", ")
+            ));
+        }
+    }
+
+    if asks_capabilities {
+        if let Some(inq) = inquisition {
+            let sc_tier = inq
+                .sdlc
+                .supply_chain_provenance_tier
+                .as_deref()
+                .unwrap_or("unobserved");
+            answer_segments.push(format!(
+                "Capabilities at {anchor_tag}: supply_chain={} (tier={sc_tier}), sdlc={}, resource_accounting={}, verification_envelopes={}, compliance={}.",
+                inq.sdlc.supply_chain_status.text_badge(),
+                inq.sdlc.sdlc_status.text_badge(),
+                inq.sdlc.resource_accounting_status.text_badge(),
+                inq.sdlc.verification_envelopes_status.text_badge(),
+                inq.sdlc.compliance_status.text_badge(),
+            ));
+        } else {
+            abstained = true;
+            answer_segments.push("Capability observation snapshot is missing.".to_string());
+        }
+    }
+
+    if asks_estate_status && answer_segments.is_empty() {
+        if visible_projections.is_empty() {
+            abstained = true;
+            answer_segments.push(format!(
+                "No observed intent projections are loaded for {scope_qualification}."
+            ));
+        } else {
+            let summary: Vec<String> = visible_projections
+                .iter()
+                .map(|p| {
+                    let repo = p.repo_id.as_deref().unwrap_or("unknown");
+                    let rev = p.commit_sha.as_deref().unwrap_or("unpinned");
+                    format!(
+                        "{} ({} @{}): state={}, proof={}",
+                        p.intent_id,
+                        repo,
+                        rev,
+                        p.operational_state.as_str(),
+                        p.proof_state.as_str()
+                    )
+                })
+                .collect();
+            answer_segments.push(format!(
+                "Observed status across {scope_qualification}: {}.",
+                summary.join("; ")
+            ));
+        }
+    }
+
+    // Unrelated / out-of-evidence question: abstain explicitly rather than parroting generic counts.
+    if answer_segments.is_empty() {
+        abstained = true;
+        qualifications.push(
+            "question_outside_observed_evidence: read-only observations do not contain facts answering this question"
+                .to_string(),
+        );
+        answer_segments.push(format!(
+            "Abstaining for '{scope_qualification}' at {anchor_tag}: current read-only observations do not contain evidence answering \"{}\" (facts are not invented and unrelated counter summaries are withheld).",
+            clean_question
+        ));
+    }
+
+    cited_refs.sort();
+    cited_refs.dedup();
+    qualifications.sort();
+    qualifications.dedup();
+
+    ObservationInquiryAnswer {
+        schema_version: INQUIRY_ANSWER_SCHEMA_V1.to_string(),
+        scope_qualification,
+        authorized: true,
+        abstained,
+        revision_anchor,
+        evidence_freshness,
+        answer: strip_private_prompt_and_reasoning(&answer_segments.join(" ")),
+        evidence_qualifications: qualifications,
+        cited_evidence_refs: cited_refs,
+        unavailable_capabilities: unavailable_caps,
+        grants_current_readiness: false,
+        requires_modal_ceremony: false,
+    }
 }
 
 fn resolve_target_intent_id(

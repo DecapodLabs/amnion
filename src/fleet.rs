@@ -949,6 +949,12 @@ fn map_rpc_capability(
 ) -> InquisitionCapabilityState {
     match outcome {
         RpcOpOutcome::Available(_) => InquisitionCapabilityState::Available,
+        RpcOpOutcome::NotAdvertised { operation, reason } => {
+            InquisitionCapabilityState::NotAdvertised {
+                operation: operation.clone(),
+                reason: reason.clone(),
+            }
+        }
         RpcOpOutcome::CapabilityUnavailable { operation, reason }
         | RpcOpOutcome::TransportUnavailable { operation, reason } => {
             diagnostics.push(format!("{operation} unavailable: {reason}"));

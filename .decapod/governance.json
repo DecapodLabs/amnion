@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "932e903b09f85ff9c6776a888a0352c6551502f2",
+    "accepted_commit": "7d40e867512a5781549aebd7bf77d266b398b655",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -27,34 +27,65 @@
     }
   },
   "change": {
-    "id": "change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
-    "base_commit": "932e903b09f85ff9c6776a888a0352c6551502f2",
+    "id": "change_01MAMSMZ3JP8S53KSCFCT7340W",
+    "base_commit": "7d40e867512a5781549aebd7bf77d266b398b655",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-readme-front-door": {
-      "statement": "README.md opens with a plain-English capability summary and 4-step quick workflow before the CLI reference, retains cargo install amnion-ai, and reflects Decapod v0.201.0.",
-      "falsifier": "README omits cargo install amnion-ai, retains stale v0.199.0 badge, or decapod validate fails.",
+    "claim-amnion-37-observe-rpc-reconcile": {
+      "statement": "Amnion negotiates read-only Decapod observe.* and inquisition.* capabilities via decapod capabilities --format json, aligns SDLC enrichment with observe.causal_graph/observe.discover and typed CommitCorrelationRef on observe.resource_accounting, parses live Decapod v0.201.2 nested inquisition.* responses, avoids false Unknown operation diagnostics for unadvertised optional probes while preserving explicit unavailable capability states and grants_current_readiness=false.",
+      "falsifier": "Live decapod 0.201.2 enrichment emits false observe.sdlc/observe.verification_envelopes/observe.compliance/observe.resource_accounting diagnostics, sends null CommitCorrelationRef, invents unavailable telemetry, or allows grants_current_readiness=true.",
       "status": "supported",
       "proof_refs": [
-        "decapod validate"
+        "decapod validate",
+        "tests/inquisition_lens_26.rs",
+        "tests/observe_rpc_reconcile_37.rs"
+      ]
+    },
+    "claim-amnion-37-readonly-projection-acceptance": {
+      "statement": "Amnion extends read-only projection acceptance for Pincher #60 and Darkmatter #130: session/child causal references are attached only when established, resource accounting distinguishes actual/estimated/unknown with explicit source freshness and missing/partial/corrected reconciliation, raw prompts and hidden reasoning are scrubbed from read-only projections with zero modal/manual ceremony and zero grants_current_readiness from telemetry, and read-only inquiry consumes revision-qualified observations to answer the asked question and scope without parroting identical summaries or inventing facts.",
+      "falsifier": "Unestablished/speculative causal refs attach, unknown/missing resource metrics coerce to actual or zero, raw prompts or hidden reasoning leak into ObservedEvent/InquisitionProjection/InquiryAnswer, read-only telemetry triggers modal ceremony or grants readiness, or unrelated/unauthorized inquiries parrot canned counter summaries or invent facts.",
+      "status": "supported",
+      "proof_refs": [
+        "decapod validate",
+        "tests/observe_rpc_reconcile_37.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "chk-amnion-1",
-      "summary": "Polish Amnion README front door, sync v0.201.0 badge, and refresh living specs/governance",
-      "input_digest": "sha256:d869f163ada430bf46d2996aebaf00c73df08288b38d97d323692b3d6424b278"
+      "id": "cp-amnion-37-reconcile-observe-rpc",
+      "summary": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (#37)",
+      "input_digest": "sha256:da2e4b192376ee7766f0bf3087c92f3f60a4da10345773a830288e154e1c3966"
     },
     {
-      "id": "chk-amnion-2",
-      "summary": "Refresh release-bound 0.201.0 agent entrypoints and specs manifest",
-      "input_digest": "sha256:a31b79a611b1ed24b3d0537e75ad5057236e803b91cd88e1c67eb47087075d3f"
+      "id": "cp-amnion-37-spec-reviews",
+      "summary": "Record current-content-bound spec reviews for ARCHITECTURE/INTERFACES/SECURITY/OPERATIONS and mark #37 claims supported",
+      "input_digest": "sha256:8052684ceec7487f371a1c608b32778ab0d5acc01fbb8db90c5d939cfae3073f"
+    },
+    {
+      "id": "cp-amnion-37-fix-clippy-and-redaction",
+      "summary": "Fix clippy lints, harden private reasoning-channel scrubbing, preserve numeric token counters, and re-bind canonical spec reviews (#37)",
+      "input_digest": "sha256:8d2928e01bb3690799e57f6d2808aa26eff5590ef03012893d879d2f0f54980a"
+    },
+    {
+      "id": "cp-amnion-37-final-proof",
+      "summary": "Fix clippy pattern comparison and harden restricted-PATH Decapod RPC and test execution for #37",
+      "input_digest": "sha256:0a721b58f1e0ea6f4443b9e8374817f87fd74f03ecf222adabcf92453d0e0024"
+    },
+    {
+      "id": "cp-amnion-37-viewport-fix",
+      "summary": "Use 140x120 monochrome test viewport so Section 6 resource burn renders in observe_rpc_reconcile_37 (#37)",
+      "input_digest": "sha256:4416d2b033224fd1c20ad50188083320f8eb1a7d3ff98f62d6b5bd9c75ca3169"
+    },
+    {
+      "id": "cp-amnion-37-delta-whitespace-fix",
+      "summary": "Preserve leading/trailing whitespace in streaming assistant deltas while scrubbing hidden reasoning and raw prompts (#37)",
+      "input_digest": "sha256:521886471e09175bf43e4edc994bd3692b6dae9bdb3a90abbc0d95c3890efa5e"
     }
   ],
   "intents": {
-    "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V": {
+    "intent:change_01MAMSMZ3JP8S53KSCFCT7340W": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -64,14 +95,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+      "id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
-      "refined_intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
+      "raw_intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
+      "refined_intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -84,74 +115,139 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
+      "intent": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Re-bound architecture spec review after preserving streaming delta whitespace in private prompt/reasoning sanitizer (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
+          "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Re-bound interfaces spec review after adding strip_private_prompt_and_reasoning_preserving_whitespace for incremental deltas (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
+          "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Re-bound operations spec review after delta whitespace regression fix (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
+          "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Re-bound security spec review after preserving streaming token spacing while scrubbing private reasoning/prompt blocks and channels (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
+          "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Capability-first README front-door polish and Decapod v0.201.0 badge sync",
+      "title": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
       "todo_ids": [
-        "docs_01makby8aq2p7anq"
+        "bugs_01mams8t8q7yg1c2"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798094534Z"
+      "updated_at": "1798145201Z"
     },
     "trajectory": {
       "active_boundaries": [
-        "Current claimed task and isolated work branch",
-        "Public repository hygiene; preserve cargo install amnion-ai and all CLI reference commands"
+        "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:644fda33dab4ab744006dd7e46ec94d07c7576974a6305105cd99509319413f6",
-      "checks": [],
-      "current_phase": "verify",
+      "artifact_hash": "sha256:98f30f52a7b1b43e265e59be61ce945426c364f49d3532bdb0e688b290dd309a",
+      "checks": [
+        {
+          "name": "cargo-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-fmt",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-test",
+          "status": "passed"
+        }
+      ],
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAKCB2WASTWYYG87ES78JARQ",
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "kind": "trajectory_step_recorded",
             "sequence": 4
+          },
+          {
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "event_id": "event:5",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "kind": "trajectory_step_recorded",
+            "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
+          },
+          {
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "event_id": "event:7",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "kind": "trajectory_step_recorded",
+            "sequence": 7
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 4,
+        "next_sequence": 7,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAKCB2WASTWYYG87ES78JARQ": {
+          "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y": {
             "evidence_only": true,
-            "id": "branch_01MAKCB2WASTWYYG87ES78JARQ",
-            "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+            "id": "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "steps": [
               {
-                "action": "verify",
-                "command": "decapod rpc --op specs.refresh",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "README.md",
-                  "Cargo.toml",
-                  "tests/release_liveness_41.rs",
-                  "README.md",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  "Verified amnion-ai v0.4.1 README retains cargo install amnion-ai and lifts capability-first quick workflow above raw cargo run dev commands"
+                  "src/decapod_enrichment.rs",
+                  "src/projection.rs",
+                  "src/events.rs",
+                  "src/ui.rs",
+                  "src/fixtures.rs",
+                  "src/lib.rs",
+                  "tests/inquisition_lens_26.rs"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -159,44 +255,120 @@
                 ],
                 "sequence": 4,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:5",
+                "observations": [
+                  "src/decapod_enrichment.rs",
+                  "src/events.rs",
+                  "src/fixtures.rs",
+                  "src/fleet.rs",
+                  "src/lib.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "src/warroom.rs",
+                  "src/workbench.rs",
+                  "tests/observe_rpc_reconcile_37.rs",
+                  "tests/orchestration_envelope_38.rs",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  ".decapod/managed/specs/VALIDATION.md"
+                ],
+                "proof_refs": [],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 5,
+                "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:6",
+                "observations": [
+                  ".decapod/managed/specs/README.md",
+                  ".decapod/managed/specs/OPERATIONS.md"
+                ],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
+                "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:7",
+                "observations": [
+                  "src/events.rs",
+                  "src/decapod_enrichment.rs",
+                  "tests/observe_rpc_reconcile_37.rs",
+                  "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
+                ],
+                "proof_refs": [],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 7,
+                "validation_findings": []
               }
             ]
           }
         }
       },
-      "declared_commands": [
-        "decapod rpc --op specs.refresh",
-        "decapod validate --format json"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
       "evidence": [
-        "Verified amnion-ai v0.4.1 README retains cargo install amnion-ai and lifts capability-first quick workflow above raw cargo run dev commands"
+        "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
       ],
       "inspected_files": [
-        "Cargo.toml",
-        "README.md",
-        "tests/release_liveness_41.rs"
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/fixtures.rs",
+        "src/lib.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "tests/inquisition_lens_26.rs"
       ],
-      "intent_id": "intent:change_01MAKCB2PN4S0RGRJ0PJ3J2K1V",
+      "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
       "modified_files": [
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
-        "README.md"
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/README.md",
+        ".decapod/managed/specs/SECURITY.md",
+        ".decapod/managed/specs/SEMANTICS.md",
+        ".decapod/managed/specs/VALIDATION.md",
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/fixtures.rs",
+        "src/fleet.rs",
+        "src/lib.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "src/warroom.rs",
+        "src/workbench.rs",
+        "tests/observe_rpc_reconcile_37.rs",
+        "tests/orchestration_envelope_38.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
-        ".decapod/managed/",
-        ".decapod/managed/specs/",
-        "README.md",
         "root"
       ],
-      "run_id": "branch_01MAKCB2WASTWYYG87ES78JARQ",
+      "run_id": "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "docs_01makby8aq2p7anq",
+      "task_id": "bugs_01mams8t8q7yg1c2",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

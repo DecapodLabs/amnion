@@ -802,6 +802,12 @@ impl RepoScorecardV1 {
         }
 
         let source_capability = match scorecard_rpc {
+            RpcOpOutcome::NotAdvertised { operation, reason } => {
+                InquisitionCapabilityState::NotAdvertised {
+                    operation: operation.clone(),
+                    reason: reason.clone(),
+                }
+            }
             RpcOpOutcome::CapabilityUnavailable { operation, reason }
             | RpcOpOutcome::TransportUnavailable { operation, reason } => {
                 InquisitionCapabilityState::CapabilityUnavailable {

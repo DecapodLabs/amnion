@@ -215,6 +215,12 @@ impl PreMergeSimulationDrawer {
         let mut blind_spots = impact.blind_spots.clone();
         let source_capability = match simulate_rpc {
             RpcOpOutcome::Available(_) => InquisitionCapabilityState::Available,
+            RpcOpOutcome::NotAdvertised { operation, reason } => {
+                InquisitionCapabilityState::NotAdvertised {
+                    operation: operation.clone(),
+                    reason: reason.clone(),
+                }
+            }
             RpcOpOutcome::CapabilityUnavailable { operation, reason }
             | RpcOpOutcome::TransportUnavailable { operation, reason } => {
                 blind_spots.push(format!(
@@ -849,6 +855,12 @@ fn parse_pr_manifest(
 ) -> (InquisitionCapabilityState, CandidateDiffSummary) {
     let Some(val) = outcome.ok_value() else {
         let cap = match outcome {
+            RpcOpOutcome::NotAdvertised { operation, reason } => {
+                InquisitionCapabilityState::NotAdvertised {
+                    operation: operation.clone(),
+                    reason: reason.clone(),
+                }
+            }
             RpcOpOutcome::CapabilityUnavailable { operation, reason }
             | RpcOpOutcome::TransportUnavailable { operation, reason } => {
                 InquisitionCapabilityState::CapabilityUnavailable {

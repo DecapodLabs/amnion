@@ -2414,19 +2414,40 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         v.map(|n| n.to_string())
             .unwrap_or_else(|| "unavailable".to_string())
     };
+    let mut flags_suffix = String::new();
+    if burn.partial {
+        flags_suffix.push_str(" [PARTIAL]");
+    }
+    if burn.corrected {
+        flags_suffix.push_str(" [CORRECTED]");
+    }
     lines.push(Line::from(format!(
-        "  [BURN] tokens={} (in={} out={}) | retries={} | ci_flake_waste_s={} | src={}",
+        "  [BURN] {} tokens={} (in={} out={}) | retries={} | ci_flake_waste_s={} | freshness={} | src={}{}",
+        burn.accounting_basis.text_badge(),
         fmt_opt(burn.total_tokens),
         fmt_opt(burn.input_tokens),
         fmt_opt(burn.output_tokens),
         fmt_opt(burn.retry_count),
         fmt_opt(burn.ci_flake_waste_seconds),
+        sanitize(&burn.source_freshness.label()),
         if burn.telemetry_source.is_empty() {
-            "unavailable"
+            "unavailable".to_string()
         } else {
-            burn.telemetry_source.as_str()
+            sanitize(&burn.telemetry_source)
         },
+        flags_suffix,
     )));
+    if !inq.causal_session_refs.is_empty() {
+        let refs = inq
+            .causal_session_refs
+            .iter()
+            .map(|r| format!("{}={}", sanitize(&r.relation), sanitize(&r.session_id)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(Line::from(format!(
+            "  [CAUSAL:ESTABLISHED] {refs} (grants_current_readiness=false)"
+        )));
+    }
     if !burn.regression_flags.is_empty() {
         lines.push(Line::from(format!(
             "  ! [BURN:REGRESS] {}",
@@ -2490,6 +2511,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
 fn inquisition_status_style(state: &InquisitionCapabilityState, palette: &Palette) -> Style {
     match state {
         InquisitionCapabilityState::Available => palette.key(),
+        InquisitionCapabilityState::NotAdvertised { .. } => palette.muted(),
         InquisitionCapabilityState::Stale { .. }
         | InquisitionCapabilityState::CapabilityUnavailable { .. }
         | InquisitionCapabilityState::Unsupported { .. }

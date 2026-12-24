@@ -1919,21 +1919,33 @@ fn redact_line_secrets(line: &str) -> String {
 
         if let Some((lhs, rhs)) = trimmed.split_once('=') {
             let lhs_lower = lhs.to_ascii_lowercase();
-            let sensitive_key = [
-                "token",
-                "password",
-                "passwd",
-                "secret",
-                "api_key",
-                "apikey",
-                "access_key",
-                "private_key",
-                "session_password",
-                "auth_token",
-                "credential",
-            ]
-            .iter()
-            .any(|k| lhs_lower.contains(k));
+            let rhs_clean = rhs.trim_end_matches([',', ';', '.', ')']);
+            let is_numeric_token_counter = matches!(
+                lhs_lower.as_str(),
+                "total_tokens"
+                    | "input_tokens"
+                    | "output_tokens"
+                    | "token_budget"
+                    | "max_tokens"
+                    | "tokens"
+            ) && !rhs_clean.is_empty()
+                && rhs_clean.chars().all(|c| c.is_ascii_digit());
+            let sensitive_key = !is_numeric_token_counter
+                && [
+                    "token",
+                    "password",
+                    "passwd",
+                    "secret",
+                    "api_key",
+                    "apikey",
+                    "access_key",
+                    "private_key",
+                    "session_password",
+                    "auth_token",
+                    "credential",
+                ]
+                .iter()
+                .any(|k| lhs_lower.contains(k));
             if sensitive_key && !rhs.is_empty() {
                 if lhs_lower.contains("decapod_session_password")
                     || lhs_lower.contains("pincher_auth_token")
@@ -2004,6 +2016,169 @@ fn is_sensitive_path(path: &str) -> bool {
         || file_name.ends_with(".key")
         || lower.contains("/.ssh/")
         || lower.contains("credentials.json")
+}
+
+/// Returns true for JSON keys that carry raw/system prompts or hidden reasoning
+/// and MUST NEVER leak into read-only Amnion projections or telemetry views (#37).
+///
+/// Benign public configuration keys like `reasoning_effort` are explicitly preserved.
+pub fn is_forbidden_private_telemetry_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "raw_prompt"
+            | "system_prompt"
+            | "developer_prompt"
+            | "full_prompt"
+            | "raw_system_prompt"
+            | "prompt_messages"
+            | "raw_messages"
+            | "raw_transcript"
+            | "full_transcript"
+            | "hidden_instructions"
+            | "system_instructions"
+            | "reasoning"
+            | "hidden_reasoning"
+            | "reasoning_content"
+            | "reasoning_trace"
+            | "reasoning_tokens_text"
+            | "chain_of_thought"
+            | "thought"
+            | "thoughts"
+            | "thinking"
+            | "thinking_content"
+            | "internal_monologue"
+            | "scratchpad"
+            | "private_reasoning"
+            | "redacted_thinking"
+            | "encrypted_thinking"
+    )
+}
+
+/// Strips embedded hidden-reasoning and raw/system-prompt blocks (including unclosed
+/// streaming fragments) and redacts secrets so read-only projections never leak
+/// private prompts or hidden reasoning (#37).
+pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
+    strip_private_prompt_and_reasoning_inner(input, true)
+}
+
+/// Variant of [`strip_private_prompt_and_reasoning`] that preserves intentional leading/trailing
+/// whitespace and newlines for incremental streaming token deltas (#37).
+pub fn strip_private_prompt_and_reasoning_preserving_whitespace(input: &str) -> String {
+    strip_private_prompt_and_reasoning_inner(input, false)
+}
+
+fn strip_private_prompt_and_reasoning_inner(input: &str, trim_edges: bool) -> String {
+    const TAGS: [&str; 8] = [
+        "thinking",
+        "thought",
+        "reasoning",
+        "hidden_reasoning",
+        "system_prompt",
+        "developer_prompt",
+        "scratchpad",
+        "internal_monologue",
+    ];
+
+    let mut text = input.to_string();
+    for tag in TAGS {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        while let Some(start) = find_ascii_case_insensitive(&text, &open) {
+            // Ensure this is an actual opening tag (`<tag>` or `<tag ...>`), not a prefix word.
+            let after_name = text[start + open.len()..].chars().next();
+            if !matches!(after_name, Some('>') | Some(' ') | Some('\t') | Some('\n')) {
+                break;
+            }
+            let Some(open_end_rel) = text[start..].find('>') else {
+                // Unclosed opening tag fragment: drop to end of string.
+                text.truncate(start);
+                break;
+            };
+            let content_start = start + open_end_rel + 1;
+            if let Some(close_rel) = find_ascii_case_insensitive(&text[content_start..], &close) {
+                let end = content_start + close_rel + close.len();
+                text.replace_range(start..end, "");
+            } else {
+                // Unclosed reasoning/prompt block (e.g., partial stream): scrub tail fail-closed.
+                text.truncate(start);
+                break;
+            }
+        }
+    }
+
+    // Also scrub standalone `System prompt:` / `Hidden reasoning:` / `Chain of thought:` lines.
+    let mut kept_lines = Vec::new();
+    for line in text.split('\n') {
+        let trimmed_lower = line.trim_start().to_ascii_lowercase();
+        if trimmed_lower.starts_with("system prompt:")
+            || trimmed_lower.starts_with("developer prompt:")
+            || trimmed_lower.starts_with("raw prompt:")
+            || trimmed_lower.starts_with("hidden reasoning:")
+            || trimmed_lower.starts_with("chain of thought:")
+            || trimmed_lower.starts_with("internal monologue:")
+        {
+            continue;
+        }
+        kept_lines.push(line);
+    }
+    let cleaned = kept_lines.join("\n");
+    if trim_edges {
+        redact_secrets(cleaned.trim())
+    } else {
+        redact_secrets(&cleaned)
+    }
+}
+
+/// Recursively strips raw-prompt and hidden-reasoning keys (including streaming
+/// hidden-reasoning channel payloads) and scrubs private tags and secrets from
+/// observed JSON payloads before storing them in read-only projections (#37).
+pub fn sanitize_observed_value(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let is_private_channel = map
+                .get("channel")
+                .or_else(|| map.get("kind"))
+                .and_then(Value::as_str)
+                .is_some_and(|ch| {
+                    matches!(
+                        ch.trim().to_ascii_lowercase().as_str(),
+                        "thinking"
+                            | "reasoning"
+                            | "hidden_reasoning"
+                            | "thought"
+                            | "scratchpad"
+                            | "system_prompt"
+                            | "developer_prompt"
+                            | "raw_prompt"
+                    )
+                });
+            let mut clean = serde_json::Map::with_capacity(map.len());
+            for (k, v) in map {
+                if is_forbidden_private_telemetry_key(k) {
+                    continue;
+                }
+                let key_lower = k.trim().to_ascii_lowercase();
+                if is_private_channel
+                    && matches!(key_lower.as_str(), "delta" | "text" | "content" | "message")
+                {
+                    continue;
+                }
+                let sanitized = if key_lower == "delta"
+                    && let Value::String(s) = v
+                {
+                    Value::String(strip_private_prompt_and_reasoning_preserving_whitespace(s))
+                } else {
+                    sanitize_observed_value(v)
+                };
+                clean.insert(k.clone(), sanitized);
+            }
+            Value::Object(clean)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_observed_value).collect()),
+        Value::String(s) => Value::String(strip_private_prompt_and_reasoning(s)),
+        other => other.clone(),
+    }
 }
 
 /// The producer boundary identifies where an event originated.
@@ -2083,6 +2258,10 @@ pub struct SourceEvent {
     pub run_id: Option<String>,
     #[serde(default, alias = "session_id")]
     pub decapod_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_session_id: Option<String>,
     #[serde(default)]
     pub agent_id: Option<String>,
     #[serde(default)]
@@ -2136,6 +2315,8 @@ impl SourceEvent {
             intent_id: Some(intent_id.into()),
             run_id: None,
             decapod_session_id: None,
+            parent_session_id: None,
+            child_session_id: None,
             agent_id: None,
             todo_id: None,
             work_unit_id: None,
@@ -2201,6 +2382,16 @@ impl SourceEvent {
 
     pub fn with_session(mut self, session_id: impl Into<String>) -> Self {
         self.decapod_session_id = Some(session_id.into());
+        self
+    }
+
+    pub fn with_parent_session(mut self, parent_session_id: impl Into<String>) -> Self {
+        self.parent_session_id = Some(parent_session_id.into());
+        self
+    }
+
+    pub fn with_child_session(mut self, child_session_id: impl Into<String>) -> Self {
+        self.child_session_id = Some(child_session_id.into());
         self
     }
 
