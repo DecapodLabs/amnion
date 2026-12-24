@@ -77,6 +77,10 @@ fn live_decapod_enrichment_reconciles_observe_rpcs_without_false_unknown_op_erro
         return;
     };
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    if !repo_root.join(".git").exists() {
+        // Hermetic fallback when running inside a detached non-git source archive.
+        return;
+    }
     let caps = query_decapod_capabilities(&decapod_bin, &repo_root)
         .expect("live decapod must expose capabilities --format json");
     assert!(caps.negotiated);
@@ -177,6 +181,7 @@ fn capability_negotiation_queries_only_advertised_ops_passes_typed_correlation_a
         &format!(
             r#"#!/bin/sh
 set -eu
+PATH="/usr/bin:/bin:${{PATH:-}}"
 echo "$@" >> "{log}"
 if [ "$1" = "capabilities" ]; then
   cat <<'JSON'
@@ -466,6 +471,7 @@ fn resource_accounting_without_valid_commit_sha_never_sends_null_correlation() {
         "fake-decapod-nongit",
         r#"#!/bin/sh
 set -eu
+PATH="/usr/bin:/bin:${PATH:-}"
 if [ "$1" = "capabilities" ]; then
   echo '{"version":"0.201.2","capabilities":[{"name":"observe.resource_accounting"}]}'
   exit 0

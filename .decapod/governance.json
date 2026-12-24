@@ -67,6 +67,11 @@
       "id": "cp-amnion-37-fix-clippy-and-redaction",
       "summary": "Fix clippy lints, harden private reasoning-channel scrubbing, preserve numeric token counters, and re-bind canonical spec reviews (#37)",
       "input_digest": "sha256:8d2928e01bb3690799e57f6d2808aa26eff5590ef03012893d879d2f0f54980a"
+    },
+    {
+      "id": "cp-amnion-37-final-proof",
+      "summary": "Fix clippy pattern comparison and harden restricted-PATH Decapod RPC and test execution for #37",
+      "input_digest": "sha256:0a721b58f1e0ea6f4443b9e8374817f87fd74f03ecf222adabcf92453d0e0024"
     }
   ],
   "intents": {
@@ -110,33 +115,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Re-bound architecture spec review after fixing streaming reasoning-channel scrubbing, numeric token redaction preservation, and clippy lints (#37)",
-          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
-          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
+          "reason": "Updated architecture spec for capability-negotiated observe.* reconciliation, standard PATH preservation for read-only Decapod RPCs, CommitCorrelationRef resolution, established-only causal refs, and inquiry scoping (#37)",
+          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
+          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
           "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-bound interfaces spec review after final redaction and clippy fixes (#37)",
-          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
-          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
+          "reason": "Updated interfaces spec for DecapodCapabilitySet, NotAdvertised vs CapabilityUnavailable, typed CommitCorrelationRef, ResourceAccountingBasis, SessionCausalReference, and ObservationInquiryAnswer (#37)",
+          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
+          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
           "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Re-bound operations spec review after final candidate fixes (#37)",
-          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
-          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
+          "reason": "Updated operations spec for live Decapod 0.201.2 capability negotiation, restricted-PATH resilience for observe.discover and git commit anchor resolution, and read-only inquiry troubleshooting (#37)",
+          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
+          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
           "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-bound security spec review after hardening sanitize_observed_value against private reasoning channels while preserving numeric token counters (#37)",
-          "reviewed_code_fingerprint": "e86baa753e11633277cc4f588302aa630a56890cd94380b2fc2e6dbbdf94027a",
-          "reviewed_diff_fingerprint": "da7b789515a42728810a75610ee669f02148b85e21aef5fe34bad06f0b0ac875",
+          "reason": "Updated security spec for fail-closed grants_current_readiness=false, raw-prompt/hidden-reasoning scrubbing across channels/payloads, numeric token counter preservation without weakening auth-token redaction, and repo authorization fail-closed inquiry (#37)",
+          "reviewed_code_fingerprint": "55234dbd63f7615aaa6c98eebccb8381ae756ac8fcc6938e75b2ead20ce10e31",
+          "reviewed_diff_fingerprint": "b062b70973f14b5019a84dffa4886a61788648e6494711cae34681e793f35357",
           "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
         }
       ],
@@ -148,13 +153,13 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798143568Z"
+      "updated_at": "1798144172Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:1499b99c84a55b1e1f69f0a3874c3900ad44812cd5fe05736dfefa2b8e0e320d",
+      "artifact_hash": "sha256:98f30f52a7b1b43e265e59be61ce945426c364f49d3532bdb0e688b290dd309a",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -204,10 +209,17 @@
             "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "kind": "trajectory_step_recorded",
             "sequence": 6
+          },
+          {
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "event_id": "event:7",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "kind": "trajectory_step_recorded",
+            "sequence": 7
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 6,
+        "next_sequence": 7,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y": {
@@ -280,6 +292,22 @@
                 ],
                 "sequence": 6,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:7",
+                "observations": [
+                  "src/events.rs",
+                  "src/decapod_enrichment.rs",
+                  "tests/observe_rpc_reconcile_37.rs",
+                  "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
+                ],
+                "proof_refs": [],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 7,
+                "validation_findings": []
               }
             ]
           }
@@ -287,7 +315,9 @@
       },
       "declared_commands": [],
       "destination": "pull request",
-      "evidence": [],
+      "evidence": [
+        "Fixed clippy manual_pattern_char_comparison in src/events.rs and hardened Decapod read-only RPC PATH/git-anchor resolution for restricted native proof runner environments"
+      ],
       "inspected_files": [
         "src/decapod_enrichment.rs",
         "src/events.rs",

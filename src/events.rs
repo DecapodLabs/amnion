@@ -1919,7 +1919,7 @@ fn redact_line_secrets(line: &str) -> String {
 
         if let Some((lhs, rhs)) = trimmed.split_once('=') {
             let lhs_lower = lhs.to_ascii_lowercase();
-            let rhs_clean = rhs.trim_end_matches(|c: char| matches!(c, ',' | ';' | '.' | ')'));
+            let rhs_clean = rhs.trim_end_matches([',', ';', '.', ')']);
             let is_numeric_token_counter = matches!(
                 lhs_lower.as_str(),
                 "total_tokens"

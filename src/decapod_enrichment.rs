@@ -68,9 +68,29 @@ impl DecapodCapabilitySet {
     }
 }
 
+/// Preserves inherited `PATH` precedence while ensuring standard POSIX system tool directories
+/// (`/usr/bin`, `/bin`) are available so Decapod read-only RPCs (e.g. `observe.discover` invoking
+/// `git`) succeed even inside restricted toolchain-only `PATH` environments.
+fn apply_standard_tool_path(cmd: &mut Command) {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for standard in ["/usr/bin", "/bin"] {
+        let p = PathBuf::from(standard);
+        if !dirs.iter().any(|existing| existing == &p) {
+            dirs.push(p);
+        }
+    }
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        cmd.env("PATH", joined);
+    }
+}
+
 /// Queries `decapod capabilities --format json` read-only to negotiate supported RPC operations (#37).
 pub fn query_decapod_capabilities(bin: &Path, repo: &Path) -> Option<DecapodCapabilitySet> {
-    let output = Command::new(bin)
+    let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
+    let output = cmd
         .current_dir(repo)
         .arg("capabilities")
         .arg("--format")
@@ -367,10 +387,19 @@ impl DecapodEnrichmentAdapter {
                 }
             };
 
+            let effective_ra_anchor = resolved_anchor
+                .clone()
+                .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
+                .or_else(|| {
+                    [causal_graph.ok_value(), discover.ok_value()]
+                        .into_iter()
+                        .flatten()
+                        .find_map(extract_commit_anchor_from_value)
+                        .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
+                });
+
             let resource_accounting = if caps.supports("observe.resource_accounting") {
-                if let Some(ref anchor) = resolved_anchor
-                    && is_full_hex_commit_sha(&anchor.commit_sha)
-                {
+                if let Some(ref anchor) = effective_ra_anchor {
                     let params = build_resource_accounting_params(anchor);
                     run_decapod_rpc_typed_with_params(
                         &bin,
@@ -599,6 +628,20 @@ fn is_full_hex_commit_sha(sha: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn run_git_read_only(repo: &Path, args: &[&str]) -> Option<String> {
+    for git_bin in ["git", "/usr/bin/git", "/opt/homebrew/bin/git"] {
+        if let Ok(out) = Command::new(git_bin).current_dir(repo).args(args).output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
 fn resolve_git_head_anchor(
     repo: &Path,
     existing: Option<&RevisionAnchor>,
@@ -608,32 +651,59 @@ fn resolve_git_head_anchor(
     {
         return Some(anchor.clone());
     }
-    let head = Command::new("git")
-        .current_dir(repo)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim()
-                .to_ascii_lowercase()
-        })
+    let head = run_git_read_only(repo, &["rev-parse", "HEAD"])
+        .map(|s| s.to_ascii_lowercase())
         .filter(|s| is_full_hex_commit_sha(s))?;
     let mut anchor = RevisionAnchor::new(head);
     if let Some(br) = existing.and_then(|a| a.branch.clone()).or_else(|| {
-        Command::new("git")
-            .current_dir(repo)
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        run_git_read_only(repo, &["rev-parse", "--abbrev-ref", "HEAD"])
             .filter(|b| !b.is_empty() && b != "HEAD")
     }) {
         anchor = anchor.with_branch(br);
     }
     if let Some(tag) = existing.and_then(|a| a.tag.clone()) {
+        anchor = anchor.with_tag(tag);
+    }
+    Some(anchor)
+}
+
+fn extract_commit_anchor_from_value(candidate: &Value) -> Option<RevisionAnchor> {
+    let (outer, inner) = inquisition_envelope_parts(candidate);
+    let sha = outer
+        .pointer("/receipt/revision_anchor/commit_sha")
+        .or_else(|| outer.pointer("/revision_anchor/commit_sha"))
+        .or_else(|| outer.pointer("/anchor/commit_sha"))
+        .or_else(|| outer.pointer("/discovery/anchor/commit_sha"))
+        .or_else(|| outer.pointer("/snapshot/worktree/head_commit"))
+        .or_else(|| inner.get("target_commit"))
+        .or_else(|| inner.get("commit_sha"))
+        .or_else(|| outer.get("commit_sha"))
+        .or_else(|| outer.pointer("/endpoint_semantics/source_revision"))
+        .or_else(|| outer.pointer("/applicable_receipt/base_commit_sha"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let mut anchor = RevisionAnchor::new(sha);
+    if let Some(br) = outer
+        .pointer("/receipt/revision_anchor/branch")
+        .or_else(|| outer.pointer("/revision_anchor/branch"))
+        .or_else(|| outer.pointer("/anchor/branch"))
+        .or_else(|| outer.pointer("/discovery/anchor/branch"))
+        .or_else(|| outer.pointer("/snapshot/worktree/branch"))
+        .or_else(|| inner.get("branch"))
+        .or_else(|| outer.get("branch"))
+        .and_then(Value::as_str)
+    {
+        anchor = anchor.with_branch(br);
+    }
+    if let Some(tag) = outer
+        .pointer("/receipt/revision_anchor/tag")
+        .or_else(|| outer.pointer("/revision_anchor/tag"))
+        .or_else(|| outer.pointer("/anchor/tag"))
+        .or_else(|| inner.get("tag"))
+        .or_else(|| outer.get("tag"))
+        .and_then(Value::as_str)
+    {
         anchor = anchor.with_tag(tag);
     }
     Some(anchor)
@@ -669,6 +739,7 @@ pub(crate) fn run_decapod_rpc_typed_with_params(
     params: Option<&Value>,
 ) -> RpcOpOutcome {
     let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
     cmd.current_dir(repo).arg("rpc").arg("--op").arg(op);
     if let Some(p) = params {
         cmd.arg("--params").arg(p.to_string());
@@ -779,7 +850,9 @@ fn parse_rpc_json(raw: &str) -> Option<Value> {
 }
 
 fn run_decapod_rpc(bin: &Path, repo: &Path, op: &str) -> Result<Value, String> {
-    let output = Command::new(bin)
+    let mut cmd = Command::new(bin);
+    apply_standard_tool_path(&mut cmd);
+    let output = cmd
         .current_dir(repo)
         .arg("rpc")
         .arg("--op")
