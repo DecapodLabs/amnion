@@ -77,6 +77,11 @@
       "id": "cp-amnion-37-viewport-fix",
       "summary": "Use 140x120 monochrome test viewport so Section 6 resource burn renders in observe_rpc_reconcile_37 (#37)",
       "input_digest": "sha256:4416d2b033224fd1c20ad50188083320f8eb1a7d3ff98f62d6b5bd9c75ca3169"
+    },
+    {
+      "id": "cp-amnion-37-delta-whitespace-fix",
+      "summary": "Preserve leading/trailing whitespace in streaming assistant deltas while scrubbing hidden reasoning and raw prompts (#37)",
+      "input_digest": "sha256:521886471e09175bf43e4edc994bd3692b6dae9bdb3a90abbc0d95c3890efa5e"
     }
   ],
   "intents": {
@@ -120,33 +125,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Re-bound architecture spec review after sizing monochrome Inquisition test viewport (#37)",
-          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
-          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
+          "reason": "Re-bound architecture spec review after preserving streaming delta whitespace in private prompt/reasoning sanitizer (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
           "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-bound interfaces spec review after sizing monochrome Inquisition test viewport (#37)",
-          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
-          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
+          "reason": "Re-bound interfaces spec review after adding strip_private_prompt_and_reasoning_preserving_whitespace for incremental deltas (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
           "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Re-bound operations spec review after sizing monochrome Inquisition test viewport (#37)",
-          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
-          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
+          "reason": "Re-bound operations spec review after delta whitespace regression fix (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
           "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-bound security spec review after sizing monochrome Inquisition test viewport (#37)",
-          "reviewed_code_fingerprint": "0c0344deae328c8057fbb0907f403665b85d9ecc666f2a50b526193bd34fe1c9",
-          "reviewed_diff_fingerprint": "d79013d0c7154385a1b13a800574e7d6113bd182efd1bdda0e8902ab47add511",
+          "reason": "Re-bound security spec review after preserving streaming token spacing while scrubbing private reasoning/prompt blocks and channels (#37)",
+          "reviewed_code_fingerprint": "e414c6653667a33f1c847abe795098862dadad55f9a1e6410d9379ea2728a7fd",
+          "reviewed_diff_fingerprint": "339fd78aa43090d431e4aaf020a28f872cf0ed0891334f1eceb10bd7af000c66",
           "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
         }
       ],
@@ -158,7 +163,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798144757Z"
+      "updated_at": "1798145201Z"
     },
     "trajectory": {
       "active_boundaries": [

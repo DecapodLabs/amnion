@@ -2059,6 +2059,16 @@ pub fn is_forbidden_private_telemetry_key(key: &str) -> bool {
 /// streaming fragments) and redacts secrets so read-only projections never leak
 /// private prompts or hidden reasoning (#37).
 pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
+    strip_private_prompt_and_reasoning_inner(input, true)
+}
+
+/// Variant of [`strip_private_prompt_and_reasoning`] that preserves intentional leading/trailing
+/// whitespace and newlines for incremental streaming token deltas (#37).
+pub fn strip_private_prompt_and_reasoning_preserving_whitespace(input: &str) -> String {
+    strip_private_prompt_and_reasoning_inner(input, false)
+}
+
+fn strip_private_prompt_and_reasoning_inner(input: &str, trim_edges: bool) -> String {
     const TAGS: [&str; 8] = [
         "thinking",
         "thought",
@@ -2099,7 +2109,7 @@ pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
 
     // Also scrub standalone `System prompt:` / `Hidden reasoning:` / `Chain of thought:` lines.
     let mut kept_lines = Vec::new();
-    for line in text.lines() {
+    for line in text.split('\n') {
         let trimmed_lower = line.trim_start().to_ascii_lowercase();
         if trimmed_lower.starts_with("system prompt:")
             || trimmed_lower.starts_with("developer prompt:")
@@ -2113,7 +2123,11 @@ pub fn strip_private_prompt_and_reasoning(input: &str) -> String {
         kept_lines.push(line);
     }
     let cleaned = kept_lines.join("\n");
-    redact_secrets(cleaned.trim())
+    if trim_edges {
+        redact_secrets(cleaned.trim())
+    } else {
+        redact_secrets(&cleaned)
+    }
 }
 
 /// Recursively strips raw-prompt and hidden-reasoning keys (including streaming
@@ -2144,15 +2158,20 @@ pub fn sanitize_observed_value(value: &Value) -> Value {
                 if is_forbidden_private_telemetry_key(k) {
                     continue;
                 }
+                let key_lower = k.trim().to_ascii_lowercase();
                 if is_private_channel
-                    && matches!(
-                        k.trim().to_ascii_lowercase().as_str(),
-                        "delta" | "text" | "content" | "message"
-                    )
+                    && matches!(key_lower.as_str(), "delta" | "text" | "content" | "message")
                 {
                     continue;
                 }
-                clean.insert(k.clone(), sanitize_observed_value(v));
+                let sanitized = if key_lower == "delta"
+                    && let Value::String(s) = v
+                {
+                    Value::String(strip_private_prompt_and_reasoning_preserving_whitespace(s))
+                } else {
+                    sanitize_observed_value(v)
+                };
+                clean.insert(k.clone(), sanitized);
             }
             Value::Object(clean)
         }

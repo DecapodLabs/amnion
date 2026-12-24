@@ -14,7 +14,7 @@ use crate::events::{
     SelectionContext, SelectionEntityKind, SelectionProvenance, SourceEvent, SourceFreshness,
     SourceReportedOutcome, SourceType, VisualFunctionalObservation, contains_sensitive_material,
     parse_iso8601_unix_seconds, sanitize_observed_value, strip_private_prompt_and_reasoning,
-    timestamp_is_plausible,
+    strip_private_prompt_and_reasoning_preserving_whitespace, timestamp_is_plausible,
 };
 use crate::orchestration::{
     CanonicalHarness, ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
@@ -4706,7 +4706,7 @@ fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent
         .payload_string("delta")
         .or_else(|| event.payload_string("text"))
         .or_else(|| event.payload_string("content"))
-        .map(|s| strip_private_prompt_and_reasoning(&s))
+        .map(|s| strip_private_prompt_and_reasoning_preserving_whitespace(&s))
         .unwrap_or_default();
     if chunk.is_empty() {
         return;
