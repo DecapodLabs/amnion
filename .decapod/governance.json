@@ -35,7 +35,7 @@
     "claim-amnion-37-observe-rpc-reconcile": {
       "statement": "Amnion negotiates read-only Decapod observe.* and inquisition.* capabilities via decapod capabilities --format json, aligns SDLC enrichment with observe.causal_graph/observe.discover and typed CommitCorrelationRef on observe.resource_accounting, parses live Decapod v0.201.2 nested inquisition.* responses, avoids false Unknown operation diagnostics for unadvertised optional probes while preserving explicit unavailable capability states and grants_current_readiness=false.",
       "falsifier": "Live decapod 0.201.2 enrichment emits false observe.sdlc/observe.verification_envelopes/observe.compliance/observe.resource_accounting diagnostics, sends null CommitCorrelationRef, invents unavailable telemetry, or allows grants_current_readiness=true.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "decapod validate",
         "tests/inquisition_lens_26.rs",
@@ -45,7 +45,7 @@
     "claim-amnion-37-readonly-projection-acceptance": {
       "statement": "Amnion extends read-only projection acceptance for Pincher #60 and Darkmatter #130: session/child causal references are attached only when established, resource accounting distinguishes actual/estimated/unknown with explicit source freshness and missing/partial/corrected reconciliation, raw prompts and hidden reasoning are scrubbed from read-only projections with zero modal/manual ceremony and zero grants_current_readiness from telemetry, and read-only inquiry consumes revision-qualified observations to answer the asked question and scope without parroting identical summaries or inventing facts.",
       "falsifier": "Unestablished/speculative causal refs attach, unknown/missing resource metrics coerce to actual or zero, raw prompts or hidden reasoning leak into ObservedEvent/InquisitionProjection/InquiryAnswer, read-only telemetry triggers modal ceremony or grants readiness, or unrelated/unauthorized inquiries parrot canned counter summaries or invent facts.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "decapod validate",
         "tests/observe_rpc_reconcile_37.rs"
@@ -57,6 +57,11 @@
       "id": "cp-amnion-37-reconcile-observe-rpc",
       "summary": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (#37)",
       "input_digest": "sha256:da2e4b192376ee7766f0bf3087c92f3f60a4da10345773a830288e154e1c3966"
+    },
+    {
+      "id": "cp-amnion-37-spec-reviews",
+      "summary": "Record current-content-bound spec reviews for ARCHITECTURE/INTERFACES/SECURITY/OPERATIONS and mark #37 claims supported",
+      "input_digest": "sha256:8052684ceec7487f371a1c608b32778ab0d5acc01fbb8db90c5d939cfae3073f"
     }
   ],
   "intents": {
@@ -96,6 +101,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Updated current facts and risk mitigations for capability negotiation, observe.causal_graph/observe.discover alignment, typed CommitCorrelationRef resource accounting, causal lineage, and raw-prompt/hidden-reasoning scrubbing (#37)",
+          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
+          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "spec_material_hash": "ea407cd4010a20f07c16d16b9dddcc5737b85d631fbcaceaf0c914934e1000d1"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Documented DecapodCapabilitySet, NotAdvertised state, ResourceAccountingBasis, SessionCausalReference, sanitize_observed_value, and amnion.inquiry_answer.v1 ObservationInquiryAnswer contracts (#37)",
+          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
+          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "spec_material_hash": "c62636266cb681868e5d1e0a554ed5d07d6556c6538538294f7fa8248f2c05b8"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Documented operational capability negotiation and explicit NotAdvertised vs CapabilityUnavailable degradation without modal ceremony (#37)",
+          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
+          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "spec_material_hash": "9b30fcabd6a4f4be8ffe7045615c48a314782a79dd86e2d2d9e74da9fc94c354"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Documented raw-prompt/hidden-reasoning scrubbing boundary and fail-closed repository authorization in answer_observation_inquiry (#37)",
+          "reviewed_code_fingerprint": "e8ea9c8c3b59deaa513f37bbfe022374cb3eb829a49ec1a959c4a27976e5405b",
+          "reviewed_diff_fingerprint": "5b6fed1eb0732523309c27921fdb2bb76859e9506673d38b6ba9196b3531d57c",
+          "spec_material_hash": "6e4d332fd6161ea611769593f4ce3f19e6b50bbaec7b56833a0a0932bc44b5b4"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Reconcile read-only observe.* RPC queries against Decapod and extend read-only projection acceptance (DecapodLabs/amnion#37)",
@@ -104,14 +143,27 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798142098Z"
+      "updated_at": "1798142925Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:23b8754690760d7f72a876ca07dab4fe261923c2c82668d726396368e905dc94",
-      "checks": [],
+      "artifact_hash": "sha256:1499b99c84a55b1e1f69f0a3874c3900ad44812cd5fe05736dfefa2b8e0e320d",
+      "checks": [
+        {
+          "name": "cargo-clippy",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-fmt",
+          "status": "passed"
+        },
+        {
+          "name": "cargo-test",
+          "status": "passed"
+        }
+      ],
       "current_phase": "intent",
       "custody": {
         "events": [
@@ -140,10 +192,17 @@
             "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MAMSMZ8AXRBJKMEV34HPNT7Y",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MAMSMZ3JP8S53KSCFCT7340W",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAMSMZ8AXRBJKMEV34HPNT7Y": {
@@ -198,6 +257,24 @@
                 ],
                 "sequence": 5,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:6",
+                "observations": [
+                  ".decapod/managed/specs/README.md",
+                  ".decapod/managed/specs/OPERATIONS.md"
+                ],
+                "proof_refs": [
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "cargo-test"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
+                "validation_findings": []
               }
             ]
           }
@@ -220,6 +297,8 @@
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
         ".decapod/managed/specs/SEMANTICS.md",
         ".decapod/managed/specs/VALIDATION.md",
