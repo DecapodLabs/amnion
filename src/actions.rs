@@ -2480,7 +2480,6 @@ impl ActionRouter for PincherActionRouter {
             repo.to_string_lossy().into_owned(),
             "--run-id".to_string(),
             run_id.to_string(),
-            "--json".to_string(),
         ];
         self.run_cli_correlated(&args, "cancel_run", None, &corr)
     }
@@ -2580,7 +2579,6 @@ impl ActionRouter for PincherActionRouter {
             args.push("--message".to_string());
             args.push(m.trim().to_string());
         }
-        args.push("--json".to_string());
         self.run_cli_correlated(&args, "resume_run", None, &corr)
     }
 

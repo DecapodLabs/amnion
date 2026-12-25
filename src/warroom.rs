@@ -795,8 +795,41 @@ impl RepoScorecardV1 {
         inquisition: Option<&InquisitionProjection>,
         observed_at: &str,
     ) -> Self {
+        let fallback_commit_sha = inquisition
+            .and_then(|i| i.commit_anchor.as_ref().map(|a| a.commit_sha.clone()))
+            .or_else(|| {
+                specs_rpc
+                    .ok_value()
+                    .and_then(|v| {
+                        v.pointer("/result/snapshot/worktree/head_commit")
+                            .or_else(|| v.pointer("/snapshot/worktree/head_commit"))
+                    })
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "unobserved".to_string());
+        let fallback_branch = inquisition
+            .and_then(|i| i.commit_anchor.as_ref().and_then(|a| a.branch.clone()))
+            .or_else(|| {
+                specs_rpc
+                    .ok_value()
+                    .and_then(|v| {
+                        v.pointer("/result/snapshot/worktree/branch")
+                            .or_else(|| v.pointer("/snapshot/worktree/branch"))
+                    })
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
         if let Some(val) = scorecard_rpc.ok_value()
-            && let Some(parsed) = parse_scorecard_rpc(repo_id, val, observed_at)
+            && let Some(parsed) = parse_scorecard_rpc(
+                repo_id,
+                val,
+                observed_at,
+                &fallback_commit_sha,
+                &fallback_branch,
+            )
         {
             return parsed;
         }
@@ -822,32 +855,8 @@ impl RepoScorecardV1 {
             RpcOpOutcome::Available(_) => InquisitionCapabilityState::Degraded,
         };
 
-        let commit_sha = inquisition
-            .and_then(|i| i.commit_anchor.as_ref().map(|a| a.commit_sha.clone()))
-            .or_else(|| {
-                specs_rpc
-                    .ok_value()
-                    .and_then(|v| {
-                        v.pointer("/result/snapshot/worktree/head_commit")
-                            .or_else(|| v.pointer("/snapshot/worktree/head_commit"))
-                    })
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "unobserved".to_string());
-        let branch = inquisition
-            .and_then(|i| i.commit_anchor.as_ref().and_then(|a| a.branch.clone()))
-            .or_else(|| {
-                specs_rpc
-                    .ok_value()
-                    .and_then(|v| {
-                        v.pointer("/result/snapshot/worktree/branch")
-                            .or_else(|| v.pointer("/snapshot/worktree/branch"))
-                    })
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "unknown".to_string());
+        let commit_sha = fallback_commit_sha;
+        let branch = fallback_branch;
 
         // 1. Governance coverage (from inquisition.coverage or observe.validation_plan)
         let gov_dim = if let Some(inq) = inquisition
@@ -1222,8 +1231,15 @@ impl RepoScorecardV1 {
     }
 }
 
-fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<RepoScorecardV1> {
+fn parse_scorecard_rpc(
+    repo_id: &str,
+    val: &Value,
+    observed_at: &str,
+    fallback_commit_sha: &str,
+    fallback_branch: &str,
+) -> Option<RepoScorecardV1> {
     let res = val.get("result").unwrap_or(val);
+    let is_rules_schema = res.get("dimensions").is_none() && res.get("rules").is_some();
     let dims_arr = res
         .get("dimensions")
         .or_else(|| res.get("rules"))
@@ -1238,11 +1254,13 @@ fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<
             .to_string();
         let label = item
             .get("label")
+            .or_else(|| item.get("title"))
             .and_then(Value::as_str)
             .unwrap_or(&id)
             .to_string();
         let verdict = match item
             .get("verdict")
+            .or_else(|| item.get("status"))
             .and_then(Value::as_str)
             .unwrap_or("unobserved")
             .to_ascii_lowercase()
@@ -1253,15 +1271,27 @@ fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<
             "stale" => DimensionVerdict::Stale,
             _ => DimensionVerdict::Unobserved,
         };
-        let observed_pass = item
-            .get("observed_pass")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let observed_total = item
-            .get("observed_total")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        let evidence_digests = item
+        let has_explicit_counts =
+            item.get("observed_pass").is_some() || item.get("observed_total").is_some();
+        let (observed_pass, observed_total) = if has_explicit_counts {
+            (
+                item.get("observed_pass")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                item.get("observed_total")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            )
+        } else if is_rules_schema {
+            match verdict {
+                DimensionVerdict::Pass => (1, 1),
+                DimensionVerdict::Fail | DimensionVerdict::Stale => (0, 1),
+                DimensionVerdict::Unobserved => (0, 0),
+            }
+        } else {
+            (0, 0)
+        };
+        let mut evidence_digests: Vec<String> = item
             .get("evidence_digests")
             .and_then(Value::as_array)
             .map(|a| {
@@ -1271,6 +1301,15 @@ fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<
                     .collect()
             })
             .unwrap_or_default();
+        if evidence_digests.is_empty()
+            && let Some(digest) = item
+                .get("evidence_digest")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        {
+            evidence_digests.push(digest.to_string());
+        }
         let remediation_hint = item
             .get("remediation_hint")
             .and_then(Value::as_str)
@@ -1303,12 +1342,12 @@ fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<
         commit_sha: res
             .get("commit_sha")
             .and_then(Value::as_str)
-            .unwrap_or("unobserved")
+            .unwrap_or(fallback_commit_sha)
             .to_string(),
         branch: res
             .get("branch")
             .and_then(Value::as_str)
-            .unwrap_or("unknown")
+            .unwrap_or(fallback_branch)
             .to_string(),
         source_capability: InquisitionCapabilityState::Available,
         tier: ScorecardTier::Unscored,
@@ -1322,6 +1361,34 @@ fn parse_scorecard_rpc(repo_id: &str, val: &Value, observed_at: &str) -> Option<
         grants_current_readiness: false,
     };
     card.recompute();
+    if is_rules_schema
+        && let Some(overall_tier) = res.get("overall_tier").and_then(Value::as_str)
+        && card.pass_dimension_count > 0
+    {
+        let parsed_tier = match overall_tier.trim().to_ascii_lowercase().as_str() {
+            "bronze" => ScorecardTier::Bronze,
+            "silver" => ScorecardTier::Silver,
+            "gold" => ScorecardTier::Gold,
+            "platinum"
+                if card.fail_dimension_count == 0
+                    && card.stale_dimension_count == 0
+                    && card.unobserved_dimension_count == 0 =>
+            {
+                ScorecardTier::Platinum
+            }
+            _ => ScorecardTier::Unscored,
+        };
+        if parsed_tier != ScorecardTier::Unscored {
+            card.tier = parsed_tier;
+            card.tier_ceiling_reason = format!(
+                "Decapod observe.scorecard overall_tier={overall_tier} (pass={} fail={} stale={} unobs={})",
+                card.pass_dimension_count,
+                card.fail_dimension_count,
+                card.stale_dimension_count,
+                card.unobserved_dimension_count
+            );
+        }
+    }
     Some(card)
 }
 

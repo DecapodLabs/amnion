@@ -2203,7 +2203,7 @@ impl SourceType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceFreshness {
     Fresh,
@@ -2215,6 +2215,59 @@ pub enum SourceFreshness {
     },
     #[default]
     Unknown,
+}
+
+impl<'de> Deserialize<'de> for SourceFreshness {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        match value {
+            Value::String(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+                "fresh" => Ok(Self::Fresh),
+                "unknown" => Ok(Self::Unknown),
+                // Pincher `pincher.host.v1` `HostFreshness` encodes these as unit strings.
+                "stale" => Ok(Self::Stale { age_seconds: 0 }),
+                "unavailable" => Ok(Self::Unavailable {
+                    reason: "source reported unavailable".to_string(),
+                }),
+                other => Err(serde::de::Error::unknown_variant(
+                    other,
+                    &["fresh", "stale", "unavailable", "unknown"],
+                )),
+            },
+            Value::Object(map) => {
+                if map.contains_key("fresh") {
+                    return Ok(Self::Fresh);
+                }
+                if map.contains_key("unknown") {
+                    return Ok(Self::Unknown);
+                }
+                if let Some(stale) = map.get("stale") {
+                    let age_seconds = stale
+                        .get("age_seconds")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    return Ok(Self::Stale { age_seconds });
+                }
+                if let Some(unavail) = map.get("unavailable") {
+                    let reason = unavail
+                        .get("reason")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| "source reported unavailable".to_string());
+                    return Ok(Self::Unavailable { reason });
+                }
+                Err(serde::de::Error::custom(
+                    "invalid SourceFreshness object; expected fresh, stale, unavailable, or unknown",
+                ))
+            }
+            _ => Err(serde::de::Error::custom(
+                "invalid SourceFreshness value; expected string or tagged object",
+            )),
+        }
+    }
 }
 
 impl SourceFreshness {
@@ -2280,6 +2333,8 @@ pub struct SourceEvent {
     pub workspace_branch: Option<String>,
     #[serde(default)]
     pub selection_context: Option<SelectionContext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_binding: Option<RunModelBinding>,
     #[serde(default)]
     pub payload: Value,
 }
@@ -2326,6 +2381,7 @@ impl SourceEvent {
             receipt_id: None,
             workspace_branch: None,
             selection_context: None,
+            inference_binding: None,
             payload: Value::Object(serde_json::Map::new()),
         }
     }
@@ -2647,6 +2703,79 @@ mod tests {
         assert_eq!(
             normalize_timestamp("1700000000Z").as_deref(),
             Some("2023-11-14T22:13:20Z")
+        );
+    }
+
+    #[test]
+    fn pincher_host_v1_unit_freshness_strings_and_top_level_inference_binding_deserialize() {
+        let stale_ev = r#"{
+            "schema_version": "pincher.host.v1",
+            "event_id": "evt_stale_1",
+            "sequence": 7,
+            "event_type": "run.state.changed",
+            "source_timestamp": "2026-12-24T23:53:26.452524Z",
+            "source_type": "pincher",
+            "freshness": "stale",
+            "intent_id": "int_1",
+            "run_id": "run_1",
+            "inference_binding": {
+                "provider": "nvidia",
+                "model": "mistralai/mistral-large-4-1t-a52b",
+                "egress_scope": "hosted",
+                "config_revision": "cfg_c8bf400e5c887aa1"
+            },
+            "payload": {"from": "active", "to": "stale"}
+        }"#;
+        let parsed_stale = SourceEvent::from_json(stale_ev).expect("pincher stale freshness");
+        assert_eq!(
+            parsed_stale.freshness,
+            SourceFreshness::Stale { age_seconds: 0 }
+        );
+        let binding = parsed_stale
+            .inference_binding
+            .expect("top-level inference_binding");
+        assert_eq!(binding.provider.as_deref(), Some("nvidia"));
+        assert_eq!(
+            binding.model.as_deref(),
+            Some("mistralai/mistral-large-4-1t-a52b")
+        );
+        assert_eq!(binding.egress_scope.as_deref(), Some("hosted"));
+        assert_eq!(
+            binding.config_revision.as_deref(),
+            Some("cfg_c8bf400e5c887aa1")
+        );
+
+        let unavail_ev = r#"{
+            "schema_version": "pincher.host.v1",
+            "event_id": "evt_unavail_1",
+            "sequence": 8,
+            "event_type": "source.unavailable",
+            "source_timestamp": "2026-12-24T23:53:27Z",
+            "source_type": "pincher",
+            "freshness": "unavailable",
+            "intent_id": "int_1",
+            "run_id": "run_1",
+            "payload": {"reason": "kernel unreachable"}
+        }"#;
+        let parsed_unavail =
+            SourceEvent::from_json(unavail_ev).expect("pincher unavailable freshness");
+        assert!(matches!(
+            parsed_unavail.freshness,
+            SourceFreshness::Unavailable { .. }
+        ));
+
+        // Existing Amnion tagged struct forms continue to round-trip identically.
+        let tagged: SourceFreshness =
+            serde_json::from_str(r#"{"stale":{"age_seconds":42}}"#).expect("tagged stale");
+        assert_eq!(tagged, SourceFreshness::Stale { age_seconds: 42 });
+        let tagged_unavail: SourceFreshness =
+            serde_json::from_str(r#"{"unavailable":{"reason":"offline"}}"#)
+                .expect("tagged unavailable");
+        assert_eq!(
+            tagged_unavail,
+            SourceFreshness::Unavailable {
+                reason: "offline".to_string()
+            }
         );
     }
 }
