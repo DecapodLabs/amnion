@@ -62,6 +62,11 @@
       "id": "chk-celestial-atelier-1",
       "summary": "Elevate Amnion TUI to Celestial Atelier aesthetic with calibrated Color::Rgb palette, rounded adaptive frames, monochrome/TERM=dumb fidelity, polished CLI copy, TestBackend proof tests, and living specs",
       "input_digest": "sha256:da30d77a860756f81addee498230d50a14d6ce7255a744425d904cc43ac51198"
+    },
+    {
+      "id": "chk-celestial-atelier-2",
+      "summary": "Bind canonical living-spec review dispositions for Celestial Atelier TUI elevation and CLI polish",
+      "input_digest": "sha256:696a76e0b62104d22d13235d3fd16a5ddf1bce48e2a51797eba8179f6aa6b2cc"
     }
   ],
   "intents": {
@@ -101,6 +106,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Updated ARCHITECTURE.md execution path and risk mitigations for ui::atelier truecolor styling, atelier_block rounded framing, should_use_monochrome/env_prefers_monochrome, and TestBackend coverage.",
+          "reviewed_code_fingerprint": "911f6fef05b4448d562c7117ed0352a616c80963cef3081e445960cd9b1c4320",
+          "reviewed_diff_fingerprint": "068c94eb988d50fd63b202ea017e9d59b67baba61b2d5626aa1855775986c64f",
+          "spec_material_hash": "ac17aaebb5ef1243a4f5a72bb7a1aa74defd954f78c692e0405c58d99e5ae40a"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Updated INTERFACES.md with public ui::atelier palette constants, should_use_monochrome/env_prefers_monochrome helpers, rounded adaptive layout, and polished human-centered CLI --help contract.",
+          "reviewed_code_fingerprint": "911f6fef05b4448d562c7117ed0352a616c80963cef3081e445960cd9b1c4320",
+          "reviewed_diff_fingerprint": "068c94eb988d50fd63b202ea017e9d59b67baba61b2d5626aa1855775986c64f",
+          "spec_material_hash": "6671ed35b6b011c360015365e52b22457a83db90eef7830161f9a9ac26ed4066"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Foreground runtime, installation, and operational procedures remain unchanged.",
+          "reviewed_code_fingerprint": "911f6fef05b4448d562c7117ed0352a616c80963cef3081e445960cd9b1c4320",
+          "reviewed_diff_fingerprint": "068c94eb988d50fd63b202ea017e9d59b67baba61b2d5626aa1855775986c64f",
+          "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Security boundaries, escape sanitization, unsafe_code=forbid, and zero-authority UI invariants remain strictly intact.",
+          "reviewed_code_fingerprint": "911f6fef05b4448d562c7117ed0352a616c80963cef3081e445960cd9b1c4320",
+          "reviewed_diff_fingerprint": "068c94eb988d50fd63b202ea017e9d59b67baba61b2d5626aa1855775986c64f",
+          "spec_material_hash": "e267c1f0e32a48ec855b8255d9ab230d6d9994bdaa4c09a61b0d5ece928af701"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Elevate Amnion TUI to Celestial Atelier aesthetic with calibrated truecolor palette, rounded architectural framing, polished CLI copy, and empirical TestBackend verification",
@@ -109,7 +148,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798227806Z"
+      "updated_at": "1798229634Z"
     },
     "trajectory": {
       "active_boundaries": [
