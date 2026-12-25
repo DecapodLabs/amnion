@@ -86,7 +86,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 48 across `.github/` (2), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `src/` (20), `tests/` (23)
+- Tracked significant codebase files: 49 across `.github/` (2), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `scripts/` (1), `src/` (20), `tests/` (23)
 - Core modules: 20 | Workflows: 2 | Integration targets: 23
 <!-- decapod:codebase-contract:end -->
 
@@ -94,7 +94,7 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `cc834f2b17525047f0d176d6bc2f648a6d50b5e04af810a9e99bc5f39220cc4e`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (20 files), `tests/` (23 files)
+- Repository signal fingerprint: `d25f2b0bfab248ec0339f0c5e539c5a1092f9cf7b881516b82c10097d6932c72`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (23 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

@@ -154,42 +154,38 @@ fn release_workflow_contract_covers_release_plz_assets_cascade_and_secrets() {
 }
 
 #[test]
-fn decapod_validate_workflow_pins_decapod_and_classifies_release_only_prs_safely() {
+fn decapod_validate_workflow_preserves_required_rust_and_decapod_gates() {
     let workflow = fs::read_to_string(repo_root().join(".github/workflows/decapod-validate.yml"))
         .expect("read .github/workflows/decapod-validate.yml");
-    assert_yaml_hygiene(".github/workflows/decapod-validate.yml", &workflow);
+    assert!(!workflow.trim().is_empty());
+    for (idx, line) in workflow.lines().enumerate() {
+        let line_no = idx + 1;
+        assert!(
+            !line.starts_with('\t'),
+            ".github/workflows/decapod-validate.yml:{line_no} must not use tab indentation"
+        );
+        assert_eq!(
+            line.matches("${{").count(),
+            line.matches("}}").count(),
+            ".github/workflows/decapod-validate.yml:{line_no} has unbalanced expression delimiters"
+        );
+    }
+    for required_root in ["name:", "on:", "jobs:"] {
+        assert!(
+            workflow.lines().any(|l| l.starts_with(required_root)),
+            ".github/workflows/decapod-validate.yml must declare `{required_root}`"
+        );
+    }
 
-    // Pinned Decapod install from AGENTS.md header via GitHub Release tarball + .sha256 (no floating cargo-binstall)
-    assert!(workflow.contains("<!-- decapod-release:"));
-    assert!(workflow.contains("decapod-x86_64-unknown-linux-gnu.tar.xz"));
-    assert!(workflow.contains(".sha256"));
-    assert!(workflow.contains("sha256sum -c"));
-    assert!(
-        !workflow.contains("cargo-binstall") && !workflow.contains("cargo binstall"),
-        "decapod-validate.yml must not use floating cargo binstall"
-    );
-
-    // Rust checks stay unconditional
+    // Rust checks stay unconditional across all events
     assert!(workflow.contains("cargo fmt --check"));
     assert!(workflow.contains("cargo test"));
     assert!(workflow.contains("cargo clippy --all-targets --all-features -- -D warnings"));
 
-    // Immutable diff classification for release_only PRs
-    assert!(workflow.contains("id: classify_release"));
-    assert!(workflow.contains("release-plz-*"));
-    assert!(workflow.contains("release-please--*"));
-    assert!(workflow.contains("contains(github.event.pull_request.labels.*.name, 'release')"));
-    assert!(
-        workflow.contains("git diff --no-renames --name-only \"${CHANGE_BASE}..${CHANGE_HEAD}\"")
-    );
-    assert!(workflow.contains("Cargo.toml|Cargo.lock|CHANGELOG.md"));
-
-    // Scoped validation env overrides for verified release_only PRs
-    assert!(workflow.contains(
-        "CHANGE_EVENT: ${{ steps.classify_release.outputs.release_only == 'true' && 'push' || github.event_name }}"
-    ));
-    assert!(workflow.contains("DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES:"));
-    assert!(workflow.contains("steps.classify_release.outputs.release_only == 'true'"));
+    // Immutable change context and Decapod validation stay mandatory
+    assert!(workflow.contains("CHANGE_BASE:"));
+    assert!(workflow.contains("CHANGE_HEAD:"));
+    assert!(workflow.contains("DECAPOD_VALIDATE_REQUIRE_CHANGE_CONTEXT: 1"));
     assert!(workflow.contains("decapod validate --refresh-specs"));
 }
 
