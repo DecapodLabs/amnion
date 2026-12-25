@@ -51,18 +51,19 @@ use std::time::{Duration, Instant};
 #[command(
     name = "amnion",
     version,
-    about = "A calm terminal projection client for governed agent work"
+    about = "Calm terminal interface for observing and steering Pincher-executed, Decapod-governed workstreams",
+    long_about = "Amnion is the human-facing terminal instrument for Decapod Labs.\n\nIt presents a quiet, projection-first view over Pincher-executed and Decapod-governed\nagentic workstreams—surfacing custody state, proofs, genuine human decisions, and\nprogressive detail without turning the terminal into a raw log stream."
 )]
 struct Cli {
     /// Repository path to inspect (defaults to current working directory)
     #[arg(long, global = true)]
     repo: Option<PathBuf>,
 
-    /// Path to a `decapod.federation.group.v1` manifest (JSON or TOML) for multi-repo Portfolio Inbox (#28)
+    /// Path to a federation group manifest (JSON or TOML) for the multi-repo Portfolio Inbox
     #[arg(long, global = true)]
     group: Option<PathBuf>,
 
-    /// Directory to scan read-only for local Decapod repositories (#28)
+    /// Directory to scan read-only for local Decapod-managed repositories
     #[arg(long, global = true)]
     scan: Option<PathBuf>,
 
@@ -86,11 +87,11 @@ struct Cli {
     #[arg(long, global = true)]
     fixture: bool,
 
-    /// Disable colors (also honored automatically when NO_COLOR is set)
+    /// Render in monochrome without ANSI or truecolor styling (also automatic when NO_COLOR is set or TERM=dumb)
     #[arg(long)]
     monochrome: bool,
 
-    /// Output JSON and exit
+    /// Emit structured JSON snapshot and exit
     #[arg(long, global = true)]
     json: bool,
 
@@ -111,28 +112,28 @@ enum Commands {
         #[arg(long)]
         degraded: bool,
     },
-    /// Ticket-manager-agnostic intent intake & verified status mirroring (decapod.intent.intake.v1)
+    /// Normalize external ticket signals, preview mappings, and mirror verified Decapod status
     Intake {
         #[command(subcommand)]
         action: IntakeCommand,
     },
-    /// Multi-repo group Portfolio Inbox, FleetDispute triage, handoffs & delivery approvals (#28)
+    /// Inspect the multi-repo Portfolio Inbox, disputes, handoffs, and scoped delivery approvals
     Fleet,
-    /// Interactive Agent-PR Review Workbench & Pre-Merge Simulation report (#29)
+    /// Open the Agent-PR Review Workbench and pre-merge counterfactual simulation report
     Review {
         /// Emphasize pre-merge counterfactual simulation preconditions in text output
         #[arg(long)]
         simulate: bool,
     },
-    /// Terminal Incident War-Room triage and closed-loop PostmortemHardeningPlan handoff (#30)
+    /// Triage active incidents in the War-Room and capture closed-loop postmortem hardening plans
     Warroom {
         /// Generate and emit a `decapod.postmortem.v1` hardening plan from the War-Room incident
         #[arg(long)]
         capture_postmortem: bool,
     },
-    /// Engineering Maturity Scorecard monitor (`decapod.scorecard.v1`) for repo or group (#30)
+    /// Inspect the Engineering Maturity Scorecard (`decapod.scorecard.v1`) for a repository or group
     Scorecard,
-    /// Opt-in pinned-cursor return-to-work evidence digest derived from canonical receipts (#49)
+    /// Render an opt-in pinned-cursor return-to-work evidence digest from canonical receipts
     Digest {
         /// Pinned observation cursor identifier
         #[arg(long)]
@@ -141,7 +142,7 @@ enum Commands {
         #[arg(long)]
         decisions_file: Option<PathBuf>,
     },
-    /// Retrieve durable outstanding human-only decisions surviving absent UI/session (#49)
+    /// List durable outstanding human-only decisions across offline or unattended sessions
     Decisions {
         /// Optional path to a durable asynchronous human decisions JSON snapshot
         #[arg(long)]
@@ -193,7 +194,7 @@ enum TodoCommand {
         #[arg(long)]
         status: Option<String>,
     },
-    /// Author an evidence-anchored Decapod todo from an SDLC or compliance signal (#27)
+    /// Author an evidence-anchored Decapod todo from an SDLC or compliance signal
     FromSdlc {
         /// Signal kind (ci_run, iac_stack, runtime_service, telemetry_signal, supply_chain_finding, compliance_gap)
         #[arg(long)]
@@ -243,7 +244,7 @@ enum TodoCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Generate closed-loop remediation todo, regression claim, and living-spec drafts from an accepted `decapod.postmortem.v1` JSON file (#27)
+    /// Generate closed-loop remediation todo, regression claim, and living-spec drafts from an accepted `decapod.postmortem.v1` bundle
     FromPostmortem {
         /// Path to an accepted `decapod.postmortem.v1` JSON bundle
         #[arg(long)]
@@ -257,7 +258,7 @@ enum TodoCommand {
 
 #[derive(Debug, Subcommand)]
 enum IntakeCommand {
-    /// Preview a versioned candidate mapping from an external issue or CI event without creating work or mutating external systems (#34)
+    /// Preview a versioned candidate mapping from an external issue or CI event without creating work or mutating external systems
     Preview {
         /// External source or ticket provider (github_issues, github_actions, jira, linear, gitlab_issues, shortcut, ci_webhook, manual)
         #[arg(long)]
@@ -575,7 +576,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return run_json_snapshot(&cli, &repo);
     }
 
-    let monochrome = cli.monochrome || std::env::var_os("NO_COLOR").is_some();
+    let monochrome = cli.monochrome || ui::env_prefers_monochrome();
 
     let (mut app, mut live_runtime, router): (App, Option<LiveRuntime>, Box<dyn ActionRouter>) =
         if cli.fixture {

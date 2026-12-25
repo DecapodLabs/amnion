@@ -360,7 +360,7 @@ impl App {
             detail_open: false,
             active_tab: DetailTab::Summary,
             verbosity: Verbosity::Quiet,
-            monochrome: std::env::var_os("NO_COLOR").is_some(),
+            monochrome: crate::ui::env_prefers_monochrome(),
             input_mode: InputMode::Normal,
             action_receipts: Vec::new(),
             ack_ledger: ReceiptAckLedger::default(),

@@ -1,19 +1,70 @@
 use crate::actions::{ActionOperation, PendingAckLifecycle, ReceiptState};
 use crate::app::{App, DetailTab, InputMode, Verbosity};
 use crate::decapod_todo::ALLOWED_TODO_PRIORITIES;
-use crate::events::RequestMode;
+use crate::events::{RequestMode, SourceFreshness};
 use crate::fleet::DeliveryApprovalAlternative;
 use crate::projection::{
     Attention, AttentionCategory, AuthoritativeProofState, DeliveryLinkState,
     InquisitionCapabilityState, InquisitionProjection, IntentProjection, OperationalState,
 };
-use crate::warroom::DimensionVerdict;
+use crate::warroom::{DimensionVerdict, IncidentSeverity};
 use crate::workbench::PreconditionVerdict;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, List, ListItem, ListState, Padding, Paragraph, Wrap,
+};
+
+/// Calibrated Celestial Atelier truecolor palette shared across Decapod Labs
+/// human interfaces (`decapodlabs.ai`, Darkmatter, and Amnion).
+pub mod atelier {
+    use ratatui::style::Color;
+
+    /// Warm Ivory — primary ink, wordmark, and section headings.
+    pub const WARM_IVORY: Color = Color::Rgb(244, 241, 234);
+    /// Champagne Silver — secondary labels, metadata, and inactive chrome.
+    pub const CHAMPAGNE_SILVER: Color = Color::Rgb(166, 174, 188);
+    /// Muted Slate — unfocused architectural borders and hairline separators.
+    pub const MUTED_SLATE: Color = Color::Rgb(74, 82, 96);
+    /// Focus Slate — focused workspace pane and modal frames.
+    pub const FOCUS_SLATE: Color = Color::Rgb(126, 140, 162);
+    /// Obsidian Surface — restrained selection tint and active tab / modal backdrop.
+    pub const OBSIDIAN_SURFACE: Color = Color::Rgb(26, 31, 42);
+    /// Decapod Vermilion — signature brand diamond and active decision/alert marker.
+    pub const DECAPOD_VERMILION: Color = Color::Rgb(224, 74, 43);
+    /// Celestial Mist — active tab/focus, keycaps, and autonomous observation/repair.
+    pub const CELESTIAL_MIST: Color = Color::Rgb(110, 193, 232);
+    /// Botanical Jade — verified current proof, calm status, and read-only posture.
+    pub const BOTANICAL_JADE: Color = Color::Rgb(86, 204, 146);
+    /// Warm Amber — attention, external prerequisites, and pending human decisions.
+    pub const WARM_AMBER: Color = Color::Rgb(236, 182, 86);
+    /// Soft Rose Crimson — denied, failed, rejected, or blocked conditions.
+    pub const SOFT_ROSE_CRIMSON: Color = Color::Rgb(235, 102, 118);
+    /// Soft Amethyst — historical or stale evidence and unavailable authority.
+    pub const SOFT_AMETHYST: Color = Color::Rgb(176, 148, 240);
+}
+
+/// Pure predicate deciding whether monochrome rendering should be active given
+/// the explicit CLI flag, `NO_COLOR` presence, and optional `TERM` value.
+pub fn should_use_monochrome(
+    cli_monochrome: bool,
+    no_color_present: bool,
+    term: Option<&str>,
+) -> bool {
+    cli_monochrome
+        || no_color_present
+        || term.is_some_and(|value| value.trim().eq_ignore_ascii_case("dumb"))
+}
+
+/// Returns `true` when host terminal signals prefer monochrome output
+/// (`NO_COLOR` set or `TERM=dumb`).
+pub fn env_prefers_monochrome() -> bool {
+    let no_color = std::env::var_os("NO_COLOR").is_some();
+    let term = std::env::var("TERM").ok();
+    should_use_monochrome(false, no_color, term.as_deref())
+}
 
 struct Palette {
     monochrome: bool,
@@ -24,13 +75,81 @@ impl Palette {
         Self { monochrome }
     }
 
+    fn brand_mark(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::DECAPOD_VERMILION)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
     fn brand(&self) -> Style {
         if self.monochrome {
             Style::default().add_modifier(Modifier::BOLD | Modifier::REVERSED)
         } else {
             Style::default()
-                .fg(Color::Cyan)
+                .fg(atelier::WARM_IVORY)
                 .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn ink(&self) -> Style {
+        if self.monochrome {
+            Style::default()
+        } else {
+            Style::default().fg(atelier::WARM_IVORY)
+        }
+    }
+
+    fn heading(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::WARM_IVORY)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn label(&self) -> Style {
+        if self.monochrome {
+            Style::default()
+        } else {
+            Style::default().fg(atelier::CHAMPAGNE_SILVER)
+        }
+    }
+
+    fn hairline(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::DIM)
+        } else {
+            Style::default().fg(atelier::MUTED_SLATE)
+        }
+    }
+
+    fn border_unfocused(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::DIM)
+        } else {
+            Style::default().fg(atelier::MUTED_SLATE)
+        }
+    }
+
+    fn border_focused(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(atelier::FOCUS_SLATE)
+        }
+    }
+
+    fn border_amber(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(atelier::WARM_AMBER)
         }
     }
 
@@ -38,7 +157,9 @@ impl Palette {
         if self.monochrome {
             Style::default().add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         } else {
-            Style::default().fg(Color::Cyan)
+            Style::default()
+                .fg(atelier::CELESTIAL_MIST)
+                .add_modifier(Modifier::BOLD)
         }
     }
 
@@ -46,7 +167,103 @@ impl Palette {
         if self.monochrome {
             Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         } else {
-            Style::default().fg(Color::Black).bg(Color::Cyan)
+            Style::default()
+                .fg(atelier::WARM_IVORY)
+                .bg(atelier::OBSIDIAN_SURFACE)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn selected_bg(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+                .fg(atelier::WARM_IVORY)
+                .bg(atelier::OBSIDIAN_SURFACE)
+        }
+    }
+
+    fn selected_secondary(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+                .fg(atelier::CHAMPAGNE_SILVER)
+                .bg(atelier::OBSIDIAN_SURFACE)
+        }
+    }
+
+    fn selected_rail(&self, requires_attention: bool) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        }
+        let color = if requires_attention {
+            atelier::DECAPOD_VERMILION
+        } else {
+            atelier::CELESTIAL_MIST
+        };
+        Style::default()
+            .fg(color)
+            .bg(atelier::OBSIDIAN_SURFACE)
+            .add_modifier(Modifier::BOLD)
+    }
+
+    fn selected_status(&self, attention: &Attention) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+        } else {
+            self.status(attention).bg(atelier::OBSIDIAN_SURFACE)
+        }
+    }
+
+    fn modal_surface(&self) -> Style {
+        if self.monochrome {
+            Style::default()
+        } else {
+            Style::default()
+                .fg(atelier::WARM_IVORY)
+                .bg(atelier::OBSIDIAN_SURFACE)
+        }
+    }
+
+    fn calm(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::BOTANICAL_JADE)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn vermilion(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::DECAPOD_VERMILION)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn crimson(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::SOFT_ROSE_CRIMSON)
+                .add_modifier(Modifier::BOLD)
+        }
+    }
+
+    fn amethyst(&self) -> Style {
+        if self.monochrome {
+            Style::default().add_modifier(Modifier::BOLD)
+        } else {
+            Style::default()
+                .fg(atelier::SOFT_AMETHYST)
+                .add_modifier(Modifier::BOLD)
         }
     }
 
@@ -54,8 +271,28 @@ impl Palette {
         if self.monochrome {
             Style::default().add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::Yellow)
+            Style::default()
+                .fg(atelier::WARM_AMBER)
+                .add_modifier(Modifier::BOLD)
         }
+    }
+
+    fn freshness(&self, freshness: &SourceFreshness) -> Style {
+        if self.monochrome {
+            return match freshness {
+                SourceFreshness::Fresh | SourceFreshness::Unknown => Style::default(),
+                SourceFreshness::Stale { .. } | SourceFreshness::Unavailable { .. } => {
+                    Style::default().add_modifier(Modifier::BOLD)
+                }
+            };
+        }
+        let color = match freshness {
+            SourceFreshness::Fresh => atelier::BOTANICAL_JADE,
+            SourceFreshness::Stale { .. } => atelier::SOFT_AMETHYST,
+            SourceFreshness::Unavailable { .. } => atelier::SOFT_ROSE_CRIMSON,
+            SourceFreshness::Unknown => atelier::CHAMPAGNE_SILVER,
+        };
+        Style::default().fg(color)
     }
 
     fn status(&self, attention: &Attention) -> Style {
@@ -63,19 +300,19 @@ impl Palette {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let color = match attention {
-            Attention::None => Color::Green,
+            Attention::None => atelier::BOTANICAL_JADE,
             Attention::ExternalBlocker
             | Attention::EvidenceRequired
             | Attention::HandoffDecision
-            | Attention::Interrupted => Color::Yellow,
-            Attention::StaleSource | Attention::AuthorityUnavailable => Color::Magenta,
+            | Attention::Interrupted => atelier::WARM_AMBER,
+            Attention::StaleSource | Attention::AuthorityUnavailable => atelier::SOFT_AMETHYST,
             Attention::DeniedOrInvalidOperation
             | Attention::Blocked
             | Attention::ValidationFailure
             | Attention::ProofFailure
             | Attention::SourceConflict
             | Attention::CustodyMissing
-            | Attention::UnsupportedSource => Color::Red,
+            | Attention::UnsupportedSource => atelier::SOFT_ROSE_CRIMSON,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
@@ -85,13 +322,13 @@ impl Palette {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let color = match state {
-            ReceiptState::Acknowledged => Color::Green,
-            ReceiptState::Requested => Color::Yellow,
+            ReceiptState::Acknowledged => atelier::BOTANICAL_JADE,
+            ReceiptState::Requested => atelier::WARM_AMBER,
             ReceiptState::Rejected | ReceiptState::TimedOut | ReceiptState::Unavailable => {
-                Color::Red
+                atelier::SOFT_ROSE_CRIMSON
             }
         };
-        Style::default().fg(color)
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
 
     fn active_tab(&self) -> Style {
@@ -99,9 +336,9 @@ impl Palette {
             Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         } else {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
-                .add_modifier(Modifier::BOLD)
+                .fg(atelier::CELESTIAL_MIST)
+                .bg(atelier::OBSIDIAN_SURFACE)
+                .add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
         }
     }
 
@@ -109,7 +346,7 @@ impl Palette {
         if self.monochrome {
             Style::default().add_modifier(Modifier::DIM)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(atelier::CHAMPAGNE_SILVER)
         }
     }
 
@@ -124,10 +361,10 @@ impl Palette {
         }
         match mode {
             RequestMode::ReadOnly => Style::default()
-                .fg(Color::Green)
+                .fg(atelier::BOTANICAL_JADE)
                 .add_modifier(Modifier::BOLD),
             RequestMode::GovernedChange => Style::default()
-                .fg(Color::Yellow)
+                .fg(atelier::WARM_AMBER)
                 .add_modifier(Modifier::BOLD),
         }
     }
@@ -137,11 +374,11 @@ impl Palette {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let color = match state {
-            AuthoritativeProofState::VerifiedCurrent => Color::Green,
-            AuthoritativeProofState::Historical => Color::Magenta,
-            AuthoritativeProofState::ClaimedUnverified => Color::Yellow,
-            AuthoritativeProofState::Blocked => Color::Red,
-            AuthoritativeProofState::Incomplete => Color::DarkGray,
+            AuthoritativeProofState::VerifiedCurrent => atelier::BOTANICAL_JADE,
+            AuthoritativeProofState::Historical => atelier::SOFT_AMETHYST,
+            AuthoritativeProofState::ClaimedUnverified => atelier::WARM_AMBER,
+            AuthoritativeProofState::Blocked => atelier::SOFT_ROSE_CRIMSON,
+            AuthoritativeProofState::Incomplete => atelier::CHAMPAGNE_SILVER,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
@@ -151,13 +388,13 @@ impl Palette {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let color = match category {
-            AttentionCategory::ExternalBlocker => Color::Yellow,
-            AttentionCategory::DeniedOrInvalidOperation => Color::Red,
-            AttentionCategory::AutonomousRepair => Color::Cyan,
-            AttentionCategory::AuthoritativePendingProof => Color::Blue,
-            AttentionCategory::StaleEvidence => Color::Magenta,
-            AttentionCategory::UnavailableSource => Color::Red,
-            AttentionCategory::Advisory => Color::DarkGray,
+            AttentionCategory::ExternalBlocker => atelier::WARM_AMBER,
+            AttentionCategory::DeniedOrInvalidOperation => atelier::SOFT_ROSE_CRIMSON,
+            AttentionCategory::AutonomousRepair => atelier::CELESTIAL_MIST,
+            AttentionCategory::AuthoritativePendingProof => atelier::WARM_IVORY,
+            AttentionCategory::StaleEvidence => atelier::SOFT_AMETHYST,
+            AttentionCategory::UnavailableSource => atelier::SOFT_ROSE_CRIMSON,
+            AttentionCategory::Advisory => atelier::CHAMPAGNE_SILVER,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
@@ -168,17 +405,117 @@ impl Palette {
         }
         let color = match state {
             OperationalState::VerifiedDelivery | OperationalState::ReadOnlyCompleted => {
-                Color::Green
+                atelier::BOTANICAL_JADE
             }
-            OperationalState::AutonomousRepair | OperationalState::Observing => Color::Cyan,
-            OperationalState::AuthoritativePendingProof => Color::Blue,
+            OperationalState::AutonomousRepair | OperationalState::Observing => {
+                atelier::CELESTIAL_MIST
+            }
+            OperationalState::AuthoritativePendingProof => atelier::WARM_IVORY,
             OperationalState::ExternalBlocker | OperationalState::PausedOrCancelled => {
-                Color::Yellow
+                atelier::WARM_AMBER
             }
-            OperationalState::DeniedOrInvalidOperation => Color::Red,
+            OperationalState::DeniedOrInvalidOperation => atelier::SOFT_ROSE_CRIMSON,
         };
         Style::default().fg(color).add_modifier(Modifier::BOLD)
     }
+
+    fn delivery_link(&self, state: DeliveryLinkState) -> Style {
+        if self.monochrome {
+            return match state {
+                DeliveryLinkState::Broken => Style::default().add_modifier(Modifier::BOLD),
+                _ => Style::default(),
+            };
+        }
+        match state {
+            DeliveryLinkState::Verified => Style::default().fg(atelier::BOTANICAL_JADE),
+            DeliveryLinkState::DegradedStale => Style::default().fg(atelier::SOFT_AMETHYST),
+            DeliveryLinkState::Broken => Style::default()
+                .fg(atelier::SOFT_ROSE_CRIMSON)
+                .add_modifier(Modifier::BOLD),
+            DeliveryLinkState::Unobserved => Style::default().fg(atelier::CHAMPAGNE_SILVER),
+            DeliveryLinkState::Unavailable => Style::default().fg(atelier::WARM_AMBER),
+        }
+    }
+
+    fn precondition(&self, verdict: PreconditionVerdict) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match verdict {
+            PreconditionVerdict::Pass => atelier::BOTANICAL_JADE,
+            PreconditionVerdict::Warning => atelier::WARM_AMBER,
+            PreconditionVerdict::Fail => atelier::SOFT_ROSE_CRIMSON,
+            PreconditionVerdict::Unobserved | PreconditionVerdict::Unavailable => {
+                atelier::CHAMPAGNE_SILVER
+            }
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    fn dimension(&self, verdict: DimensionVerdict) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match verdict {
+            DimensionVerdict::Pass => atelier::BOTANICAL_JADE,
+            DimensionVerdict::Fail => atelier::SOFT_ROSE_CRIMSON,
+            DimensionVerdict::Stale => atelier::SOFT_AMETHYST,
+            DimensionVerdict::Unobserved => atelier::CHAMPAGNE_SILVER,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+
+    fn severity(&self, severity: IncidentSeverity) -> Style {
+        if self.monochrome {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let color = match severity {
+            IncidentSeverity::Sev1 => atelier::DECAPOD_VERMILION,
+            IncidentSeverity::Sev2 => atelier::SOFT_ROSE_CRIMSON,
+            IncidentSeverity::Sev3 => atelier::WARM_AMBER,
+            IncidentSeverity::Unclassified => atelier::CHAMPAGNE_SILVER,
+        };
+        Style::default().fg(color).add_modifier(Modifier::BOLD)
+    }
+}
+
+fn atelier_block<'a>(
+    title: impl Into<Line<'a>>,
+    palette: &Palette,
+    focused: bool,
+    padded: bool,
+) -> Block<'a> {
+    let mut block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(if focused {
+            palette.border_focused()
+        } else {
+            palette.border_unfocused()
+        });
+    if padded {
+        block = block.padding(Padding::horizontal(1));
+    }
+    block
+}
+
+fn kv_line(label: &str, value: String, palette: &Palette) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(label.to_string(), palette.label()),
+        Span::styled(value, palette.ink()),
+    ])
+}
+
+fn footer_pair(key: &str, desc: &str, palette: &Palette) -> Vec<Span<'static>> {
+    vec![
+        Span::styled(key.to_string(), palette.key()),
+        Span::styled(format!(" {desc}"), palette.label()),
+    ]
+}
+
+fn footer_sep(palette: &Palette) -> Span<'static> {
+    Span::styled(" · ", palette.hairline())
 }
 
 pub fn draw(frame: &mut Frame<'_>, app: &App) {
@@ -190,6 +527,8 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
     let palette = Palette::new(app.monochrome);
     let compact_height = area.height < 16;
+    let compact_width = area.width < 76;
+    let padded = !compact_width && !compact_height;
     let header_height = if compact_height { 1 } else { 2 };
     let footer_height = if compact_height { 1 } else { 2 };
 
@@ -204,21 +543,21 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
     draw_header(frame, app, &palette, outer[0], compact_height);
 
-    if area.width < 76 {
+    if compact_width {
         let list_rows = if area.height < 18 { 4 } else { 6 };
         let stacked = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(list_rows), Constraint::Min(4)])
             .split(outer[1]);
-        draw_intent_list(frame, app, &palette, stacked[0], true);
-        draw_detail(frame, app, &palette, stacked[1]);
+        draw_intent_list(frame, app, &palette, stacked[0], true, padded);
+        draw_detail(frame, app, &palette, stacked[1], padded);
     } else {
         let body = Layout::default()
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(34), Constraint::Min(40)])
             .split(outer[1]);
-        draw_intent_list(frame, app, &palette, body[0], false);
-        draw_detail(frame, app, &palette, body[1]);
+        draw_intent_list(frame, app, &palette, body[0], false, padded);
+        draw_detail(frame, app, &palette, body[1], padded);
     }
 
     draw_footer(frame, app, &palette, outer[2], compact_height);
@@ -232,61 +571,103 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
     let ext_count = app.inbox.external_blocker_count;
     let denied_count = app.inbox.denied_operation_count;
     let repair_count = app.inbox.autonomous_repair_count;
-    let attention_summary = if ext_count > 0 || denied_count > 0 {
-        format!(" !{ext_count} ext !{denied_count} denied")
-    } else if repair_count > 0 {
-        format!(" ~{repair_count} repair")
-    } else {
-        " calm".to_string()
-    };
-    let chip = app
+    let raw_chip = app
         .selection_context
         .as_ref()
         .map(|ctx| sanitize(&ctx.chip_label()))
         .unwrap_or_else(|| "[CTX:none]".to_string());
-
-    let line = if area.width < 60 {
-        Line::from(vec![
-            Span::styled(" AMNION ", palette.brand()),
-            Span::raw(" "),
-            Span::styled(
-                app.request_mode.text_badge(),
-                palette.mode(app.request_mode),
-            ),
-            Span::raw(format!(" {}{}", app.verbosity.label(), attention_summary)),
-        ])
-    } else if area.width < 100 {
-        Line::from(vec![
-            Span::styled(" AMNION ", palette.brand()),
-            Span::raw(" "),
-            Span::styled(
-                app.request_mode.text_badge(),
-                palette.mode(app.request_mode),
-            ),
-            Span::raw(format!(" {chip} |{attention_summary}")),
-        ])
+    let chip = if area.width < 132 {
+        truncate_chip(&raw_chip, 28)
     } else {
-        Line::from(vec![
-            Span::styled(" AMNION ", palette.brand()),
-            Span::raw(" "),
-            Span::styled(
-                app.request_mode.text_badge(),
-                palette.mode(app.request_mode),
-            ),
-            Span::raw(format!(
-                " {chip} | {} | P:{} D:{} |{}",
-                sanitize(&app.source_label),
-                sanitize(&app.pincher_freshness.label()),
-                sanitize(&app.decapod_freshness.label()),
-                attention_summary,
-            )),
-        ])
+        raw_chip
     };
 
+    let mut attention_spans: Vec<Span<'static>> = Vec::new();
+    if ext_count > 0 || denied_count > 0 {
+        if ext_count > 0 {
+            attention_spans.push(Span::styled(
+                format!("!{ext_count} ext"),
+                palette.attention(),
+            ));
+        }
+        if ext_count > 0 && denied_count > 0 {
+            attention_spans.push(Span::raw(" "));
+        }
+        if denied_count > 0 {
+            attention_spans.push(Span::styled(
+                format!("!{denied_count} denied"),
+                palette.vermilion(),
+            ));
+        }
+    } else if repair_count > 0 {
+        attention_spans.push(Span::styled(
+            format!("~{repair_count} repair"),
+            palette.key(),
+        ));
+    } else {
+        attention_spans.push(Span::styled("calm", palette.calm()));
+    }
+
+    let mut spans = vec![
+        Span::styled(" ◆ ", palette.brand_mark()),
+        Span::styled("AMNION", palette.brand()),
+        Span::raw(" "),
+    ];
+
+    if area.width < 60 {
+        spans.push(Span::styled(
+            app.request_mode.text_badge(),
+            palette.mode(app.request_mode),
+        ));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.push(Span::styled(app.verbosity.label(), palette.label()));
+        spans.push(Span::raw(" "));
+        spans.extend(attention_spans);
+    } else if area.width < 100 {
+        spans.push(Span::styled("· ", palette.hairline()));
+        spans.push(Span::styled(
+            app.request_mode.text_badge(),
+            palette.mode(app.request_mode),
+        ));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.push(Span::styled(chip, palette.label()));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.extend(attention_spans);
+    } else {
+        spans.push(Span::styled("· ", palette.hairline()));
+        spans.push(Span::styled(
+            app.request_mode.text_badge(),
+            palette.mode(app.request_mode),
+        ));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.push(Span::styled(chip, palette.label()));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.push(Span::styled(sanitize(&app.source_label), palette.label()));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.push(Span::styled("P:", palette.hairline()));
+        spans.push(Span::styled(
+            sanitize(&app.pincher_freshness.label()),
+            palette.freshness(&app.pincher_freshness),
+        ));
+        spans.push(Span::raw(" "));
+        spans.push(Span::styled("D:", palette.hairline()));
+        spans.push(Span::styled(
+            sanitize(&app.decapod_freshness.label()),
+            palette.freshness(&app.decapod_freshness),
+        ));
+        spans.push(Span::styled(" · ", palette.hairline()));
+        spans.extend(attention_spans);
+    }
+
+    let line = Line::from(spans);
     let widget = if compact {
         Paragraph::new(line)
     } else {
-        Paragraph::new(line).block(Block::default().borders(Borders::BOTTOM))
+        Paragraph::new(line).block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(palette.hairline()),
+        )
     };
     frame.render_widget(widget, area);
 }
@@ -294,55 +675,64 @@ fn draw_header(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, 
 fn draw_footer(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, compact: bool) {
     let line = if let Some(notice) = &app.status_notice {
         Line::from(vec![
+            Span::styled(" ◆ ", palette.key()),
             Span::styled("status: ", palette.key()),
-            Span::raw(sanitize(notice)),
+            Span::styled(sanitize(notice), palette.ink()),
         ])
-    } else if area.width < 82 {
-        Line::from(vec![
-            Span::styled("j/k", palette.key()),
-            Span::raw(" nav "),
-            Span::styled("1-0/i/I/W", palette.key()),
-            Span::raw(" tab "),
-            Span::styled("m", palette.key()),
-            Span::raw(" mode "),
-            Span::styled("r", palette.key()),
-            Span::raw(" reply "),
-            Span::styled("c/p/u", palette.key()),
-            Span::raw(" run "),
-            Span::styled("h/H", palette.key()),
-            Span::raw(" handoff "),
-            Span::styled("q", palette.key()),
-            Span::raw(" quit"),
-        ])
+    } else if area.width < 92 {
+        let mut spans = vec![Span::raw(" ")];
+        let pairs = [
+            ("j/k", "nav"),
+            ("1-0/i/I/W", "tabs"),
+            ("m", "mode"),
+            ("r", "reply"),
+            ("c/p/u", "run"),
+            ("h/H", "handoff"),
+            ("q", "quit"),
+        ];
+        for (idx, (k, d)) in pairs.iter().enumerate() {
+            if idx > 0 {
+                spans.push(footer_sep(palette));
+            }
+            spans.extend(footer_pair(k, d, palette));
+        }
+        Line::from(spans)
     } else {
-        Line::from(vec![
-            Span::styled("j/k", palette.key()),
-            Span::raw(" nav  "),
-            Span::styled("1-0/i/I/W/!/S", palette.key()),
-            Span::raw(" tabs  "),
-            Span::styled("e/n", palette.key()),
-            Span::raw(" ask/new  "),
-            Span::styled("t/w", palette.key()),
-            Span::raw(" todo  "),
-            Span::styled("m", palette.key()),
-            Span::raw(" mode  "),
-            Span::styled("r", palette.key()),
-            Span::raw(" reply  "),
-            Span::styled("c/p/u", palette.key()),
-            Span::raw(" cancel/pause/resume  "),
-            Span::styled("h/H", palette.key()),
-            Span::raw(" handoff  "),
-            Span::styled("v", palette.key()),
-            Span::raw(" verb  "),
-            Span::styled("q", palette.key()),
-            Span::raw(" quit"),
-        ])
+        let mut spans = vec![Span::raw(" ")];
+        let run_label = if area.width >= 134 {
+            "cancel/pause/resume"
+        } else {
+            "run"
+        };
+        let pairs = [
+            ("j/k", "nav"),
+            ("1-0/i/I/W/!/S", "tabs"),
+            ("e/n", "ask/new"),
+            ("t/w", "todo"),
+            ("m", "mode"),
+            ("r", "reply"),
+            ("c/p/u", run_label),
+            ("h/H", "handoff"),
+            ("v", "verb"),
+            ("q", "quit"),
+        ];
+        for (idx, (k, d)) in pairs.iter().enumerate() {
+            if idx > 0 {
+                spans.push(footer_sep(palette));
+            }
+            spans.extend(footer_pair(k, d, palette));
+        }
+        Line::from(spans)
     };
 
     let widget = if compact {
         Paragraph::new(line)
     } else {
-        Paragraph::new(line).block(Block::default().borders(Borders::TOP))
+        Paragraph::new(line).block(
+            Block::default()
+                .borders(Borders::TOP)
+                .border_style(palette.hairline()),
+        )
     };
     frame.render_widget(widget, area);
 }
@@ -353,40 +743,81 @@ fn draw_intent_list(
     palette: &Palette,
     area: Rect,
     compact: bool,
+    padded: bool,
 ) {
     let items = app
         .projections()
         .iter()
         .enumerate()
         .map(|(index, projection)| {
-            let marker = if projection.attention.requires_attention() {
-                "!"
+            let is_selected = index == app.selected_index();
+            let needs_attn = projection.attention.requires_attention();
+            let name = sanitize(projection.title.as_deref().unwrap_or(&projection.intent_id));
+
+            if is_selected {
+                let rail = palette.selected_rail(needs_attn);
+                if compact {
+                    let line = Line::from(vec![
+                        Span::styled("▌ ", rail),
+                        Span::styled(
+                            projection.status.text_badge(),
+                            palette.selected_status(&projection.attention),
+                        ),
+                        Span::styled(format!(" {name}"), palette.selected()),
+                    ]);
+                    ListItem::new(line).style(palette.selected_bg())
+                } else {
+                    let line1 = Line::from(vec![
+                        Span::styled("▌ ", rail),
+                        Span::styled(name, palette.selected()),
+                    ]);
+                    let line2 = Line::from(vec![
+                        Span::styled("▌ ", rail),
+                        Span::styled(
+                            projection.status.text_badge(),
+                            palette.selected_status(&projection.attention),
+                        ),
+                        Span::styled(
+                            format!(" {}", projection.status.label()),
+                            palette.selected_secondary(),
+                        ),
+                    ]);
+                    ListItem::new(Text::from(vec![line1, line2])).style(palette.selected_bg())
+                }
             } else {
-                "·"
-            };
-            let name = projection.title.as_deref().unwrap_or(&projection.intent_id);
-            let text = if compact {
-                format!(
-                    "{marker} {} {}",
-                    projection.status.text_badge(),
-                    sanitize(name)
-                )
-            } else {
-                format!(
-                    "{marker} {}\n  {} {}",
-                    sanitize(name),
-                    projection.status.text_badge(),
-                    projection.status.label()
-                )
-            };
-            let style = if index == app.selected_index() {
-                palette.selected()
-            } else if projection.attention.requires_attention() {
-                palette.attention()
-            } else {
-                Style::default()
-            };
-            ListItem::new(text).style(style)
+                let marker = if needs_attn {
+                    Span::styled("◆ ", palette.attention())
+                } else {
+                    Span::styled("· ", palette.hairline())
+                };
+                let title_style = if needs_attn {
+                    palette.attention()
+                } else {
+                    palette.ink()
+                };
+                if compact {
+                    let line = Line::from(vec![
+                        marker,
+                        Span::styled(
+                            projection.status.text_badge(),
+                            palette.status(&projection.attention),
+                        ),
+                        Span::styled(format!(" {name}"), title_style),
+                    ]);
+                    ListItem::new(line)
+                } else {
+                    let line1 = Line::from(vec![marker, Span::styled(name, title_style)]);
+                    let line2 = Line::from(vec![
+                        Span::raw("  "),
+                        Span::styled(
+                            projection.status.text_badge(),
+                            palette.status(&projection.attention),
+                        ),
+                        Span::styled(format!(" {}", projection.status.label()), palette.label()),
+                    ]);
+                    ListItem::new(Text::from(vec![line1, line2]))
+                }
+            }
         })
         .collect::<Vec<_>>();
 
@@ -395,12 +826,15 @@ fn draw_intent_list(
         list_state.select(Some(app.selected_index()));
     }
 
-    let title = format!(" Intents ({}) ", app.projections().len());
-    let list = List::new(items).block(Block::default().title(title).borders(Borders::ALL));
+    let title = Line::from(vec![
+        Span::styled(" Intents ", palette.heading()),
+        Span::styled(format!("({}) ", app.projections().len()), palette.label()),
+    ]);
+    let list = List::new(items).block(atelier_block(title, palette, false, padded));
     frame.render_stateful_widget(list, area, &mut list_state);
 }
 
-fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
+fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect, padded: bool) {
     let vertical = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(1), Constraint::Min(3)])
@@ -415,14 +849,16 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
             .as_ref()
             .map(|f| f.group.repos.len())
             .unwrap_or(app.inbox.repo_count);
-        let title = format!(
-            " Portfolio Inbox ({} attn · {} repos) ",
-            app.inbox.items.len(),
-            fleet_repos
-        );
+        let title = Line::from(vec![
+            Span::styled(" Portfolio Inbox ", palette.heading()),
+            Span::styled(
+                format!("({} attn · {} repos) ", app.inbox.items.len(), fleet_repos),
+                palette.label(),
+            ),
+        ]);
         frame.render_widget(
             Paragraph::new(Text::from(lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             vertical[1],
@@ -436,11 +872,16 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
             .active_inquisition()
             .map(InquisitionProjection::unavailable_capability_count)
             .unwrap_or(10);
-        let title =
-            format!(" Terminal Inquisition Lens (read-only · unavailable={unavail_count}) ");
+        let title = Line::from(vec![
+            Span::styled(" Terminal Inquisition Lens ", palette.heading()),
+            Span::styled(
+                format!("(read-only · unavailable={unavail_count}) "),
+                palette.label(),
+            ),
+        ]);
         frame.render_widget(
             Paragraph::new(Text::from(lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             vertical[1],
@@ -449,21 +890,24 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
     }
 
     if app.active_tab == DetailTab::Review {
-        draw_review_workbench_tab(frame, app, palette, vertical[1]);
+        draw_review_workbench_tab(frame, app, palette, vertical[1], padded);
         return;
     }
 
     if app.active_tab == DetailTab::WarRoom {
         let lines = build_warroom_tab(app, palette);
-        let sev = app
+        let (sev_badge, sev_style) = app
             .warroom
             .as_ref()
-            .map(|w| w.severity.text_badge())
-            .unwrap_or("[WARROOM:IDLE]");
-        let title = format!(" Terminal Incident War-Room {sev} ");
+            .map(|w| (w.severity.text_badge(), palette.severity(w.severity)))
+            .unwrap_or(("[WARROOM:IDLE]", palette.label()));
+        let title = Line::from(vec![
+            Span::styled(" Terminal Incident War-Room ", palette.heading()),
+            Span::styled(format!("{sev_badge} "), sev_style),
+        ]);
         frame.render_widget(
             Paragraph::new(Text::from(lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             vertical[1],
@@ -479,10 +923,13 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
             .map(|g| g.effective_group_tier.text_badge())
             .or_else(|| app.repo_scorecard.as_ref().map(|s| s.tier.text_badge()))
             .unwrap_or("[TIER:UNSCORED]");
-        let title = format!(" Engineering Maturity Scorecard {tier} ");
+        let title = Line::from(vec![
+            Span::styled(" Engineering Maturity Scorecard ", palette.heading()),
+            Span::styled(format!("{tier} "), palette.key()),
+        ]);
         frame.render_widget(
             Paragraph::new(Text::from(lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             vertical[1],
@@ -491,32 +938,39 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
     }
 
     let Some(projection) = app.selected_projection() else {
-        let mut empty_lines = vec![Line::from(
+        let mut empty_lines = vec![Line::from(Span::styled(
             "No governed intents available. Press 't' to author a Decapod todo (no LLM required), 'e' to ask, or 'm' then 'n' to compose.",
-        )];
+            palette.label(),
+        ))];
         if let Some(todo) = &app.last_authored_todo {
             empty_lines.push(Line::from(""));
-            empty_lines.push(Line::from(format!(
-                "Last authored Decapod todo: {} {}",
-                sanitize(&todo.id),
-                sanitize(&todo.backend.text_badge()),
-            )));
-            empty_lines.push(Line::from(format!(
-                "Agent handoff: {}",
+            empty_lines.push(kv_line(
+                "Last authored Decapod todo: ",
+                format!(
+                    "{} {}",
+                    sanitize(&todo.id),
+                    sanitize(&todo.backend.text_badge()),
+                ),
+                palette,
+            ));
+            empty_lines.push(kv_line(
+                "Agent handoff: ",
                 sanitize(&todo.handoff_prompt),
-            )));
-            empty_lines.push(Line::from(format!(
-                "Quick prompt: {}   (press 'm' then 'T' to hand off to Pincher)",
-                sanitize(&todo.short_command),
-            )));
+                palette,
+            ));
+            empty_lines.push(kv_line(
+                "Quick prompt: ",
+                format!(
+                    "{}   (press 'm' then 'T' to hand off to Pincher)",
+                    sanitize(&todo.short_command),
+                ),
+                palette,
+            ));
         }
+        let title = Line::from(Span::styled(" Selected intent ", palette.heading()));
         frame.render_widget(
             Paragraph::new(Text::from(empty_lines))
-                .block(
-                    Block::default()
-                        .title(" Selected intent ")
-                        .borders(Borders::ALL),
-                )
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true }),
             vertical[1],
         );
@@ -528,7 +982,7 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
         DetailTab::Conversation => build_conversation_tab(app, projection, palette),
         DetailTab::Workspace => build_workspace_tab(projection, palette),
         DetailTab::Validation => build_validation_tab(projection, palette),
-        DetailTab::Events => build_events_tab(app, projection),
+        DetailTab::Events => build_events_tab(app, projection, palette),
         DetailTab::Inbox
         | DetailTab::Inquisition
         | DetailTab::Review
@@ -536,36 +990,99 @@ fn draw_detail(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) 
         | DetailTab::Scorecard => unreachable!(),
     };
 
-    let title = format!(
-        " {} · {} · {} ",
-        app.active_tab.label(),
-        app.verbosity.label(),
-        if app.detail_open { "expanded" } else { "calm" }
-    );
+    let (posture_label, posture_style) = if app.detail_open {
+        ("expanded ", palette.key())
+    } else {
+        ("calm ", palette.calm())
+    };
+    let title = Line::from(vec![
+        Span::styled(format!(" {} ", app.active_tab.label()), palette.heading()),
+        Span::styled("· ", palette.hairline()),
+        Span::styled(format!("{} ", app.verbosity.label()), palette.label()),
+        Span::styled("· ", palette.hairline()),
+        Span::styled(posture_label, posture_style),
+    ]);
     frame.render_widget(
         Paragraph::new(Text::from(lines))
-            .block(Block::default().title(title).borders(Borders::ALL))
+            .block(atelier_block(title, palette, true, padded))
             .wrap(Wrap { trim: true })
             .scroll((app.detail_scroll, 0)),
         vertical[1],
     );
 }
 
+fn truncate_chip(chip: &str, max_chars: usize) -> String {
+    let count = chip.chars().count();
+    if count <= max_chars || max_chars < 8 {
+        return chip.to_string();
+    }
+    if chip.ends_with(']') {
+        let prefix: String = chip.chars().take(max_chars.saturating_sub(2)).collect();
+        format!("{prefix}…]")
+    } else {
+        let prefix: String = chip.chars().take(max_chars.saturating_sub(1)).collect();
+        format!("{prefix}…")
+    }
+}
+
+fn short_tab_label(tab: DetailTab) -> &'static str {
+    match tab {
+        DetailTab::Summary => "Sum",
+        DetailTab::Conversation => "Conv",
+        DetailTab::Workspace => "Work",
+        DetailTab::Validation => "Proof",
+        DetailTab::Events => "Evt",
+        DetailTab::Inbox => "Inbox",
+        DetailTab::Inquisition => "Inq",
+        DetailTab::Review => "Rev",
+        DetailTab::WarRoom => "War",
+        DetailTab::Scorecard => "Score",
+    }
+}
+
 fn draw_tab_bar(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
     let mut spans = Vec::new();
-    for tab in DetailTab::all() {
-        let label = if area.width < 68 {
-            format!(" {} ", tab.number())
+    for (idx, tab) in DetailTab::all().into_iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::raw(" "));
+        }
+        let is_active = tab == app.active_tab;
+        if area.width < 68 {
+            let label = format!(" {} ", tab.number());
+            let style = if is_active {
+                palette.active_tab()
+            } else {
+                palette.muted()
+            };
+            spans.push(Span::styled(label, style));
+        } else if area.width < 122 {
+            if is_active {
+                spans.push(Span::styled(
+                    format!(" {} {} ", tab.number(), tab.label()),
+                    palette.active_tab(),
+                ));
+            } else {
+                spans.push(Span::styled(
+                    format!("{}", tab.number()),
+                    palette.hairline(),
+                ));
+                spans.push(Span::styled(
+                    format!(" {}", short_tab_label(tab)),
+                    palette.muted(),
+                ));
+            }
+        } else if is_active {
+            spans.push(Span::styled(
+                format!(" {} {} ", tab.number(), tab.label()),
+                palette.active_tab(),
+            ));
         } else {
-            format!(" {} {} ", tab.number(), tab.label())
-        };
-        let style = if tab == app.active_tab {
-            palette.active_tab()
-        } else {
-            palette.muted()
-        };
-        spans.push(Span::styled(label, style));
-        spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                format!("{}", tab.number()),
+                palette.hairline(),
+            ));
+            spans.push(Span::styled(format!(" {}", tab.label()), palette.muted()));
+        }
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
@@ -591,10 +1108,7 @@ fn build_summary_tab(
 
     let mut lines = vec![
         Line::from(vec![
-            Span::styled(
-                sanitize(name),
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
+            Span::styled(sanitize(name), palette.heading()),
             Span::raw("  "),
             Span::styled(
                 format!(
@@ -606,7 +1120,7 @@ fn build_summary_tab(
             ),
         ]),
         Line::from(vec![
-            Span::raw("Operational State: "),
+            Span::styled("Operational State: ", palette.label()),
             Span::styled(
                 format!(
                     "{} {}",
@@ -615,7 +1129,7 @@ fn build_summary_tab(
                 ),
                 palette.operational(projection.operational_state),
             ),
-            Span::raw("   Proof: "),
+            Span::styled("   Proof: ", palette.label()),
             Span::styled(
                 format!(
                     "{} {}",
@@ -624,60 +1138,97 @@ fn build_summary_tab(
                 ),
                 palette.proof(projection.proof_state),
             ),
-            Span::raw("   Mode: "),
+            Span::styled("   Mode: ", palette.label()),
             Span::styled(
                 app.request_mode.text_badge(),
                 palette.mode(app.request_mode),
             ),
         ]),
-        Line::from(format!(
-            "Selection: {}   Scope: {}",
-            app.selection_context
-                .as_ref()
-                .map(|c| sanitize(&c.chip_label()))
-                .unwrap_or_else(|| "[CTX:none]".to_string()),
-            app.selection_context
-                .as_ref()
-                .map(|c| sanitize(&c.scope.summary()))
-                .unwrap_or_else(|| "none".to_string()),
-        )),
-        Line::from(format!("Attention: {}", projection.attention.label())),
-        Line::from(format!("Authority: {}", projection.authority.label())),
-        Line::from(format!("Freshness: {}", projection.freshness.label())),
-        Line::from(match &projection.observation_publication {
-            Some(obs) => format!(
-                "Observation: {} {} (coverage={}, readback={}, attempts={}/{})",
-                obs.disposition.text_badge(),
-                obs.disposition.label(),
-                obs.coverage.as_str(),
-                obs.readback_verified,
-                obs.attempt_count,
-                obs.max_attempts.max(1),
+        Line::from(vec![
+            Span::styled("Selection: ", palette.label()),
+            Span::styled(
+                app.selection_context
+                    .as_ref()
+                    .map(|c| sanitize(&c.chip_label()))
+                    .unwrap_or_else(|| "[CTX:none]".to_string()),
+                palette.ink(),
             ),
-            None => "Observation: none".to_string(),
-        }),
-        Line::from(format!(
-            "Todo: {}   Workspace: {}",
-            sanitize(&todo),
-            sanitize(&workspace)
-        )),
-        Line::from(format!(
-            "Validation: {:?} ({})   Proof: {:?} ({})",
-            projection.custody.validation.state,
-            projection
-                .custody
-                .validation
-                .source
-                .as_ref()
-                .map_or("none", |s| s.label()),
-            projection.custody.proof.state,
-            projection
-                .custody
-                .proof
-                .source
-                .as_ref()
-                .map_or("none", |s| s.label()),
-        )),
+            Span::styled("   Scope: ", palette.label()),
+            Span::styled(
+                app.selection_context
+                    .as_ref()
+                    .map(|c| sanitize(&c.scope.summary()))
+                    .unwrap_or_else(|| "none".to_string()),
+                palette.ink(),
+            ),
+        ]),
+        kv_line(
+            "Attention: ",
+            projection.attention.label().to_string(),
+            palette,
+        ),
+        kv_line(
+            "Authority: ",
+            projection.authority.label().to_string(),
+            palette,
+        ),
+        kv_line(
+            "Freshness: ",
+            projection.freshness.label().to_string(),
+            palette,
+        ),
+        kv_line(
+            "Observation: ",
+            match &projection.observation_publication {
+                Some(obs) => format!(
+                    "{} {} (coverage={}, readback={}, attempts={}/{})",
+                    obs.disposition.text_badge(),
+                    obs.disposition.label(),
+                    obs.coverage.as_str(),
+                    obs.readback_verified,
+                    obs.attempt_count,
+                    obs.max_attempts.max(1),
+                ),
+                None => "none".to_string(),
+            },
+            palette,
+        ),
+        Line::from(vec![
+            Span::styled("Todo: ", palette.label()),
+            Span::styled(sanitize(&todo), palette.ink()),
+            Span::styled("   Workspace: ", palette.label()),
+            Span::styled(sanitize(&workspace), palette.ink()),
+        ]),
+        Line::from(vec![
+            Span::styled("Validation: ", palette.label()),
+            Span::styled(
+                format!(
+                    "{:?} ({})",
+                    projection.custody.validation.state,
+                    projection
+                        .custody
+                        .validation
+                        .source
+                        .as_ref()
+                        .map_or("none", |s| s.label()),
+                ),
+                palette.ink(),
+            ),
+            Span::styled("   Proof: ", palette.label()),
+            Span::styled(
+                format!(
+                    "{:?} ({})",
+                    projection.custody.proof.state,
+                    projection
+                        .custody
+                        .proof
+                        .source
+                        .as_ref()
+                        .map_or("none", |s| s.label()),
+                ),
+                palette.ink(),
+            ),
+        ]),
     ];
 
     if let Some(todo) = &app.last_authored_todo {
@@ -1094,21 +1645,27 @@ fn build_summary_tab(
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "Recent activity:",
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     let activities = app.visible_activity();
     if activities.is_empty() {
-        lines.push(Line::from(
+        lines.push(Line::from(Span::styled(
             "  No meaningful activity yet. Press Enter or '2'-'5' to drill down.",
-        ));
+            palette.label(),
+        )));
     } else {
         for activity in activities {
             let prefix = if activity.meaningful { "•" } else { "·" };
-            lines.push(Line::from(format!(
-                "  {prefix} {}  {}",
-                activity.timestamp,
-                sanitize(&activity.text)
-            )));
+            let prefix_style = if activity.meaningful {
+                palette.key()
+            } else {
+                palette.hairline()
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {prefix} "), prefix_style),
+                Span::styled(format!("{}  ", activity.timestamp), palette.label()),
+                Span::styled(sanitize(&activity.text), palette.ink()),
+            ]));
         }
     }
 
@@ -1127,7 +1684,7 @@ fn build_summary_tab(
             // raw receipts and correlation IDs remain progressive detail.
             lines.push(Line::from(Span::styled(
                 "Action state (press Enter or 'v' for receipt details):",
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for req in pending_for_intent.iter().rev().take(3) {
                 let state = req.state.receipt_state();
@@ -1169,7 +1726,7 @@ fn build_summary_tab(
         } else {
             lines.push(Line::from(Span::styled(
                 "Action receipts & correlation (progressive detail):",
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for req in pending_for_intent.iter().rev().take(5) {
                 let state = req.state.receipt_state();
@@ -1415,43 +1972,50 @@ fn build_conversation_tab(
 
 fn build_workspace_tab(projection: &IntentProjection, palette: &Palette) -> Vec<Line<'static>> {
     let mut lines = vec![
-        Line::from(format!("Intent ID: {}", sanitize(&projection.intent_id))),
-        Line::from(format!(
-            "Workspace: {}",
+        kv_line("Intent ID: ", sanitize(&projection.intent_id), palette),
+        kv_line(
+            "Workspace: ",
             projection
                 .custody
                 .workspace
                 .as_ref()
                 .map(|w| format!("{} (known={})", sanitize(&w.reference), w.known))
-                .unwrap_or_else(|| "Unknown".to_string())
-        )),
-        Line::from(format!(
-            "Branch: {}",
-            sanitize(projection.branch.as_deref().unwrap_or("Unknown"))
-        )),
-        Line::from(format!(
-            "Commit SHA: {}",
-            sanitize(projection.commit_sha.as_deref().unwrap_or("Unknown"))
-        )),
-        Line::from(format!(
-            "Run: {}   Session: {}   Agent: {}",
-            sanitize(projection.custody.run_id.as_deref().unwrap_or("-")),
-            sanitize(
-                projection
-                    .custody
-                    .decapod_session_id
-                    .as_deref()
-                    .unwrap_or("-")
+                .unwrap_or_else(|| "Unknown".to_string()),
+            palette,
+        ),
+        kv_line(
+            "Branch: ",
+            sanitize(projection.branch.as_deref().unwrap_or("Unknown")),
+            palette,
+        ),
+        kv_line(
+            "Commit SHA: ",
+            sanitize(projection.commit_sha.as_deref().unwrap_or("Unknown")),
+            palette,
+        ),
+        kv_line(
+            "Run / Session / Agent: ",
+            format!(
+                "Run: {}   Session: {}   Agent: {}",
+                sanitize(projection.custody.run_id.as_deref().unwrap_or("-")),
+                sanitize(
+                    projection
+                        .custody
+                        .decapod_session_id
+                        .as_deref()
+                        .unwrap_or("-")
+                ),
+                sanitize(projection.custody.agent_id.as_deref().unwrap_or("-")),
             ),
-            sanitize(projection.custody.agent_id.as_deref().unwrap_or("-")),
-        )),
+            palette,
+        ),
         Line::from(""),
         Line::from(Span::styled(
             format!(
                 "Touched files ({}):",
                 projection.custody.touched_files.len()
             ),
-            Style::default().add_modifier(Modifier::BOLD),
+            palette.heading(),
         )),
     ];
 
@@ -1488,10 +2052,7 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
     let val = &projection.custody.validation;
     let proof = &projection.custody.proof;
     let mut lines = vec![
-        Line::from(Span::styled(
-            "Current Validation:",
-            Style::default().add_modifier(Modifier::BOLD),
-        )),
+        Line::from(Span::styled("Current Validation:", palette.heading())),
         Line::from(format!(
             "  State: {:?}   Source: {}   Ref: {}   Commit: {}",
             val.state,
@@ -1501,7 +2062,10 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
         )),
     ];
     for err in &val.details {
-        lines.push(Line::from(format!("  ! {}", sanitize(err))));
+        lines.push(Line::from(Span::styled(
+            format!("  ! {}", sanitize(err)),
+            palette.crimson(),
+        )));
     }
 
     lines.push(Line::from(""));
@@ -1510,10 +2074,13 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
             "Validation History ({} attempts):",
             projection.validation_history.len()
         ),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if projection.validation_history.is_empty() {
-        lines.push(Line::from("  No attempts recorded"));
+        lines.push(Line::from(Span::styled(
+            "  No attempts recorded",
+            palette.label(),
+        )));
     } else {
         for attempt in &projection.validation_history {
             lines.push(Line::from(format!(
@@ -1530,10 +2097,10 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "Proof Evidence:",
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     lines.push(Line::from(vec![
-        Span::raw("  Authoritative Proof: "),
+        Span::styled("  Authoritative Proof: ", palette.label()),
         Span::styled(
             format!(
                 "{} {}",
@@ -1619,7 +2186,7 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
             "Independent Assessments (non-authoritative; grants_readiness=false):",
-            Style::default().add_modifier(Modifier::BOLD),
+            palette.heading(),
         )));
         for conflict in &projection.assessment_conflicts {
             lines.push(Line::from(Span::styled(
@@ -1692,30 +2259,43 @@ fn build_validation_tab(projection: &IntentProjection, palette: &Palette) -> Vec
     lines
 }
 
-fn build_events_tab(app: &App, projection: &IntentProjection) -> Vec<Line<'static>> {
+fn build_events_tab(
+    app: &App,
+    projection: &IntentProjection,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
     let mut lines = vec![
-        Line::from(format!(
-            "Observed events: {}   Unknown preserved: {}   Diagnostics: {}",
-            projection.events.len(),
-            projection.unknown_events.len(),
-            projection.diagnostics.len()
-        )),
+        Line::from(vec![
+            Span::styled("Observed events: ", palette.label()),
+            Span::styled(projection.events.len().to_string(), palette.ink()),
+            Span::styled("   Unknown preserved: ", palette.label()),
+            Span::styled(projection.unknown_events.len().to_string(), palette.ink()),
+            Span::styled("   Diagnostics: ", palette.label()),
+            Span::styled(projection.diagnostics.len().to_string(), palette.ink()),
+        ]),
         Line::from(""),
     ];
 
     for event in &projection.events {
         let seq = event.sequence.map(|s| format!("#{s} ")).unwrap_or_default();
-        lines.push(Line::from(format!(
-            "{seq}{} · {} · {} ({})",
-            event.source_timestamp,
-            sanitize(&event.event_type),
-            event.source_type.label(),
-            sanitize(&event.event_id),
-        )));
+        lines.push(Line::from(vec![
+            Span::styled(format!("{seq}{}", event.source_timestamp), palette.label()),
+            Span::styled(" · ", palette.hairline()),
+            Span::styled(sanitize(&event.event_type), palette.ink()),
+            Span::styled(" · ", palette.hairline()),
+            Span::styled(
+                format!(
+                    "{} ({})",
+                    event.source_type.label(),
+                    sanitize(&event.event_id),
+                ),
+                palette.label(),
+            ),
+        ]));
         if matches!(app.verbosity, Verbosity::Debug | Verbosity::Detailed) {
-            lines.push(Line::from(format!(
-                "  payload: {}",
-                sanitize(&event.payload.to_string())
+            lines.push(Line::from(Span::styled(
+                format!("  payload: {}", sanitize(&event.payload.to_string())),
+                palette.label(),
             )));
         }
     }
@@ -1793,30 +2373,52 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     ];
 
     if inbox.items.is_empty() {
-        lines.push(Line::from(
+        lines.push(Line::from(Span::styled(
             "Inbox calm: no external blockers, denied operations, stale evidence, or unavailable sources.",
-        ));
+            palette.calm(),
+        )));
     } else {
         for (idx, item) in inbox.items.iter().enumerate() {
-            let cursor = if idx == app.inbox_selected { ">" } else { " " };
+            let is_selected = idx == app.inbox_selected;
             let dup_note = if item.observation_count > 1 {
                 format!(" x{}", item.observation_count)
             } else {
                 String::new()
             };
-            let row_style = if idx == app.inbox_selected {
+            let row_style = if is_selected {
                 palette.selected()
+            } else {
+                palette.ink()
+            };
+            let cursor_span = if is_selected {
+                Span::styled("▌ ", palette.selected_rail(true))
+            } else {
+                Span::styled("  ", palette.hairline())
+            };
+            let cat_style = if is_selected && !palette.monochrome {
+                palette
+                    .category(item.category)
+                    .bg(atelier::OBSIDIAN_SURFACE)
+            } else {
+                palette.category(item.category)
+            };
+            let proof_style = if is_selected && !palette.monochrome {
+                palette
+                    .proof(item.proof_state)
+                    .bg(atelier::OBSIDIAN_SURFACE)
+            } else {
+                palette.proof(item.proof_state)
+            };
+            let space_style = if is_selected {
+                palette.selected_bg()
             } else {
                 Style::default()
             };
             lines.push(Line::from(vec![
-                Span::styled(format!("{cursor} "), row_style),
-                Span::styled(item.category.text_badge(), palette.category(item.category)),
-                Span::raw(" "),
-                Span::styled(
-                    item.proof_state.text_badge(),
-                    palette.proof(item.proof_state),
-                ),
+                cursor_span,
+                Span::styled(item.category.text_badge(), cat_style),
+                Span::styled(" ", space_style),
+                Span::styled(item.proof_state.text_badge(), proof_style),
                 Span::styled(
                     format!(
                         " {} [{}]{dup_note}",
@@ -1826,10 +2428,13 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                     row_style,
                 ),
             ]));
-            lines.push(Line::from(format!(
-                "    id={} | {}",
-                sanitize(&item.canonical_decision_id),
-                sanitize(&item.reason),
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "    id={} · {}",
+                    sanitize(&item.canonical_decision_id),
+                    sanitize(&item.reason),
+                ),
+                palette.label(),
             )));
         }
     }
@@ -1845,21 +2450,25 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     if let Some(fleet) = &app.fleet_portfolio {
         lines.push(Line::from(""));
         lines.push(Line::from(vec![
+            Span::styled("◆ ", palette.brand_mark()),
             Span::styled(
                 format!(
                     "Multi-Repo Group: {} ({}) ",
                     sanitize(&fleet.group.group_name),
                     sanitize(&fleet.group.group_id),
                 ),
-                palette.brand(),
+                palette.heading(),
             ),
-            Span::raw(format!(
-                "atomic_global_snapshot={} | drift={} | unobs={} | grants_current_readiness={}",
-                fleet.group.atomic_global_snapshot,
-                fleet.group.drifted_edge_count,
-                fleet.group.unobserved_repo_count,
-                fleet.grants_current_readiness,
-            )),
+            Span::styled(
+                format!(
+                    "atomic_global_snapshot={} · drift={} · unobs={} · grants_current_readiness={}",
+                    fleet.group.atomic_global_snapshot,
+                    fleet.group.drifted_edge_count,
+                    fleet.group.unobserved_repo_count,
+                    fleet.grants_current_readiness,
+                ),
+                palette.label(),
+            ),
         ]));
         lines.push(Line::from(format!(
             "Group RPCs: convergence={} blast_radius={} lineage={}   Keys [MODE:GOV]: 'a' approval  'f' per-repo fan-out",
@@ -1894,25 +2503,32 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         if !fleet.group.edges.is_empty() {
             lines.push(Line::from(Span::styled(
                 "Cross-Repo Edges & Convergence Drift:",
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for edge in &fleet.group.edges {
-                let badge = if edge.drifted {
-                    "[EDGE:DRIFT]"
+                let (badge, badge_style) = if edge.drifted {
+                    ("[EDGE:DRIFT]", palette.attention())
                 } else {
-                    "[EDGE:SYNC]"
+                    ("[EDGE:SYNC]", palette.calm())
                 };
-                lines.push(Line::from(format!(
-                    "  {badge} {} -> {} ({}) ref={}{}",
-                    sanitize(&edge.from_repo),
-                    sanitize(&edge.to_repo),
-                    sanitize(&edge.edge_kind),
-                    sanitize(&edge.pinned_ref),
-                    edge.drift_reason
-                        .as_deref()
-                        .map(|r| format!(" — {}", sanitize(r)))
-                        .unwrap_or_default(),
-                )));
+                lines.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(badge, badge_style),
+                    Span::styled(
+                        format!(
+                            " {} -> {} ({}) ref={}{}",
+                            sanitize(&edge.from_repo),
+                            sanitize(&edge.to_repo),
+                            sanitize(&edge.edge_kind),
+                            sanitize(&edge.pinned_ref),
+                            edge.drift_reason
+                                .as_deref()
+                                .map(|r| format!(" — {}", sanitize(r)))
+                                .unwrap_or_default(),
+                        ),
+                        palette.ink(),
+                    ),
+                ]));
             }
         }
 
@@ -1923,7 +2539,7 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                     sanitize(&train.name),
                     sanitize(&train.train_id)
                 ),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for stage in &train.stages {
                 lines.push(Line::from(format!(
@@ -1945,7 +2561,7 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!("FleetDispute Arena ({}):", fleet.disputes.len()),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for dispute in &fleet.disputes {
                 lines.push(Line::from(format!(
@@ -1991,7 +2607,7 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                     "Zero-Transcript Handoffs ({}, decapod.handoff-envelope.v2):",
                     fleet.handoffs.len()
                 ),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for h in &fleet.handoffs {
                 lines.push(Line::from(format!(
@@ -2023,7 +2639,7 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                     "Scoped Delivery Approvals ({}, gated behind [MODE:GOV]):",
                     fleet.delivery_approvals.len()
                 ),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             )));
             for req in &fleet.delivery_approvals {
                 lines.push(Line::from(format!(
@@ -2091,12 +2707,16 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         .unwrap_or_else(|| "(unpinned)".to_string());
     let mut lines = vec![
         Line::from(vec![
-            Span::styled("Terminal Inquisition Lens ", palette.brand()),
-            Span::raw(format!(
-                "Anchor: {anchor_str} | Freshness: {} | grants_current_readiness={}",
-                sanitize(&inq.overall_freshness.label()),
-                inq.grants_current_readiness,
-            )),
+            Span::styled("◆ ", palette.brand_mark()),
+            Span::styled("Terminal Inquisition Lens ", palette.heading()),
+            Span::styled(
+                format!(
+                    "· {anchor_str} · {} · grants_current_readiness={}",
+                    sanitize(&inq.overall_freshness.label()),
+                    inq.grants_current_readiness,
+                ),
+                palette.label(),
+            ),
         ]),
         Line::from(format!(
             "Capabilities: impact={} cov={} rca={} chain={} handoff={} | sdlc={} sc={} env={} meter={} cmp={}",
@@ -2116,10 +2736,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
 
     // 1. 8-Link Delivery Custody Chain with explicit `first_broken_link`.
     lines.push(Line::from(vec![
-        Span::styled(
-            "1. Delivery Custody Chain ",
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
+        Span::styled("1. Delivery Custody Chain ", palette.heading()),
         Span::styled(
             inq.delivery_chain.status.text_badge(),
             inquisition_status_style(&inq.delivery_chain.status, palette),
@@ -2128,7 +2745,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     if let Some(ref broken) = inq.delivery_chain.first_broken_link {
         lines.push(Line::from(Span::styled(
             format!("  [BROKEN:FIRST] first_broken_link={}", sanitize(broken)),
-            palette.attention(),
+            palette.vermilion(),
         )));
     }
     if inq.delivery_chain.links.is_empty() {
@@ -2154,10 +2771,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                 .as_deref()
                 .map(|r| format!(" ref={}", sanitize(r)))
                 .unwrap_or_default();
-            let style = match link.state {
-                DeliveryLinkState::Broken => palette.attention(),
-                _ => Style::default(),
-            };
+            let style = palette.delivery_link(link.state);
             lines.push(Line::from(Span::styled(
                 format!(
                     "  {}. {} {}{}{}{}",
@@ -2176,10 +2790,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     // 2. Blast-Radius Rings & Unmapped Paths (`inquisition.impact`).
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(
-            "2. Blast-Radius Impact ",
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
+        Span::styled("2. Blast-Radius Impact ", palette.heading()),
         Span::styled(
             inq.impact.status.text_badge(),
             inquisition_status_style(&inq.impact.status, palette),
@@ -2225,10 +2836,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     // 3. Epistemic Coverage & Zero-Evidence Blind Spots (never synthetic %).
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(
-            "3. Epistemic Coverage (no synthetic %) ",
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
+        Span::styled("3. Epistemic Coverage (no synthetic %) ", palette.heading()),
         Span::styled(
             inq.coverage.status.text_badge(),
             inquisition_status_style(&inq.coverage.status, palette),
@@ -2268,10 +2876,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     // 4. Competing Root-Cause Hypotheses & Stale Assumptions.
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(
-            "4. Competing Root-Cause Hypotheses ",
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
+        Span::styled("4. Competing Root-Cause Hypotheses ", palette.heading()),
         Span::styled(
             inq.root_cause.status.text_badge(),
             inquisition_status_style(&inq.root_cause.status, palette),
@@ -2339,7 +2944,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         "5. SDLC, Supply-Chain, Verification & Compliance Blockers",
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if let Some(ref tier) = inq.sdlc.supply_chain_provenance_tier {
         lines.push(Line::from(format!(
@@ -2400,10 +3005,7 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     // 6. Live Token & Retry Burn (exact numeric; unavailable preserved as `unavailable`).
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled(
-            "6. Resource & Retry Burn ",
-            Style::default().add_modifier(Modifier::BOLD),
-        ),
+        Span::styled("6. Resource & Retry Burn ", palette.heading()),
         Span::styled(
             inq.sdlc.resource_accounting_status.text_badge(),
             inquisition_status_style(&inq.sdlc.resource_accounting_status, palette),
@@ -2466,34 +3068,48 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             "7. Evidence-Anchored SDLC Signals ({}) — j/k select, 't'/'w' author Decapod todo",
             inq.sdlc.signals.len()
         ),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if inq.sdlc.signals.is_empty() {
-        lines.push(Line::from(
+        lines.push(Line::from(Span::styled(
             "  No actionable SDLC/compliance signals observed.",
-        ));
+            palette.label(),
+        )));
     } else {
         for (idx, sig) in inq.sdlc.signals.iter().enumerate() {
-            let cursor = if idx == app.inquisition_signal_selected {
-                ">"
+            let is_selected = idx == app.inquisition_signal_selected;
+            if is_selected {
+                lines.push(Line::from(vec![
+                    Span::styled("  ▌ ", palette.selected_rail(false)),
+                    Span::styled(
+                        format!(
+                            "[{}] {} ({}) {}",
+                            sanitize(sig.entity_kind.label()),
+                            sanitize(&sig.title),
+                            sanitize(&sig.canonical_ref),
+                            sanitize(&sig.anchor.compact_label()),
+                        ),
+                        palette.selected(),
+                    ),
+                ]));
             } else {
-                " "
-            };
-            let style = if idx == app.inquisition_signal_selected {
-                palette.selected()
-            } else {
-                Style::default()
-            };
-            lines.push(Line::from(Span::styled(
-                format!(
-                    "  {cursor} [{}] {} ({}) {}",
-                    sanitize(sig.entity_kind.label()),
-                    sanitize(&sig.title),
-                    sanitize(&sig.canonical_ref),
-                    sanitize(&sig.anchor.compact_label()),
-                ),
-                style,
-            )));
+                lines.push(Line::from(vec![
+                    Span::styled("    ", palette.hairline()),
+                    Span::styled(
+                        format!("[{}] ", sanitize(sig.entity_kind.label())),
+                        palette.key(),
+                    ),
+                    Span::styled(sanitize(&sig.title), palette.ink()),
+                    Span::styled(
+                        format!(
+                            " ({}) {}",
+                            sanitize(&sig.canonical_ref),
+                            sanitize(&sig.anchor.compact_label()),
+                        ),
+                        palette.label(),
+                    ),
+                ]));
+            }
         }
     }
 
@@ -2510,23 +3126,33 @@ fn build_inquisition_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
 
 fn inquisition_status_style(state: &InquisitionCapabilityState, palette: &Palette) -> Style {
     match state {
-        InquisitionCapabilityState::Available => palette.key(),
+        InquisitionCapabilityState::Available => palette.calm(),
         InquisitionCapabilityState::NotAdvertised { .. } => palette.muted(),
-        InquisitionCapabilityState::Stale { .. }
-        | InquisitionCapabilityState::CapabilityUnavailable { .. }
+        InquisitionCapabilityState::Stale { .. } => palette.amethyst(),
+        InquisitionCapabilityState::CapabilityUnavailable { .. }
         | InquisitionCapabilityState::Unsupported { .. }
         | InquisitionCapabilityState::Degraded => palette.attention(),
     }
 }
 
-fn draw_review_workbench_tab(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
+fn draw_review_workbench_tab(
+    frame: &mut Frame<'_>,
+    app: &App,
+    palette: &Palette,
+    area: Rect,
+    padded: bool,
+) {
     let wb_lines = build_review_workbench_lines(app, palette);
-    let drawer_hint = if app.simulation_drawer_open {
-        "SimDrawer:OPEN ('s' close)"
+    let (drawer_hint, drawer_style) = if app.simulation_drawer_open {
+        ("SimDrawer:OPEN ('s' close) ", palette.key())
     } else {
-        "SimDrawer:CLOSED ('s' open)"
+        ("SimDrawer:CLOSED ('s' open) ", palette.label())
     };
-    let title = format!(" Agent-PR Review Workbench · {drawer_hint} ");
+    let title = Line::from(vec![
+        Span::styled(" Agent-PR Review Workbench ", palette.heading()),
+        Span::styled("· ", palette.hairline()),
+        Span::styled(drawer_hint, drawer_style),
+    ]);
 
     if app.simulation_drawer_open && area.height >= 12 {
         let split = Layout::default()
@@ -2535,29 +3161,33 @@ fn draw_review_workbench_tab(frame: &mut Frame<'_>, app: &App, palette: &Palette
             .split(area);
         frame.render_widget(
             Paragraph::new(Text::from(wb_lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             split[0],
         );
         let sim_lines = build_simulation_drawer_lines(app, palette);
+        let mut drawer_block = Block::default()
+            .title(Span::styled(
+                " Pre-Merge Simulation Drawer [CounterfactualEstimate · grants_current_readiness=false] ",
+                palette.attention(),
+            ))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(palette.border_amber());
+        if padded {
+            drawer_block = drawer_block.padding(Padding::horizontal(1));
+        }
         frame.render_widget(
             Paragraph::new(Text::from(sim_lines))
-                .block(
-                    Block::default()
-                        .title(Span::styled(
-                            " Pre-Merge Simulation Drawer [CounterfactualEstimate · grants_current_readiness=false] ",
-                            palette.attention(),
-                        ))
-                        .borders(Borders::ALL),
-                )
+                .block(drawer_block)
                 .wrap(Wrap { trim: true }),
             split[1],
         );
     } else {
         frame.render_widget(
             Paragraph::new(Text::from(wb_lines))
-                .block(Block::default().title(title).borders(Borders::ALL))
+                .block(atelier_block(title, palette, true, padded))
                 .wrap(Wrap { trim: true })
                 .scroll((app.detail_scroll, 0)),
             area,
@@ -2580,7 +3210,7 @@ fn build_review_workbench_lines(app: &App, palette: &Palette) -> Vec<Line<'stati
         Line::from(vec![
             Span::styled(
                 format!("PR: {} ", sanitize(&wb.diff.proposed_title)),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             ),
             Span::styled(
                 wb.pr_manifest_capability.text_badge(),
@@ -2609,7 +3239,7 @@ fn build_review_workbench_lines(app: &App, palette: &Palette) -> Vec<Line<'stati
 
     lines.push(Line::from(Span::styled(
         format!("Claim-to-Proof Bindings ({}):", wb.claim_bindings.len()),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if wb.claim_bindings.is_empty() {
         lines.push(Line::from("  No claim-to-proof bindings observed."));
@@ -2632,7 +3262,7 @@ fn build_review_workbench_lines(app: &App, palette: &Palette) -> Vec<Line<'stati
             wb.unresolved_assumptions.len(),
             wb.compatibility.capability_state.text_badge(),
         ),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     for a in &wb.unresolved_assumptions {
         lines.push(Line::from(format!(
@@ -2676,7 +3306,7 @@ fn build_review_workbench_lines(app: &App, palette: &Palette) -> Vec<Line<'stati
                 "Recorded Review Dispositions ({}):",
                 wb.review_receipts.len()
             ),
-            Style::default().add_modifier(Modifier::BOLD),
+            palette.heading(),
         )));
         for r in wb.review_receipts.iter().rev().take(4) {
             lines.push(Line::from(format!(
@@ -2711,17 +3341,11 @@ fn build_simulation_drawer_lines(app: &App, palette: &Palette) -> Vec<Line<'stat
         )),
     ])];
     for pre in &sim.preconditions {
-        let style = match pre.verdict {
-            PreconditionVerdict::Pass => palette.key(),
-            _ => palette.attention(),
-        };
+        let style = palette.precondition(pre.verdict);
         lines.push(Line::from(vec![
             Span::styled(format!("  {} ", pre.verdict.text_badge()), style),
-            Span::raw(format!(
-                "{}: {}",
-                sanitize(&pre.label),
-                sanitize(&pre.detail),
-            )),
+            Span::styled(format!("{}: ", sanitize(&pre.label)), palette.ink()),
+            Span::styled(sanitize(&pre.detail), palette.label()),
         ]));
     }
     if let Some(ref sc) = sim.scorecard_tier_impact {
@@ -2748,19 +3372,19 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         Line::from(vec![
             Span::styled(
                 format!("{} ", wr.severity.text_badge()),
-                palette.attention(),
+                palette.severity(wr.severity),
             ),
+            Span::styled(sanitize(&wr.title), palette.heading()),
             Span::styled(
-                sanitize(&wr.title),
-                Style::default().add_modifier(Modifier::BOLD),
+                format!(
+                    "  id={} ref={} active={} grants_current_readiness={}",
+                    sanitize(&wr.incident_id),
+                    sanitize(&wr.incident_ref),
+                    wr.active,
+                    wr.grants_current_readiness,
+                ),
+                palette.label(),
             ),
-            Span::raw(format!(
-                "  id={} ref={} active={} grants_current_readiness={}",
-                sanitize(&wr.incident_id),
-                sanitize(&wr.incident_ref),
-                wr.active,
-                wr.grants_current_readiness,
-            )),
         ]),
         Line::from(
             "Keys: 'N' capture postmortem note  'P' preview PostmortemHardeningPlan  [MODE:GOV] 'B' rollback admission",
@@ -2768,7 +3392,7 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         Line::from(""),
         Line::from(Span::styled(
             format!("1. Incident Timeline ({}):", wr.timeline.len()),
-            Style::default().add_modifier(Modifier::BOLD),
+            palette.heading(),
         )),
     ];
 
@@ -2793,7 +3417,7 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             "2. Deployment & Rollback Lineage ({}):",
             wr.deployment_lineage.len()
         ),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if wr.deployment_lineage.is_empty() {
         lines.push(Line::from("  [DEP:UNOBS] No deployment lineage observed."));
@@ -2822,7 +3446,7 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             wr.root_cause.status.text_badge(),
             wr.blast_radius.status.text_badge(),
         ),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     if wr.root_cause.cause_unknown {
         lines.push(Line::from(
@@ -2846,7 +3470,7 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         format!("4. Active Mitigations ({}):", wr.mitigations.len()),
-        Style::default().add_modifier(Modifier::BOLD),
+        palette.heading(),
     )));
     for mit in &wr.mitigations {
         lines.push(Line::from(format!(
@@ -2886,7 +3510,7 @@ fn build_warroom_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                 "6. Live Postmortem Capture ({} notes -> Wave 1 PostmortemHardeningPlan):",
                 wr.live_postmortem_notes.len()
             ),
-            Style::default().add_modifier(Modifier::BOLD),
+            palette.heading(),
         )));
         for note in &wr.live_postmortem_notes {
             lines.push(Line::from(format!("  - {}", sanitize(note))));
@@ -2900,50 +3524,59 @@ fn build_scorecard_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
     if let Some(card) = &app.repo_scorecard {
         lines.push(Line::from(vec![
-            Span::styled(format!("{} ", card.tier.text_badge()), palette.brand()),
-            Span::raw(format!(
-                "{} @{} ({}) | source={} | grants_current_readiness={}",
-                sanitize(&card.repo_id),
-                sanitize(&card.commit_sha.chars().take(7).collect::<String>()),
-                sanitize(&card.branch),
-                card.source_capability.text_badge(),
-                card.grants_current_readiness,
-            )),
+            Span::styled("◆ ", palette.brand_mark()),
+            Span::styled(format!("{} ", card.tier.text_badge()), palette.key()),
+            Span::styled(
+                format!(
+                    "{} @{} ({}) · source={} · grants_current_readiness={}",
+                    sanitize(&card.repo_id),
+                    sanitize(&card.commit_sha.chars().take(7).collect::<String>()),
+                    sanitize(&card.branch),
+                    card.source_capability.text_badge(),
+                    card.grants_current_readiness,
+                ),
+                palette.ink(),
+            ),
         ]));
-        lines.push(Line::from(format!(
-            "Summary: pass={} fail={} stale={} unobserved={} (zero synthetic % when denominator=0)",
-            card.pass_dimension_count,
-            card.fail_dimension_count,
-            card.stale_dimension_count,
-            card.unobserved_dimension_count,
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Summary: pass={} fail={} stale={} unobserved={} (zero synthetic % when denominator=0)",
+                card.pass_dimension_count,
+                card.fail_dimension_count,
+                card.stale_dimension_count,
+                card.unobserved_dimension_count,
+            ),
+            palette.label(),
         )));
-        lines.push(Line::from(format!(
-            "Tier ceiling: {}",
+        lines.push(kv_line(
+            "Tier ceiling: ",
             sanitize(&card.tier_ceiling_reason),
-        )));
+            palette,
+        ));
         lines.push(Line::from(""));
         for dim in &card.dimensions {
-            let style = match dim.verdict {
-                DimensionVerdict::Pass => palette.key(),
-                _ => palette.attention(),
-            };
+            let style = palette.dimension(dim.verdict);
             lines.push(Line::from(vec![
                 Span::styled(format!("  {} ", dim.verdict.text_badge()), style),
-                Span::raw(format!(
-                    "{:<24} denom={:<18}{}",
-                    sanitize(&dim.label),
-                    sanitize(&dim.denominator_display()),
-                    dim.remediation_hint
-                        .as_deref()
-                        .map(|h| format!(" | hint: {}", sanitize(h)))
-                        .unwrap_or_default(),
-                )),
+                Span::styled(format!("{:<24}", sanitize(&dim.label)), palette.ink()),
+                Span::styled(
+                    format!(
+                        " denom={:<18}{}",
+                        sanitize(&dim.denominator_display()),
+                        dim.remediation_hint
+                            .as_deref()
+                            .map(|h| format!(" · hint: {}", sanitize(h)))
+                            .unwrap_or_default(),
+                    ),
+                    palette.label(),
+                ),
             ]));
         }
     } else {
-        lines.push(Line::from(
+        lines.push(Line::from(Span::styled(
             "[TIER:UNSCORED] No repository scorecard observed yet.",
-        ));
+            palette.label(),
+        )));
     }
 
     if let Some(group) = &app.group_scorecard {
@@ -2954,7 +3587,7 @@ fn build_scorecard_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
                     "Multi-Repo Group Scorecard Rollup: {} ",
                     sanitize(&group.group_name),
                 ),
-                Style::default().add_modifier(Modifier::BOLD),
+                palette.heading(),
             ),
             Span::styled(group.effective_group_tier.text_badge(), palette.attention()),
             Span::raw(format!(
@@ -3317,14 +3950,19 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
         InputMode::Normal => return,
     };
 
+    let modal_title = Line::from(vec![
+        Span::styled(" ◆", palette.brand_mark()),
+        Span::styled(title, palette.brand()),
+    ]);
+    let modal_padded = popup.width >= 48 && popup.height >= 8;
+    let modal_block =
+        atelier_block(modal_title, palette, true, modal_padded).style(palette.modal_surface());
+
     frame.render_widget(Clear, popup);
     frame.render_widget(
         Paragraph::new(Text::from(body_lines))
-            .block(
-                Block::default()
-                    .title(Span::styled(title, palette.brand()))
-                    .borders(Borders::ALL),
-            )
+            .style(palette.modal_surface())
+            .block(modal_block)
             .wrap(Wrap { trim: true }),
         popup,
     );
@@ -3360,6 +3998,7 @@ mod tests {
     use crate::{fixtures, projection::Reducer};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::style::Color;
     use serde_json::json;
 
     #[test]
@@ -3423,5 +4062,249 @@ mod tests {
     #[test]
     fn malformed_text_is_stripped_before_rendering() {
         assert_eq!(sanitize("safe\u{1b}[31m text"), "safe[31m text");
+    }
+
+    fn render_buffer_text(terminal: &Terminal<TestBackend>) -> String {
+        let buf = terminal.backend().buffer();
+        let area = buf.area;
+        let mut out = String::new();
+        for y in 0..area.height {
+            for x in 0..area.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn is_raw_ansi_primary(color: Color) -> bool {
+        matches!(
+            color,
+            Color::Cyan
+                | Color::Yellow
+                | Color::Magenta
+                | Color::Green
+                | Color::Red
+                | Color::Blue
+                | Color::DarkGray
+                | Color::Black
+                | Color::LightCyan
+                | Color::LightYellow
+                | Color::LightMagenta
+                | Color::LightGreen
+                | Color::LightRed
+                | Color::LightBlue
+        )
+    }
+
+    fn demo_rich_app(monochrome: bool) -> App {
+        let state = Reducer::new().reduce(fixtures::demo_events());
+        let mut app = App::new(state.projections());
+        let demo_inq = fixtures::demo_inquisition_projection();
+        app.set_fleet_portfolio(Some(crate::fleet::demo_fleet_portfolio()));
+        app.set_pr_workbench(Some(crate::workbench::demo_pr_workbench(&demo_inq)));
+        app.set_warroom(Some(crate::warroom::demo_warroom_state(&demo_inq)));
+        app.set_repo_scorecard(Some(crate::warroom::demo_repo_scorecard()));
+        app.set_group_scorecard(Some(crate::warroom::demo_group_scorecard()));
+        app.set_source_metadata(
+            "fixture/replay",
+            SourceFreshness::Fresh,
+            SourceFreshness::Fresh,
+        );
+        app.set_monochrome(monochrome);
+        app
+    }
+
+    #[test]
+    fn celestial_atelier_palette_uses_calibrated_truecolor_rgb_and_no_ansi_primaries() {
+        let mut app = demo_rich_app(false);
+        let backend = TestBackend::new(120, 36);
+        let mut terminal = Terminal::new(backend).expect("terminal");
+
+        for tab in DetailTab::all() {
+            app.active_tab = tab;
+            app.simulation_drawer_open = tab == DetailTab::Review;
+            terminal.draw(|frame| draw(frame, &app)).expect("draw");
+            let buf = terminal.backend().buffer();
+            for cell in buf.content() {
+                assert!(
+                    !is_raw_ansi_primary(cell.fg),
+                    "raw 16-color ANSI foreground {:?} leaked on tab {:?}",
+                    cell.fg,
+                    tab
+                );
+                assert!(
+                    !is_raw_ansi_primary(cell.bg),
+                    "raw 16-color ANSI background {:?} leaked on tab {:?}",
+                    cell.bg,
+                    tab
+                );
+            }
+        }
+
+        // Verify exact Celestial Atelier signature tones on the default Summary tab.
+        app.active_tab = DetailTab::Summary;
+        app.simulation_drawer_open = false;
+        terminal.draw(|frame| draw(frame, &app)).expect("draw");
+        let buf = terminal.backend().buffer();
+        let text = render_buffer_text(&terminal);
+
+        assert!(text.contains("◆ AMNION"), "missing brand mark:\n{text}");
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.symbol() == "◆" && c.fg == atelier::DECAPOD_VERMILION),
+            "expected Vermilion diamond brand mark"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.symbol() == "A" && c.fg == atelier::WARM_IVORY),
+            "expected Warm Ivory AMNION wordmark"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.symbol() == "╭" && c.fg == atelier::MUTED_SLATE),
+            "expected Muted Slate rounded corner on unfocused pane"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.symbol() == "╭" && c.fg == atelier::FOCUS_SLATE),
+            "expected Focus Slate rounded corner on focused detail pane"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.fg == atelier::CELESTIAL_MIST && c.bg == atelier::OBSIDIAN_SURFACE),
+            "expected Celestial Mist active tab on Obsidian Surface"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.symbol() == "▌" && c.bg == atelier::OBSIDIAN_SURFACE),
+            "expected Obsidian Surface selected intent row with left accent rail"
+        );
+        assert!(
+            buf.content()
+                .iter()
+                .any(|c| c.fg == atelier::CHAMPAGNE_SILVER),
+            "expected Champagne Silver secondary labels"
+        );
+
+        // Modal overlay also stays strictly inside calibrated truecolor palette.
+        app.input_mode = InputMode::ComposeIntent {
+            buffer: "Refine terminal aesthetics".to_string(),
+        };
+        terminal
+            .draw(|frame| draw(frame, &app))
+            .expect("draw modal");
+        let modal_buf = terminal.backend().buffer();
+        for cell in modal_buf.content() {
+            assert!(!is_raw_ansi_primary(cell.fg));
+            assert!(!is_raw_ansi_primary(cell.bg));
+        }
+        assert!(
+            modal_buf
+                .content()
+                .iter()
+                .any(|c| c.bg == atelier::OBSIDIAN_SURFACE),
+            "expected floating Obsidian Surface modal"
+        );
+    }
+
+    #[test]
+    fn rounded_frames_adapt_gracefully_between_wide_120x36_and_compact_68x16() {
+        let app = demo_rich_app(false);
+
+        // Wide 120x36: rounded frames, side-by-side layout, full footer legend visible.
+        let mut wide_term = Terminal::new(TestBackend::new(120, 36)).expect("wide terminal");
+        wide_term
+            .draw(|frame| draw(frame, &app))
+            .expect("draw 120x36");
+        let wide_text = render_buffer_text(&wide_term);
+        for corner in ["╭", "╮", "╰", "╯"] {
+            assert!(
+                wide_text.contains(corner),
+                "wide 120x36 missing rounded corner {corner}:\n{wide_text}"
+            );
+        }
+        assert!(wide_text.contains("◆ AMNION"));
+        assert!(
+            wide_text.contains("q quit"),
+            "wide footer clipped:\n{wide_text}"
+        );
+
+        // Compact 68x16: stacked layout with rounded frames cleanly degrading horizontal padding.
+        let mut compact_term = Terminal::new(TestBackend::new(68, 16)).expect("compact terminal");
+        compact_term
+            .draw(|frame| draw(frame, &app))
+            .expect("draw 68x16");
+        let compact_text = render_buffer_text(&compact_term);
+        for corner in ["╭", "╮", "╰", "╯"] {
+            assert!(
+                compact_text.contains(corner),
+                "compact 68x16 missing rounded corner {corner}:\n{compact_text}"
+            );
+        }
+        assert!(compact_text.contains("AMNION"));
+        assert!(compact_text.contains("[MODE:RO]"));
+    }
+
+    #[test]
+    fn monochrome_mode_and_env_detection_preserve_fidelity_without_rgb_colors() {
+        assert!(should_use_monochrome(true, false, None));
+        assert!(should_use_monochrome(false, true, None));
+        assert!(should_use_monochrome(false, false, Some("dumb")));
+        assert!(should_use_monochrome(false, false, Some(" DUMB ")));
+        assert!(!should_use_monochrome(false, false, Some("xterm-256color")));
+        assert!(!should_use_monochrome(false, false, None));
+
+        let mut app = demo_rich_app(true);
+        for (width, height) in [(120, 36), (68, 16)] {
+            let mut terminal =
+                Terminal::new(TestBackend::new(width, height)).expect("mono terminal");
+            for tab in DetailTab::all() {
+                app.active_tab = tab;
+                terminal.draw(|frame| draw(frame, &app)).expect("draw mono");
+                let buf = terminal.backend().buffer();
+                for cell in buf.content() {
+                    assert!(
+                        !matches!(cell.fg, Color::Rgb(_, _, _)),
+                        "monochrome leaked RGB fg {:?} on {:?} ({width}x{height})",
+                        cell.fg,
+                        tab
+                    );
+                    assert!(
+                        !matches!(cell.bg, Color::Rgb(_, _, _)),
+                        "monochrome leaked RGB bg {:?} on {:?} ({width}x{height})",
+                        cell.bg,
+                        tab
+                    );
+                }
+            }
+            app.active_tab = DetailTab::Summary;
+            terminal
+                .draw(|frame| draw(frame, &app))
+                .expect("draw mono summary");
+            let text = render_buffer_text(&terminal);
+            assert!(text.contains("AMNION"));
+            assert!(text.contains("[MODE:RO]"));
+            assert!(text.contains("╭") && text.contains("╯"));
+        }
+    }
+
+    #[test]
+    fn render_celestial_atelier_snapshot_wide_and_compact() {
+        let app = demo_rich_app(false);
+        let mut terminal = Terminal::new(TestBackend::new(120, 36)).expect("snapshot terminal");
+        terminal.draw(|frame| draw(frame, &app)).expect("draw");
+        let snapshot = render_buffer_text(&terminal);
+        assert!(snapshot.contains("◆ AMNION"));
+        assert!(snapshot.contains("Intents ("));
+        assert!(snapshot.contains("Summary · Quiet · calm"));
+        assert!(snapshot.contains("Operational State:"));
+        println!("\n=== AMNION CELESTIAL ATELIER (120x36) ===\n{snapshot}");
     }
 }
