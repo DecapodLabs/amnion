@@ -85,6 +85,18 @@
         "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ]
+    },
+    {
+      "id": "cp-release-plz-cascade-1",
+      "summary": "Automate release-plz cuts, Apple Silicon release assets, release cascade dispatch, pinned Decapod CI install, and verified release-only PR validation",
+      "input_digest": "sha256:850a399c9644b04d84a4c231bbee4bad482bbb6227c1c6c127aee8d14c4286df",
+      "proof_refs": [
+        ".github/release.toml",
+        ".github/workflows/decapod-validate.yml",
+        ".github/workflows/release.yml",
+        "tests/release_liveness_41.rs",
+        "tests/release_workflow_contract.rs"
+      ]
     }
   ],
   "intents": {
