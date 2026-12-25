@@ -7679,6 +7679,33 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
         projection.commit_sha = Some(commit_sha);
     }
     // Pass-through run-bound model configuration (never inventing defaults in Amnion).
+    if let Some(ref binding) = event.inference_binding {
+        if let Some(ref provider) = binding.provider
+            && !provider.trim().is_empty()
+        {
+            projection.model_binding.provider = Some(provider.clone());
+        }
+        if let Some(ref model) = binding.model
+            && !model.trim().is_empty()
+        {
+            projection.model_binding.model = Some(model.clone());
+        }
+        if let Some(ref effort) = binding.reasoning_effort
+            && !effort.trim().is_empty()
+        {
+            projection.model_binding.reasoning_effort = Some(effort.clone());
+        }
+        if let Some(ref egress) = binding.egress_scope
+            && !egress.trim().is_empty()
+        {
+            projection.model_binding.egress_scope = Some(egress.clone());
+        }
+        if let Some(ref cfg_rev) = binding.config_revision
+            && !cfg_rev.trim().is_empty()
+        {
+            projection.model_binding.config_revision = Some(cfg_rev.clone());
+        }
+    }
     if let Some(provider) = event
         .payload_string("provider")
         .or_else(|| event.payload_string("provider_name"))

@@ -179,6 +179,72 @@ fn maturity_scorecard_enforces_zero_false_positive_denominators_and_group_min_ti
     assert_eq!(rollup.effective_group_tier, ScorecardTier::Unscored);
     assert_eq!(rollup.unobserved_repo_count, 1);
     assert!(!rollup.grants_current_readiness);
+
+    // 6. Live Decapod 0.201.2 `observe.scorecard` rules schema preserves passed/failed/unobserved rules and commit/branch fallback.
+    let decapod_0201_json = json!({
+        "result": {
+            "schema_version": "decapod.scorecard.v1",
+            "overall_tier": "unobserved",
+            "rules": [
+                {
+                    "rule_id": "verify.bronze.required_profile",
+                    "title": "Required proof profile declared",
+                    "status": "passed",
+                    "evidence_digest": "sha256:aaa111"
+                },
+                {
+                    "rule_id": "specs.bronze.canonical_living_specs_present",
+                    "title": "Canonical living specs present",
+                    "status": "passed",
+                    "evidence_digest": "sha256:bbb222"
+                },
+                {
+                    "rule_id": "verify.silver.flakiness_budget",
+                    "title": "Flakiness budget",
+                    "status": "unobserved"
+                }
+            ]
+        }
+    });
+    let specs_fallback = json!({
+        "result": {
+            "snapshot": {
+                "worktree": {
+                    "head_commit": "e488f222c2acb0ce3f8a7a53473376a191cdd827",
+                    "branch": "agent/v050"
+                }
+            }
+        }
+    });
+    let live_sc = RepoScorecardV1::synthesize_from_inputs(
+        "DecapodLabs/amnion",
+        &RpcOpOutcome::Available(decapod_0201_json),
+        &RpcOpOutcome::Available(specs_fallback),
+        &RpcOpOutcome::capability_unavailable("observe.validation_plan", "unused"),
+        None,
+        "2026-12-24T23:55:00Z",
+    );
+    assert_eq!(live_sc.pass_dimension_count, 2);
+    assert_eq!(live_sc.unobserved_dimension_count, 1);
+    assert_eq!(live_sc.tier, ScorecardTier::Unscored);
+    assert_eq!(
+        live_sc.commit_sha,
+        "e488f222c2acb0ce3f8a7a53473376a191cdd827"
+    );
+    assert_eq!(live_sc.branch, "agent/v050");
+    assert_eq!(
+        live_sc.dimensions[0].label,
+        "Required proof profile declared"
+    );
+    assert_eq!(live_sc.dimensions[0].denominator_display(), "1/1");
+    assert_eq!(
+        live_sc.dimensions[0].evidence_digests,
+        vec!["sha256:aaa111".to_string()]
+    );
+    assert_eq!(
+        live_sc.dimensions[2].denominator_display(),
+        "unobserved (0/0)"
+    );
 }
 
 #[test]

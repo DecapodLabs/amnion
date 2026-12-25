@@ -478,15 +478,21 @@ impl PincherSourceAdapter {
             .build()
             .new_agent();
 
-        let runs_url = format!("{base_url}/v1/runs");
+        let encoded_repo = encode_query_component(&self.config.repo.to_string_lossy());
+        let runs_url = format!("{base_url}/v1/runs?repo={encoded_repo}");
         let runs_body = http_get_text(&agent, &runs_url, auth_token.as_deref())?;
         let run_ids = extract_run_ids(&runs_body);
 
         let mut collected = Vec::new();
         if run_ids.is_empty() {
             // Try global events endpoint as fallback when runs list is empty or flattened.
-            let events_url = format!("{base_url}/v1/events");
-            if let Ok(body) = http_get_text(&agent, &events_url, auth_token.as_deref()) {
+            let events_url = format!("{base_url}/v1/events?repo={encoded_repo}");
+            if let Ok(body) = http_get_events_or_sse(
+                &agent,
+                &events_url,
+                auth_token.as_deref(),
+                self.config.http_timeout_ms,
+            ) {
                 for event in parse_events_payload(&body, "http", diagnostics) {
                     if self.remember_event(&event) {
                         collected.push(event);
@@ -498,8 +504,23 @@ impl PincherSourceAdapter {
 
         for run_id in run_ids {
             let after_seq = self.run_cursors.get(&run_id).copied().unwrap_or(0);
-            let events_url = format!("{base_url}/v1/runs/{run_id}/events?after_seq={after_seq}");
-            match http_get_text(&agent, &events_url, auth_token.as_deref()) {
+            let encoded_run = encode_query_component(&run_id);
+            let legacy_events_url = format!(
+                "{base_url}/v1/runs/{encoded_run}/events?repo={encoded_repo}&after_seq={after_seq}"
+            );
+            let sse_events_url = format!(
+                "{base_url}/v1/events?repo={encoded_repo}&run_id={encoded_run}&after_seq={after_seq}"
+            );
+            let fetch =
+                http_get_text(&agent, &legacy_events_url, auth_token.as_deref()).or_else(|_| {
+                    http_get_events_or_sse(
+                        &agent,
+                        &sse_events_url,
+                        auth_token.as_deref(),
+                        self.config.http_timeout_ms,
+                    )
+                });
+            match fetch {
                 Ok(body) => {
                     for event in parse_events_payload(&body, "http", diagnostics) {
                         if let Some(seq) = event.sequence {
@@ -567,6 +588,92 @@ fn http_get_text(
         .body_mut()
         .read_to_string()
         .map_err(|err| format!("failed reading HTTP body from {url}: {err}"))
+}
+
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Fetches events from either a bounded JSON/JSONL endpoint or Pincher's live
+/// SSE `/v1/events` replay stream without blocking until global timeout.
+fn http_get_events_or_sse(
+    agent: &ureq::Agent,
+    url: &str,
+    auth_token: Option<&str>,
+    http_timeout_ms: u64,
+) -> Result<String, String> {
+    let sse_read_ms = http_timeout_ms.clamp(50, 250);
+    let sse_agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_millis(http_timeout_ms)))
+        .timeout_recv_response(Some(Duration::from_millis(http_timeout_ms)))
+        .timeout_recv_body(Some(Duration::from_millis(sse_read_ms)))
+        .build()
+        .new_agent();
+    let _ = agent;
+    let mut req = sse_agent.get(url);
+    if let Some(token) = auth_token
+        && !token.is_empty()
+    {
+        req = req.header("Authorization", &format!("Bearer {token}"));
+    }
+    let mut response = req
+        .call()
+        .map_err(|err| format!("HTTP request to {url} failed: {err}"))?;
+    let is_sse = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+    if !is_sse {
+        return response
+            .body_mut()
+            .read_to_string()
+            .map_err(|err| format!("failed reading HTTP body from {url}: {err}"));
+    }
+
+    let mut reader = BufReader::new(response.body_mut().as_reader());
+    let mut jsonl = String::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(_) => {
+                let trimmed = line.trim();
+                if let Some(data) = trimmed.strip_prefix("data:") {
+                    let payload = data.trim();
+                    if !payload.is_empty() {
+                        jsonl.push_str(payload);
+                        jsonl.push('\n');
+                    }
+                }
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                // Bounded SSE replay window elapsed; return all replayed events cleanly.
+                break;
+            }
+            Err(err) => {
+                if !jsonl.is_empty() {
+                    break;
+                }
+                return Err(format!("failed reading SSE body from {url}: {err}"));
+            }
+        }
+    }
+    Ok(jsonl)
 }
 
 fn extract_run_ids(raw: &str) -> Vec<String> {
@@ -783,9 +890,9 @@ pub struct ModelCatalogEntry {
     pub id: String,
     #[serde(default)]
     pub provider: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "display_label")]
     pub display_name: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "supported_efforts")]
     pub reasoning_efforts: Vec<String>,
     #[serde(default)]
     pub supports_tools: Option<bool>,
@@ -872,7 +979,7 @@ pub struct InitRepoRequest {
 pub struct InitRepoResponse {
     #[serde(default)]
     pub initialized: bool,
-    #[serde(default)]
+    #[serde(default, alias = "requested_path")]
     pub path: String,
     #[serde(default)]
     pub repo_id: Option<String>,
@@ -884,6 +991,18 @@ pub struct InitRepoResponse {
     pub message: Option<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl InitRepoResponse {
+    /// Returns Pincher's canonicalized path when reported, falling back to `path`.
+    pub fn canonical_or_requested_path(&self) -> &str {
+        self.extra
+            .get("canonical_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(self.path.as_str())
+    }
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1028,7 +1147,18 @@ impl PincherClient {
             "create_git_if_missing": create_git_if_missing,
         });
         let text = self.post_json(&url, &body)?;
-        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
+        let mut resp: InitRepoResponse = serde_json::from_str(&text)
+            .map_err(|err| PincherClientError::Decode(err.to_string()))?;
+        if let Some(canonical) = resp
+            .extra
+            .get("canonical_path")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            resp.path = canonical.to_string();
+        }
+        Ok(resp)
     }
 
     /// Submit a typed `darkmatter.orchestration_envelope.v1` payload to Pincher
@@ -1419,5 +1549,135 @@ mod tests {
             }
             other => panic!("unexpected error variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn model_catalog_and_init_repo_deserialize_pincher_v060_wire_aliases() {
+        let catalog_json = r#"{
+            "schema_version": "pincher.model_catalog.v1",
+            "provider": "nvidia",
+            "models": [{
+                "id": "mistralai/mistral-large-4-1t-a52b",
+                "display_label": "Mistral Large 4",
+                "provider": "nvidia",
+                "supported_efforts": ["low", "medium", "high"],
+                "supports_tools": true,
+                "context_window": 131072
+            }]
+        }"#;
+        let catalog: ModelCatalogResponse =
+            serde_json::from_str(catalog_json).expect("deserialize pincher catalog");
+        assert_eq!(catalog.models.len(), 1);
+        assert_eq!(
+            catalog.models[0].display_name.as_deref(),
+            Some("Mistral Large 4")
+        );
+        assert_eq!(
+            catalog.models[0].reasoning_efforts,
+            vec!["low", "medium", "high"]
+        );
+
+        let init_json = r#"{
+            "schema_version": "pincher.init_repo.v1",
+            "requested_path": "/tmp/demo",
+            "canonical_path": "/private/tmp/demo",
+            "initialized": true,
+            "message": "initialized"
+        }"#;
+        let init: InitRepoResponse =
+            serde_json::from_str(init_json).expect("deserialize pincher init receipt");
+        assert!(init.initialized);
+        assert_eq!(init.path, "/tmp/demo");
+        assert_eq!(init.canonical_or_requested_path(), "/private/tmp/demo");
+
+        let refused_json = r#"{
+            "schema_version": "pincher.init_repo.v1",
+            "requested_path": "/tmp/missing",
+            "canonical_path": null,
+            "initialized": false,
+            "message": "refused"
+        }"#;
+        let refused: InitRepoResponse =
+            serde_json::from_str(refused_json).expect("deserialize refused pincher init receipt");
+        assert!(!refused.initialized);
+        assert_eq!(refused.canonical_or_requested_path(), "/tmp/missing");
+    }
+
+    #[test]
+    fn poll_http_sends_repo_query_and_falls_back_to_pincher_sse_events_endpoint() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let seen_paths = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = Arc::clone(&seen_paths);
+
+        let handle = thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                seen_clone.lock().unwrap().push(path.clone());
+
+                if path.starts_with("/v1/runs?") {
+                    let body =
+                        r#"{"schema_version":"pincher.host.v1","runs":[{"run_id":"run-sse-1"}]}"#;
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else if path.starts_with("/v1/runs/run-sse-1/events") {
+                    let body = r#"{"error":"not found"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                } else if path.starts_with("/v1/events?") {
+                    let ev = r#"{"schema_version":"pincher.host.v1","event_id":"evt-sse-1","sequence":1,"event_type":"intent.created","source_timestamp":"2026-12-24T23:55:00Z","source_type":"pincher","freshness":"fresh","intent_id":"int-sse-1","run_id":"run-sse-1","inference_binding":{"provider":"nvidia","model":"qwen/qwen4-35b-a3b"},"payload":{"title":"Live SSE"}}"#;
+                    let body = format!("id: evt-sse-1\nevent: intent.created\ndata: {ev}\n\n");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+        });
+
+        let dir = tempdir().expect("tempdir");
+        let cfg = PincherSourceConfig::for_repo(dir.path())
+            .with_pincher_url(format!("http://{addr}"))
+            .with_auth_token("tok");
+        let mut adapter = PincherSourceAdapter::new(cfg);
+        let ts = parse_iso8601_unix_seconds("2026-12-24T23:55:05Z").unwrap() as u64;
+        let poll = adapter.poll_at(ts);
+        handle.join().expect("server thread");
+
+        assert_eq!(poll.events.len(), 1);
+        assert_eq!(poll.events[0].event_id, "evt-sse-1");
+        assert_eq!(
+            poll.events[0]
+                .inference_binding
+                .as_ref()
+                .and_then(|b| b.model.as_deref()),
+            Some("qwen/qwen4-35b-a3b")
+        );
+        let paths = seen_paths.lock().unwrap();
+        assert!(paths[0].starts_with("/v1/runs?repo="));
+        assert!(paths.iter().any(|p| p.starts_with("/v1/events?repo=")));
     }
 }

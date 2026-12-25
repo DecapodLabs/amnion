@@ -579,7 +579,7 @@ case "$cmd" in
     printf '{"runs":[{"run_id":"run-cli-1"}]}'
     ;;
   events)
-    printf '{"events":[{"schema_version":"pincher.host.v1","event_id":"cli-1","event_type":"intent.created","source_timestamp":"2026-12-05T12:00:00Z","source_type":"pincher","sequence":1,"intent_id":"intent/cli","run_id":"run-cli-1","payload":{"title":"CLI Run"}}]}'
+    printf '{"events":[{"schema_version":"pincher.host.v1","event_id":"cli-1","event_type":"intent.created","source_timestamp":"2026-12-05T12:00:00Z","source_type":"pincher","freshness":"fresh","sequence":1,"intent_id":"intent/cli","run_id":"run-cli-1","inference_binding":{"provider":"nvidia","model":"mistralai/mistral-large-4-1t-a52b","egress_scope":"hosted","config_revision":"cfg_1"},"payload":{"title":"CLI Run"}}]}'
     ;;
   run)
     printf '{"request_id":"req-cli-submit","intent_id":"intent/new","message":"accepted by pincher"}'
@@ -587,7 +587,22 @@ case "$cmd" in
   pause)
     printf '{"request_id":"req-cli-pause","message":"pause recorded"}'
     ;;
+  resume)
+    for arg in "$@"; do
+      if [ "$arg" = "--json" ]; then
+        printf 'error: unexpected argument --json found' >&2
+        exit 2
+      fi
+    done
+    printf '{"request_id":"req-cli-resume","message":"resume recorded"}'
+    ;;
   cancel)
+    for arg in "$@"; do
+      if [ "$arg" = "--json" ]; then
+        printf 'error: unexpected argument --json found' >&2
+        exit 2
+      fi
+    done
     printf 'not allowed' >&2
     exit 1
     ;;
@@ -610,6 +625,19 @@ esac
     assert_eq!(poll.events[0].intent_id.as_deref(), Some("intent/cli"));
     assert_eq!(poll.freshness, SourceFreshness::Fresh);
 
+    // Top-level pincher.host.v1 inference_binding flows into projection.model_binding.
+    let reduced = Reducer::new().reduce(poll.events.clone());
+    let cli_proj = reduced
+        .projections()
+        .into_iter()
+        .find(|p| p.intent_id == "intent/cli")
+        .expect("cli projection");
+    assert_eq!(cli_proj.model_binding.provider.as_deref(), Some("nvidia"));
+    assert_eq!(
+        cli_proj.model_binding.model.as_deref(),
+        Some("mistralai/mistral-large-4-1t-a52b")
+    );
+
     // Second poll respects sequence cursor and returns no duplicate events.
     let poll2 = adapter.poll_at(now_ts + 5);
     assert!(poll2.events.is_empty());
@@ -624,6 +652,11 @@ esac
     assert_eq!(pause_receipt.state, ReceiptState::Acknowledged);
     assert_eq!(pause_receipt.request_id, "req-cli-pause");
     assert!(!pause_receipt.authoritative);
+
+    let resume_receipt = router.resume_run(dir.path(), "run-cli-1", Some("continue"));
+    assert_eq!(resume_receipt.state, ReceiptState::Acknowledged);
+    assert_eq!(resume_receipt.request_id, "req-cli-resume");
+    assert!(!resume_receipt.authoritative);
 
     let cancel_receipt = router.cancel_run(dir.path(), "run-cli-1");
     assert_eq!(cancel_receipt.state, ReceiptState::Rejected);

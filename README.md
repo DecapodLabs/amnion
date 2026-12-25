@@ -1,6 +1,6 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.201.0-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.201.2-dc2626)](https://github.com/DecapodLabs/decapod)
 
 **A calm terminal UI for supervising Decapod-governed coding agent work.**
 
@@ -48,7 +48,7 @@ amnion --scan ./workspace-repos
 amnion --repo . --json
 ```
 
-## CLI & Development Reference (`v0.4.1`)
+## CLI & Development Reference (`v0.5.0`)
 
 When running from a local source checkout, replace `amnion` with `cargo run --`:
 
