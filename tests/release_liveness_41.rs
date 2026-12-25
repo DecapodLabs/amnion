@@ -78,29 +78,50 @@ fn crate_metadata_and_lockfile_stay_synchronized_for_crates_io_publication() {
 }
 
 #[test]
-fn publish_crates_workflow_enforces_tag_version_alignment_and_locked_publish() {
-    let workflow = fs::read_to_string(repo_root().join(".github/workflows/publish-crates.yml"))
-        .expect("read .github/workflows/publish-crates.yml");
+fn release_workflow_enforces_release_plz_tag_alignment_and_locked_build() {
+    assert!(
+        !repo_root()
+            .join(".github/workflows/publish-crates.yml")
+            .exists(),
+        "legacy publish-crates.yml must be retired in favor of release.yml"
+    );
+
+    let release_toml = fs::read_to_string(repo_root().join(".github/release.toml"))
+        .expect("read .github/release.toml");
+    assert!(
+        release_toml.contains("git_tag_name = \"v{{ version }}\""),
+        "release.toml must enforce v{{{{ version }}}} tag format"
+    );
+    assert!(
+        release_toml.contains("changelog_update = true")
+            && release_toml.contains("changelog_path = \"CHANGELOG.md\""),
+        "release.toml must update CHANGELOG.md"
+    );
+
+    let workflow = fs::read_to_string(repo_root().join(".github/workflows/release.yml"))
+        .expect("read .github/workflows/release.yml");
 
     assert!(
         workflow.contains("'v*'"),
-        "publish-crates.yml must trigger on v* release tags"
+        "release.yml must trigger on v* release tags"
     );
     assert!(
         workflow.contains("workflow_dispatch"),
-        "publish-crates.yml must support workflow_dispatch"
+        "release.yml must support workflow_dispatch"
     );
     assert!(
-        workflow.contains("https://crates.io/api/v1/crates/amnion-ai/${VERSION}"),
-        "publish-crates.yml must check idempotency against crates.io amnion-ai/${{VERSION}}"
+        workflow.contains("release-plz/action@v0.5")
+            && workflow.contains("config: .github/release.toml")
+            && workflow.contains("CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}"),
+        "release.yml must automate crates.io publication via release-plz with CARGO_REGISTRY_TOKEN"
     );
     assert!(
-        workflow.contains("github.ref_type") && workflow.contains("v${VERSION}"),
-        "publish-crates.yml must fail-closed if a release tag drifts from Cargo.toml version"
+        workflow.contains("v${CARGO_VERSION}") && workflow.contains("RELEASE_TAG"),
+        "release.yml must fail-closed if a release tag drifts from Cargo.toml version"
     );
     assert!(
-        workflow.contains("cargo publish --locked"),
-        "publish-crates.yml must publish with --locked"
+        workflow.contains("cargo build --release --locked --bin amnion"),
+        "release.yml must build native Apple Silicon release binary with --locked"
     );
 
     let readme = fs::read_to_string(repo_root().join("README.md")).expect("read README.md");
