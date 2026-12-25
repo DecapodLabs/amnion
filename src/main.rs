@@ -32,6 +32,7 @@ use amnion::warroom::{
 };
 use amnion::workbench::{PrReviewWorkbench, demo_pr_workbench};
 use amnion::{fixtures, ui};
+use clap::builder::styling::{Effects, RgbColor, Style as ClapStyle, Styles as ClapStyles};
 use clap::{Parser, Subcommand};
 use crossterm::event::{self, Event};
 use crossterm::execute;
@@ -43,26 +44,65 @@ use ratatui::backend::CrosstermBackend;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
+
+fn molecular_cli_styles() -> ClapStyles {
+    ClapStyles::styled()
+        .header(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(224, 72, 38).into()))
+                .effects(Effects::BOLD),
+        )
+        .usage(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(243, 240, 232).into()))
+                .effects(Effects::BOLD),
+        )
+        .literal(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(124, 198, 232).into()))
+                .effects(Effects::BOLD),
+        )
+        .placeholder(ClapStyle::new().fg_color(Some(RgbColor(152, 158, 172).into())))
+        .valid(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(110, 207, 158).into()))
+                .effects(Effects::BOLD),
+        )
+        .invalid(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(238, 108, 108).into()))
+                .effects(Effects::BOLD),
+        )
+        .error(
+            ClapStyle::new()
+                .fg_color(Some(RgbColor(238, 108, 108).into()))
+                .effects(Effects::BOLD),
+        )
+}
 
 #[derive(Debug, Parser)]
 #[command(
     name = "amnion",
     version,
-    about = "A calm terminal projection client for governed agent work"
+    styles = molecular_cli_styles(),
+    about = "A calm terminal projection client for governed agent work",
+    long_about = "Amnion — Calm terminal projection client for Decapod-governed agent work backed by Pincher.\n\nAmnion renders reconciled governance state, progressive custody drill-downs, and\nreceipt-backed session controls without turning the terminal into a raw log firehose.",
+    after_help = "Quick Start:\n  amnion --fixture          Explore all contract states with deterministic local fixtures\n  amnion --repo .           Watch live Pincher runs and read-only Decapod custody\n  amnion --monochrome       Disable truecolor styling (also honored automatically via NO_COLOR)\n\nAuthority Boundary:\n  Amnion (projection & controls)  ·  Pincher (execution runtime)  ·  Decapod (governance truth)"
 )]
 struct Cli {
     /// Repository path to inspect (defaults to current working directory)
     #[arg(long, global = true)]
     repo: Option<PathBuf>,
 
-    /// Path to a `decapod.federation.group.v1` manifest (JSON or TOML) for multi-repo Portfolio Inbox (#28)
+    /// Path to a `decapod.federation.group.v1` manifest (JSON or TOML) for multi-repo Portfolio Inbox
     #[arg(long, global = true)]
     group: Option<PathBuf>,
 
-    /// Directory to scan read-only for local Decapod repositories (#28)
+    /// Directory to scan read-only for local Decapod repositories
     #[arg(long, global = true)]
     scan: Option<PathBuf>,
 
@@ -116,23 +156,23 @@ enum Commands {
         #[command(subcommand)]
         action: IntakeCommand,
     },
-    /// Multi-repo group Portfolio Inbox, FleetDispute triage, handoffs & delivery approvals (#28)
+    /// Multi-repo group Portfolio Inbox, FleetDispute triage, handoffs & delivery approvals
     Fleet,
-    /// Interactive Agent-PR Review Workbench & Pre-Merge Simulation report (#29)
+    /// Interactive Agent-PR Review Workbench & Pre-Merge Simulation report
     Review {
         /// Emphasize pre-merge counterfactual simulation preconditions in text output
         #[arg(long)]
         simulate: bool,
     },
-    /// Terminal Incident War-Room triage and closed-loop PostmortemHardeningPlan handoff (#30)
+    /// Terminal Incident War-Room triage and closed-loop PostmortemHardeningPlan handoff
     Warroom {
         /// Generate and emit a `decapod.postmortem.v1` hardening plan from the War-Room incident
         #[arg(long)]
         capture_postmortem: bool,
     },
-    /// Engineering Maturity Scorecard monitor (`decapod.scorecard.v1`) for repo or group (#30)
+    /// Engineering Maturity Scorecard monitor (`decapod.scorecard.v1`) for repo or group
     Scorecard,
-    /// Opt-in pinned-cursor return-to-work evidence digest derived from canonical receipts (#49)
+    /// Opt-in pinned-cursor return-to-work evidence digest derived from canonical receipts
     Digest {
         /// Pinned observation cursor identifier
         #[arg(long)]
@@ -141,7 +181,7 @@ enum Commands {
         #[arg(long)]
         decisions_file: Option<PathBuf>,
     },
-    /// Retrieve durable outstanding human-only decisions surviving absent UI/session (#49)
+    /// Retrieve durable outstanding human-only decisions surviving absent UI/session
     Decisions {
         /// Optional path to a durable asynchronous human decisions JSON snapshot
         #[arg(long)]
@@ -541,41 +581,74 @@ impl LiveRuntime {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[derive(Debug)]
+struct ReportedJsonError;
+
+impl std::fmt::Display for ReportedJsonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("command failed (structured JSON error emitted)")
+    }
+}
+
+impl std::error::Error for ReportedJsonError {}
+
+fn print_cli_error(message: &str, monochrome: bool) {
+    let clean = message.trim();
+    if io::stderr().is_terminal() && !monochrome && std::env::var_os("NO_COLOR").is_none() {
+        eprintln!(
+            "\x1b[1;38;2;224;72;38m◈ amnion\x1b[0m \x1b[38;2;104;111;126m·\x1b[0m \x1b[1;38;2;238;108;108merror:\x1b[0m \x1b[38;2;243;240;232m{clean}\x1b[0m"
+        );
+    } else {
+        eprintln!("amnion: {clean}");
+    }
+}
+
+fn main() -> ExitCode {
     let cli = Cli::parse();
+    let monochrome = cli.monochrome || std::env::var_os("NO_COLOR").is_some();
+    match run(&cli, monochrome) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if err.downcast_ref::<ReportedJsonError>().is_none() {
+                print_cli_error(&err.to_string(), monochrome);
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
     let repo = cli
         .repo
         .clone()
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
     match &cli.command {
-        Some(Commands::Todo { action }) => return run_todo_command(&cli, &repo, action),
+        Some(Commands::Todo { action }) => return run_todo_command(cli, &repo, action),
         Some(Commands::Inquisition { degraded }) => {
-            return run_inquisition_command(&cli, &repo, *degraded);
+            return run_inquisition_command(cli, &repo, *degraded);
         }
-        Some(Commands::Intake { action }) => return run_intake_command(&cli, &repo, action),
-        Some(Commands::Fleet) => return run_fleet_command(&cli, &repo),
-        Some(Commands::Review { simulate }) => return run_review_command(&cli, &repo, *simulate),
+        Some(Commands::Intake { action }) => return run_intake_command(cli, &repo, action),
+        Some(Commands::Fleet) => return run_fleet_command(cli, &repo),
+        Some(Commands::Review { simulate }) => return run_review_command(cli, &repo, *simulate),
         Some(Commands::Warroom { capture_postmortem }) => {
-            return run_warroom_command(&cli, &repo, *capture_postmortem);
+            return run_warroom_command(cli, &repo, *capture_postmortem);
         }
-        Some(Commands::Scorecard) => return run_scorecard_command(&cli, &repo),
+        Some(Commands::Scorecard) => return run_scorecard_command(cli, &repo),
         Some(Commands::Digest {
             cursor,
             decisions_file,
-        }) => return run_digest_command(&cli, &repo, cursor.as_deref(), decisions_file.as_deref()),
+        }) => return run_digest_command(cli, &repo, cursor.as_deref(), decisions_file.as_deref()),
         Some(Commands::Decisions {
             decisions_file,
             repo_id,
-        }) => return run_decisions_command(&cli, decisions_file.as_deref(), repo_id.as_deref()),
+        }) => return run_decisions_command(cli, decisions_file.as_deref(), repo_id.as_deref()),
         None => {}
     }
 
     if cli.json {
-        return run_json_snapshot(&cli, &repo);
+        return run_json_snapshot(cli, &repo);
     }
-
-    let monochrome = cli.monochrome || std::env::var_os("NO_COLOR").is_some();
 
     let (mut app, mut live_runtime, router): (App, Option<LiveRuntime>, Box<dyn ActionRouter>) =
         if cli.fixture {
@@ -594,14 +667,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
             (app, None, Box::new(ReadOnlyActionRouter::fixture()))
         } else {
-            let mut runtime = LiveRuntime::new(&cli, repo.clone());
+            let mut runtime = LiveRuntime::new(cli, repo.clone());
             let projections = runtime.refresh();
             let mut app = App::new(projections);
             let repo_id = canonical_repo_id(&repo);
             app.set_default_repo_id(repo_id.clone());
             app.set_decapod_config(detect_repo_backend(&repo), cli.decapod_bin.clone());
             app.set_inquisition_override(runtime.latest_inquisition.clone());
-            if let Ok(Some(fleet)) = load_fleet_portfolio(&cli, &repo) {
+            if let Ok(Some(fleet)) = load_fleet_portfolio(cli, &repo) {
                 let group_sc = GroupScorecardRollup::evaluate_group_live(
                     &fleet.group,
                     cli.decapod_bin.as_deref(),
@@ -647,7 +720,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.apply_preferences(&prefs);
     }
 
-    enable_raw_mode()?;
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(
+            "interactive terminal (TTY) required for TUI — pass `--json` for structured output or run `amnion --help`"
+                .into(),
+        );
+    }
+
+    enable_raw_mode().map_err(|err| {
+        format!(
+            "interactive terminal unavailable ({err}) — run in a TTY, pass `--json` for structured output, or run `amnion --help`"
+        )
+    })?;
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen)?;
     let backend = CrosstermBackend::new(stdout);
@@ -753,6 +837,7 @@ fn run_todo_command(
                             "operation_id": err.operation_id(),
                         });
                         eprintln!("{}", serde_json::to_string_pretty(&payload)?);
+                        return Err(Box::new(ReportedJsonError));
                     }
                     Err(Box::new(err))
                 }
@@ -806,6 +891,7 @@ fn run_todo_command(
                             "operation_id": err.operation_id(),
                         });
                         eprintln!("{}", serde_json::to_string_pretty(&payload)?);
+                        return Err(Box::new(ReportedJsonError));
                     }
                     Err(Box::new(err))
                 }
@@ -1832,4 +1918,26 @@ fn run_decisions_command(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_help_uses_molecular_styles_and_renders_calm_plain_text_without_ansi() {
+        let mut cmd = Cli::command();
+        cmd.build();
+        let help = cmd.render_long_help().to_string();
+        assert!(
+            !help.contains('\x1b'),
+            "plain render_long_help must not leak raw ANSI escapes: {help}"
+        );
+        assert!(help.contains("Calm terminal projection client"));
+        assert!(help.contains("Quick Start:"));
+        assert!(help.contains("Authority Boundary:"));
+        assert!(help.contains("--monochrome"));
+        assert!(help.contains("NO_COLOR"));
+    }
 }
