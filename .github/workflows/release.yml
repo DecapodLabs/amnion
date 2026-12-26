@@ -1,0 +1,342 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      release_pr_only:
+        description: Create or update the release PR without publishing packages
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-plz:
+    name: Release PR & crates.io Publish (release-plz)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: amnion-release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Detect GitHub App credentials
+        id: auth-mode
+        shell: bash
+        env:
+          HAS_CASCADE_APP_ID: ${{ secrets.CASCADE_APP_ID != '' }}
+          HAS_CASCADE_APP_KEY: ${{ secrets.CASCADE_APP_PRIVATE_KEY != '' }}
+          HAS_GH_APP_ID: ${{ secrets.GH_APP_ID != '' }}
+          HAS_GH_APP_KEY: ${{ secrets.GH_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "${HAS_CASCADE_APP_ID}" == "true" && "${HAS_CASCADE_APP_KEY}" == "true" ]]; then
+            echo "mode=cascade_app" >> "${GITHUB_OUTPUT}"
+          elif [[ "${HAS_GH_APP_ID}" == "true" && "${HAS_GH_APP_KEY}" == "true" ]]; then
+            echo "mode=gh_app" >> "${GITHUB_OUTPUT}"
+          else
+            echo "mode=github_token" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Mint CASCADE_APP GitHub App token
+        id: cascade-app-token
+        if: steps.auth-mode.outputs.mode == 'cascade_app'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CASCADE_APP_ID }}
+          private-key: ${{ secrets.CASCADE_APP_PRIVATE_KEY }}
+          owner: DecapodLabs
+          repositories: amnion
+
+      - name: Mint GH_APP GitHub App token
+        id: gh-app-token
+        if: steps.auth-mode.outputs.mode == 'gh_app'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: DecapodLabs
+          repositories: amnion
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run release-plz
+        uses: release-plz/action@v0.5
+        with:
+          config: .github/release.toml
+          command: ${{ github.event_name == 'workflow_dispatch' && inputs.release_pr_only && 'release-pr' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ steps.cascade-app-token.outputs.token || steps.gh-app-token.outputs.token || github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+  release-assets:
+    name: Build & Upload Apple Silicon Release Assets
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'release' && github.event.action == 'published')
+    runs-on: macos-15
+    permissions:
+      contents: write
+    concurrency:
+      group: amnion-release-assets-${{ github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      commit_sha: ${{ steps.resolve.outputs.commit_sha }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.release.tag_name || github.ref }}
+          persist-credentials: false
+
+      - name: Resolve and verify release tag against Cargo.toml
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
+          GIT_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" != "arm64" ]]; then
+            echo "::error::Expected native Apple Silicon (arm64) runner, observed $(uname -m)."
+            exit 1
+          fi
+
+          if [[ "${EVENT_NAME}" == "release" ]]; then
+            RELEASE_TAG="${RELEASE_EVENT_TAG}"
+          else
+            RELEASE_TAG="${GIT_REF_NAME}"
+          fi
+
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'; expected vX.Y.Z."
+            exit 1
+          fi
+
+          CARGO_VERSION="$(awk '
+            /^\[package\]$/ { in_pkg=1; next }
+            /^\[/ { in_pkg=0 }
+            in_pkg && /^version[[:space:]]*=/ {
+              gsub(/^version[[:space:]]*=[[:space:]]*"/, "")
+              gsub(/".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)"
+
+          if [[ -z "${CARGO_VERSION}" ]]; then
+            echo "::error::Could not determine [package].version from Cargo.toml."
+            exit 1
+          fi
+
+          if [[ "${RELEASE_TAG}" != "v${CARGO_VERSION}" ]]; then
+            echo "::error::Release tag '${RELEASE_TAG}' does not match Cargo.toml version 'v${CARGO_VERSION}'."
+            exit 1
+          fi
+
+          COMMIT_SHA="$(git rev-parse HEAD)"
+          {
+            printf 'tag=%s\n' "${RELEASE_TAG}"
+            printf 'version=%s\n' "${CARGO_VERSION}"
+            printf 'commit_sha=%s\n' "${COMMIT_SHA}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Verified release tag ${RELEASE_TAG} (version ${CARGO_VERSION}, commit ${COMMIT_SHA})."
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build and verify native Apple Silicon binary
+        shell: bash
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --bin amnion
+          BUILT_VERSION="$(./target/release/amnion --version)"
+          echo "Built binary version: ${BUILT_VERSION}"
+          if [[ "${BUILT_VERSION}" != "amnion ${VERSION}" ]]; then
+            echo "::error::Built binary version '${BUILT_VERSION}' does not match expected 'amnion ${VERSION}'."
+            exit 1
+          fi
+
+      - name: Stage Apple Silicon assets and SHA-256 checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          install -m 0755 target/release/amnion dist/amnion
+          install -m 0755 target/release/amnion dist/amnion-aarch64-apple-darwin
+          (
+            cd dist
+            shasum -a 256 amnion > amnion.sha256
+            shasum -a 256 amnion-aarch64-apple-darwin > amnion-aarch64-apple-darwin.sha256
+            shasum -a 256 -c amnion.sha256
+            shasum -a 256 -c amnion-aarch64-apple-darwin.sha256
+          )
+          ls -la dist
+
+      - name: Ensure GitHub Release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION: ${{ steps.resolve.outputs.version }}
+          COMMIT_SHA: ${{ steps.resolve.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            PRERELEASE_ARGS=()
+            if [[ "${VERSION}" == *-* ]]; then
+              PRERELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "${RELEASE_TAG}" \
+              --target "${COMMIT_SHA}" \
+              --title "amnion ${RELEASE_TAG}" \
+              --generate-notes \
+              "${PRERELEASE_ARGS[@]}"
+          fi
+          gh release upload "${RELEASE_TAG}" \
+            dist/amnion \
+            dist/amnion.sha256 \
+            dist/amnion-aarch64-apple-darwin \
+            dist/amnion-aarch64-apple-darwin.sha256 \
+            --clobber
+
+  emit-release-cascade:
+    name: Emit Release Cascade Dispatch
+    needs: [release-assets]
+    if: needs.release-assets.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: amnion-release-cascade-${{ needs.release-assets.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Detect org GitHub App credentials
+        id: auth-mode
+        shell: bash
+        env:
+          HAS_CASCADE_APP_ID: ${{ secrets.CASCADE_APP_ID != '' }}
+          HAS_CASCADE_APP_KEY: ${{ secrets.CASCADE_APP_PRIVATE_KEY != '' }}
+          HAS_GH_APP_ID: ${{ secrets.GH_APP_ID != '' }}
+          HAS_GH_APP_KEY: ${{ secrets.GH_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "${HAS_CASCADE_APP_ID}" == "true" && "${HAS_CASCADE_APP_KEY}" == "true" ]]; then
+            echo "mode=cascade_app" >> "${GITHUB_OUTPUT}"
+          elif [[ "${HAS_GH_APP_ID}" == "true" && "${HAS_GH_APP_KEY}" == "true" ]]; then
+            echo "mode=gh_app" >> "${GITHUB_OUTPUT}"
+          else
+            echo "mode=skipped_unconfigured" >> "${GITHUB_OUTPUT}"
+            {
+              echo "### Release Cascade Dispatch"
+              echo ""
+              echo "- status: \`skipped_unconfigured\`"
+              echo "- reason: Neither \`CASCADE_APP_ID\`/\`CASCADE_APP_PRIVATE_KEY\` nor \`GH_APP_ID\`/\`GH_APP_PRIVATE_KEY\` is configured."
+              echo "- note: Release assets uploaded cleanly; downstream cascade dispatch skipped without failing the release."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "Release cascade dispatch skipped_unconfigured (org GitHub App credentials are not configured)."
+          fi
+
+      - name: Mint CASCADE_APP token for release cascade
+        id: cascade-app-token
+        if: steps.auth-mode.outputs.mode == 'cascade_app'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.CASCADE_APP_ID }}
+          private-key: ${{ secrets.CASCADE_APP_PRIVATE_KEY }}
+          owner: DecapodLabs
+          repositories: |
+            darkmatter
+            homebrew-tap
+
+      - name: Mint GH_APP token for release cascade
+        id: gh-app-token
+        if: steps.auth-mode.outputs.mode == 'gh_app'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: DecapodLabs
+          repositories: |
+            darkmatter
+            homebrew-tap
+
+      - name: Emit upstream-release-published repository_dispatch
+        if: steps.auth-mode.outputs.mode != 'skipped_unconfigured'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.cascade-app-token.outputs.token || steps.gh-app-token.outputs.token }}
+          AUTH_MODE: ${{ steps.auth-mode.outputs.mode }}
+          RELEASE_TAG: ${{ needs.release-assets.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.release-assets.outputs.version }}
+          COMMIT_SHA: ${{ needs.release-assets.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          PAYLOAD="$(jq -cn \
+            --arg schema_version "decapodlabs.release_cascade.v1" \
+            --arg source_repo "DecapodLabs/amnion" \
+            --arg package "amnion" \
+            --arg tag "${RELEASE_TAG}" \
+            --arg version "${RELEASE_VERSION}" \
+            --arg commit_sha "${COMMIT_SHA}" \
+            '{
+              event_type: "upstream-release-published",
+              client_payload: {
+                schema_version: $schema_version,
+                source_repo: $source_repo,
+                package: $package,
+                tag: $tag,
+                version: $version,
+                commit_sha: $commit_sha
+              }
+            }')"
+
+          for target in DecapodLabs/darkmatter DecapodLabs/homebrew-tap; do
+            echo "Dispatching upstream-release-published to ${target} for amnion ${RELEASE_TAG} (${COMMIT_SHA})..."
+            gh api \
+              --method POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "/repos/${target}/dispatches" \
+              --input - <<< "${PAYLOAD}"
+          done
+
+          {
+            echo "### Release Cascade Dispatch"
+            echo ""
+            echo "- status: \`dispatched\`"
+            echo "- auth_mode: \`${AUTH_MODE}\`"
+            echo "- event_type: \`upstream-release-published\`"
+            echo "- schema_version: \`decapodlabs.release_cascade.v1\`"
+            echo "- source_repo: \`DecapodLabs/amnion\`"
+            echo "- package: \`amnion\`"
+            echo "- tag: \`${RELEASE_TAG}\`"
+            echo "- version: \`${RELEASE_VERSION}\`"
+            echo "- commit_sha: \`${COMMIT_SHA}\`"
+            echo "- targets: \`DecapodLabs/darkmatter\`, \`DecapodLabs/homebrew-tap\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

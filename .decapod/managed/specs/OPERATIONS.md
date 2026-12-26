@@ -2,7 +2,11 @@
 
 ## Build, Packaging & Runtime Model
 - **Foreground Execution:** Runs exclusively in the foreground (terminal TUI or one-shot `--json` snapshot) and exits cleanly with zero orphaned processes or background daemons.
-- **Bundled & Standalone Distribution:** Ships independently via crates.io as package `amnion-ai` (`.github/workflows/publish-crates.yml` triggered on `v*` tags and `workflow_dispatch` with `contents: read` permissions, fail-closed `github.ref_name == "v${VERSION}"` tag-vs-manifest verification, idempotent `crates.io/api/v1/crates/amnion-ai/${VERSION}` version check, and `cargo publish --locked` using `secrets.CARGO_REGISTRY_TOKEN`, guarded permanently by `tests/release_liveness_41.rs`; installed via `cargo install amnion-ai` while producing the `amnion` CLI binary) and GitHub releases (`amnion`, `amnion-aarch64-apple-darwin`, plus SHA-256 checksums), and embedded as a version-pinned, SHA-256-verified component inside Darkmatter (`darkmatter amnion`).
+- **Bundled & Standalone Distribution:** Ships independently via crates.io as package `amnion-ai` (installed via `cargo install amnion-ai` while producing the `amnion` CLI binary) and native Apple Silicon GitHub Release assets (`amnion`, `amnion.sha256`, `amnion-aarch64-apple-darwin`, `amnion-aarch64-apple-darwin.sha256`), orchestrated by `.github/release.toml` and `.github/workflows/release.yml` (replacing legacy `.github/workflows/publish-crates.yml`):
+  - `release-plz` runs on `main` pushes and `workflow_dispatch` (`release_pr_only` toggle), resolving credentials in `CASCADE_APP_*` -> `GH_APP_*` -> `github.token` order, maintaining `chore: release vX.Y.Z` PRs (`Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`), and upon merge tagging `vX.Y.Z`, publishing `amnion-ai` to crates.io with `CARGO_REGISTRY_TOKEN`, and creating the GitHub Release.
+  - `release-assets` runs on `refs/tags/v*` pushes and `release: published` events on `macos-15` under per-tag concurrency (`cancel-in-progress: false`), verifying `arm64`, tag-vs-`Cargo.toml` alignment (`v${CARGO_VERSION}`), `cargo build --release --locked --bin amnion`, `./target/release/amnion --version`, and SHA-256 checksum verification before ensuring the GitHub Release exists and uploading all four assets with `--clobber`.
+  - `emit-release-cascade` runs after `release-assets` succeeds, minting a scoped org GitHub App token (`CASCADE_APP_*` -> `GH_APP_*`, or recording a non-failing `skipped_unconfigured` step summary if unconfigured) and dispatching `repository_dispatch` (`event_type: "upstream-release-published"`, `decapodlabs.release_cascade.v1`) to `DecapodLabs/darkmatter` and `DecapodLabs/homebrew-tap` so Darkmatter (`darkmatter amnion`) and Homebrew taps stay updated.
+  - `.github/workflows/decapod-validate.yml` installs the exact Decapod release pinned in `AGENTS.md` from verified GitHub Release `.tar.xz` + `.sha256` artifacts (no floating `cargo binstall`), always runs `cargo fmt --check`, `cargo test`, and `cargo clippy --all-targets --all-features -- -D warnings`, and passes `CHANGE_EVENT=push` + `DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES=1` to `decapod validate --refresh-specs` only for verified `release_only` PRs whose immutable `CHANGE_BASE..CHANGE_HEAD` diff modifies solely `{Cargo.toml, Cargo.lock, CHANGELOG.md}`. Guarded permanently by `tests/release_liveness_41.rs` and `tests/release_workflow_contract.rs`.
 
 ## Service Level Objectives
 - Event reduction and terminal frame rendering complete within the 250ms interactive refresh budget across bounded event windows; `--json` exits cleanly without blocking on absent sources.
@@ -34,14 +38,14 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Operational/deployment/workflow surfaces (2): `.github/workflows/decapod-validate.yml`, `.github/workflows/publish-crates.yml`
+- Operational/deployment/workflow surfaces (2): `.github/workflows/decapod-validate.yml`, `.github/workflows/release.yml`
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (20 files), `tests/` (23 files)
+- Repository signal fingerprint: `5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (24 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

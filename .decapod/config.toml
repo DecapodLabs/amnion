@@ -44,16 +44,16 @@ args = ["test"]
 required = true
 
 [proof.repository_contract]
-reviewed_commands_digest = "sha256:3cefdd5c62f0c3fc7985e3ea8a2178a13b3007c11ddf2b8c3d96a3ce10a211e5"
+reviewed_commands_digest = "sha256:084d7d4926774436c861ab1ef0913bcb58a5fdccf1b22bcab2650eb1bb8ed133"
 
 [[proof.repository_contract.source_coverage]]
 source = ".github/workflows/decapod-validate.yml"
 commands = ["cargo-clippy", "cargo-fmt", "cargo-test"]
 
 [[proof.repository_contract.source_coverage]]
-source = ".github/workflows/publish-crates.yml"
+source = ".github/workflows/release.yml"
 ci_only = true
-reason = "Release-only crates.io publishing workflow triggered on v* tags or workflow_dispatch using org CARGO_REGISTRY_TOKEN secret."
+reason = "Release-only workflow automating release-plz PRs and crates.io publication, macOS Apple Silicon release asset uploads, and org GitHub App release cascade dispatch."
 
 [proof.repository_contract.executions.cargo-clippy]
 directory = "."
@@ -171,7 +171,7 @@ rustc = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rus
 
 [proof.required_profile]
 id = "repo.pr-readiness.v1"
-reviewed_sources_digest = "sha256:4b8b950c813bd6cba6198eb6938451432e3dc1676011b344455bfe07a46a89e8"
+reviewed_sources_digest = "sha256:09d60d63073e4d65199167da6b534420d5a8c380c2ec1db231d9edc40edcbeb2"
 
 [repo]
 architecture_direction = "cli"
