@@ -72,6 +72,16 @@
         "scripts/test_release_workflows.py",
         "tests/release_workflow_contract.rs"
       ]
+    },
+    {
+      "id": "cp-fix-release-only-ci-merge-main-2",
+      "summary": "Bind all 4 canonical spec reviews to post-merge v0.5.1 origin/main diff",
+      "input_digest": "sha256:286da6d4fee1baa0bab22ddaf5d1aa1bb641e5d977645cf7d7494e916330b123",
+      "proof_refs": [
+        ".github/workflows/decapod-validate.yml",
+        "scripts/test_release_workflows.py",
+        "tests/release_workflow_contract.rs"
+      ]
     }
   ],
   "intents": {
@@ -119,33 +129,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated Deployment Topology for truthful CHANGE_EVENT, 100644 M/A-only release_only classifier, and release_only != true decapod validate gating.",
-          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
-          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): truthful CHANGE_EVENT, 100644 M/A-only release_only classifier, and release_only != true decapod validate gating.",
+          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
+          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
           "spec_material_hash": "065cec980e4f2d54d1b613cdce7b2575479f75830f64eaaeff938e27722f0a96"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated Package, Release & Cascade Surface to document unmodified CHANGE_EVENT, 100644 M/A-only release_only classification, and Verified release-only PR step.",
-          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
-          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): unmodified CHANGE_EVENT, 100644 M/A-only release_only classification, and Verified release-only PR step.",
+          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
+          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
           "spec_material_hash": "1f534aab896367cb71bca7dff102277a86e0bd78d2a55e6d35615293d419369d"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Updated Bundled & Standalone Distribution to remove CHANGE_EVENT=push spoof and document release_only != true validation gating plus metadata-only diff verification.",
-          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
-          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): removed CHANGE_EVENT=push spoof and documented release_only != true validation gating plus metadata-only diff verification.",
+          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
+          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
           "spec_material_hash": "f6dbc217f5ad3e11c010a975ce9cdd9d30142da359e107657d78d400db784818"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Updated Release Automation security boundary for zero provider-event spoofing, 100644 M/A-only diff mode enforcement, and explicit .decapod/ + entrypoints untouched verification.",
-          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
-          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): zero provider-event spoofing, 100644 M/A-only diff mode enforcement, and explicit .decapod/ + entrypoints untouched verification.",
+          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
+          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
           "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
         }
       ],
@@ -157,7 +167,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798261825Z"
+      "updated_at": "1798262957Z"
     },
     "trajectory": {
       "active_boundaries": [
