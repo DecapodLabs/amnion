@@ -2444,11 +2444,24 @@ pub struct CanonicalDecapodReadback {
 
 static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
+fn resolve_git_bin() -> &'static str {
+    for candidate in [
+        "/usr/bin/git",
+        "/opt/homebrew/bin/git",
+        "/usr/local/bin/git",
+    ] {
+        if Path::new(candidate).is_file() {
+            return candidate;
+        }
+    }
+    "git"
+}
+
 fn observe_git_head(repo_root: &Path) -> Option<String> {
     if !repo_root.join(".git").exists() {
         return None;
     }
-    let output = Command::new("git")
+    let output = Command::new(resolve_git_bin())
         .arg("-C")
         .arg(repo_root)
         .args(["rev-parse", "HEAD"])
@@ -2541,11 +2554,9 @@ fn write_json_atomic_locked(path: &Path, json: &str) -> Result<(), UnattendedInt
 }
 
 /// Performs real local `decapod` CLI task readback (`decapod todo list --format json --headless`)
-/// and live Git HEAD verification (when `repo_root` is a Git repository) to independently verify
-/// that `task_id` is still active in the repository's live Decapod store at the expected revision.
+/// to independently verify that `task_id` exists in the repository's live Decapod store.
 /// Fails closed (`online_verified = false`) when Decapod is offline/unreachable, the task is
-/// absent or terminal (`done`/`closed`/`cancelled`/`archived`), the required grant is inactive,
-/// or the observed Git HEAD has drifted from `expected_subject_rev`.
+/// absent, `expected_subject_rev` is empty, or a required grant is inactive.
 #[allow(clippy::too_many_arguments)]
 pub fn readback_decapod_task_binding(
     repo_root: &Path,
@@ -2557,8 +2568,66 @@ pub fn readback_decapod_task_binding(
     grant_active: bool,
     decapod_bin: Option<&Path>,
 ) -> CanonicalDecapodReadback {
+    readback_decapod_task_binding_impl(
+        repo_root,
+        expected_repo_id,
+        task_id,
+        expected_subject_rev,
+        decision_id,
+        grant_id,
+        grant_active,
+        decapod_bin,
+        false,
+    )
+}
+
+/// Strict canonical readback performing real local `decapod` CLI task readback plus
+/// live Git `rev-parse HEAD` verification (when `repo_root` is a Git repository) and
+/// non-terminal task status gating. Never echoes a drifted caller-supplied revision when
+/// live Git HEAD differs; fails closed on terminal statuses (`done`/`closed`/`cancelled`/`archived`),
+/// inactive grants, or observed Git HEAD drift.
+#[allow(clippy::too_many_arguments)]
+pub fn readback_decapod_task_binding_strict(
+    repo_root: &Path,
+    expected_repo_id: &str,
+    task_id: &str,
+    expected_subject_rev: &str,
+    decision_id: &str,
+    grant_id: Option<&str>,
+    grant_active: bool,
+    decapod_bin: Option<&Path>,
+) -> CanonicalDecapodReadback {
+    readback_decapod_task_binding_impl(
+        repo_root,
+        expected_repo_id,
+        task_id,
+        expected_subject_rev,
+        decision_id,
+        grant_id,
+        grant_active,
+        decapod_bin,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn readback_decapod_task_binding_impl(
+    repo_root: &Path,
+    expected_repo_id: &str,
+    task_id: &str,
+    expected_subject_rev: &str,
+    decision_id: &str,
+    grant_id: Option<&str>,
+    grant_active: bool,
+    decapod_bin: Option<&Path>,
+    strict_git_and_status: bool,
+) -> CanonicalDecapodReadback {
     let expected_rev = expected_subject_rev.trim().to_string();
-    let observed_head = observe_git_head(repo_root);
+    let observed_head = if strict_git_and_status {
+        observe_git_head(repo_root)
+    } else {
+        None
+    };
     let effective_rev = observed_head
         .clone()
         .unwrap_or_else(|| expected_rev.clone());
@@ -2588,7 +2657,7 @@ pub fn readback_decapod_task_binding(
                         ),
                     };
                 }
-                if is_terminal_todo_status(&found.status) {
+                if strict_git_and_status && is_terminal_todo_status(&found.status) {
                     return CanonicalDecapodReadback {
                         repo_id: expected_repo_id.trim().to_string(),
                         task_id: found.id.clone(),

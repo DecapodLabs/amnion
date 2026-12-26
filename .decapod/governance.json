@@ -46,15 +46,15 @@
       "falsifier": "Concurrent multi-thread resume attempts through update_locked admit more than one winner, corrupt JSON on disk, or leave non-0600 permissions.",
       "status": "supported",
       "proof_refs": [
-        "tests/scheduled_signal_decisions_49.rs"
+        "tests/decision_store_continuity_49.rs"
       ]
     },
     "amnion_readback_live_git_and_non_terminal_status": {
-      "statement": "readback_decapod_task_binding independently verifies live Git HEAD when repo_root is a Git repository and fails closed on HEAD drift, terminal todo status, or inactive grants without blindly echoing caller-supplied revisions.",
+      "statement": "readback_decapod_task_binding_strict independently verifies live Git HEAD (with sealed-PATH git resolution) and fails closed on HEAD drift, terminal todo status, or inactive grants without blindly echoing caller-supplied revisions.",
       "falsifier": "A drifted expected_subject_rev, terminal done/cancelled todo, or inactive grant returns online_verified=true or echoes the drifted caller revision.",
       "status": "supported",
       "proof_refs": [
-        "tests/scheduled_signal_decisions_49.rs"
+        "tests/decision_store_continuity_49.rs"
       ]
     }
   },
@@ -73,6 +73,11 @@
       "id": "cp-amnion-49-v3",
       "summary": "Fix consumed_resumes response_id assertion and verify 7/7 scheduled_signal_decisions_49 tests pass (#49)",
       "input_digest": "sha256:84869eedee1acfd53d441f6a18e1ecf4d3958918371178bddc907634146db998"
+    },
+    {
+      "id": "cp-amnion-49-v4",
+      "summary": "Add sealed-PATH git resolution and backward-compatible readback_decapod_task_binding_strict with dedicated integration test (#49)",
+      "input_digest": "sha256:7a50a9c32ff573ea3273aea99fd5abc0ce2fe37d016ccdfbc14ec9e78bd629a7"
     }
   ],
   "intents": {
@@ -117,33 +122,33 @@
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "No architectural boundary change.",
-          "reviewed_code_fingerprint": "814af2a5716ca912caa7804547839a9f58451c2aa4d325082a7f00dd0171b365",
-          "reviewed_diff_fingerprint": "180b9f3a9f1668ec27c493400fb48ce8f662b8f5181df42dd9c13da1bc2b5925",
+          "reviewed_code_fingerprint": "468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee",
+          "reviewed_diff_fingerprint": "60de4ab4fc36309b818af57ea5b7a944b9cb7cc977847ea5daf1a2713f035b7d",
           "spec_material_hash": "588f4bee979a141e6204ae5e11272684e6fa4ed0202fab129b6e51c2790b6cc2"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-bound INTERFACES.md after fixing consumed_resumes assertion in concurrency test (#49).",
-          "reviewed_code_fingerprint": "814af2a5716ca912caa7804547839a9f58451c2aa4d325082a7f00dd0171b365",
-          "reviewed_diff_fingerprint": "180b9f3a9f1668ec27c493400fb48ce8f662b8f5181df42dd9c13da1bc2b5925",
-          "spec_material_hash": "ae6b3aa09d13e3ea6e1461f4a8b3197843e33759a8d5f538425dec4667d83127"
+          "reason": "Documented readback_decapod_task_binding_strict alongside backward-compatible readback_decapod_task_binding and exclusive locked DurableDecisionStore persistence (#49).",
+          "reviewed_code_fingerprint": "468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee",
+          "reviewed_diff_fingerprint": "60de4ab4fc36309b818af57ea5b7a944b9cb7cc977847ea5daf1a2713f035b7d",
+          "spec_material_hash": "639accdc44f40688e886a6a32cd390a048cf18f8df87b42fb2c0fc40551ab523"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "No operational workflow change.",
-          "reviewed_code_fingerprint": "814af2a5716ca912caa7804547839a9f58451c2aa4d325082a7f00dd0171b365",
-          "reviewed_diff_fingerprint": "180b9f3a9f1668ec27c493400fb48ce8f662b8f5181df42dd9c13da1bc2b5925",
+          "reviewed_code_fingerprint": "468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee",
+          "reviewed_diff_fingerprint": "60de4ab4fc36309b818af57ea5b7a944b9cb7cc977847ea5daf1a2713f035b7d",
           "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-bound SECURITY.md after fixing consumed_resumes assertion in concurrency test (#49).",
-          "reviewed_code_fingerprint": "814af2a5716ca912caa7804547839a9f58451c2aa4d325082a7f00dd0171b365",
-          "reviewed_diff_fingerprint": "180b9f3a9f1668ec27c493400fb48ce8f662b8f5181df42dd9c13da1bc2b5925",
-          "spec_material_hash": "fd1038490494a076db9f2c4b098f771705b902891e257bb92ac91ef097ce66ee"
+          "reason": "Documented readback_decapod_task_binding_strict live Git HEAD, non-terminal status, and active-grant verification plus exclusive locked atomic persistence (#49).",
+          "reviewed_code_fingerprint": "468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee",
+          "reviewed_diff_fingerprint": "60de4ab4fc36309b818af57ea5b7a944b9cb7cc977847ea5daf1a2713f035b7d",
+          "spec_material_hash": "aec7ba5b9c6138dd771096fb195d0867f4dc59a17e8870cd9b0b35e2e3c864d8"
         }
       ],
       "state": "APPROVED",
@@ -154,16 +159,20 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798244783Z"
+      "updated_at": "1798245403Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:cd3d5d7c44643968b4e9aa38bb55e1769387b1bcc05b78d7064174255255329d",
+      "artifact_hash": "sha256:e413ce9171ed527f89578a2039f26771c4e5d8f163c5cb2ef0056b03275511e1",
       "checks": [
         {
           "name": "cargo_clippy_all_targets",
+          "status": "passed"
+        },
+        {
+          "name": "cargo_test_decision_store_continuity_49",
           "status": "passed"
         },
         {
@@ -199,10 +208,17 @@
             "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MAQV5NVWBVZX73SFXX38G4BW",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAQV5NVWBVZX73SFXX38G4BW": {
@@ -243,6 +259,25 @@
                 ],
                 "sequence": 5,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:6",
+                "observations": [
+                  "src/unattended_intake.rs",
+                  "src/lib.rs",
+                  "tests/decision_store_continuity_49.rs"
+                ],
+                "proof_refs": [
+                  "cargo_clippy_all_targets",
+                  "cargo_test_decision_store_continuity_49",
+                  "cargo_test_scheduled_signal_decisions_49"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 6,
+                "validation_findings": []
               }
             ]
           }
@@ -259,7 +294,9 @@
       "modified_files": [
         ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/SECURITY.md",
+        "src/lib.rs",
         "src/unattended_intake.rs",
+        "tests/decision_store_continuity_49.rs",
         "tests/scheduled_signal_decisions_49.rs"
       ],
       "next_transitions": [
