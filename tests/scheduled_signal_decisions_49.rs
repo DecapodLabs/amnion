@@ -2311,7 +2311,7 @@ exit 1
     seed.record_genuine_decision(
         &BlockageClassification::genuine_human("Concurrent resume lock test"),
         dec,
-        "2026-12-25T12:00:00Z",
+        "2026-12-24T12:00:00Z",
     )
     .expect("record decision");
     seed.submit_response(
@@ -2326,11 +2326,11 @@ exit 1
             grant_id: Some("grant-49".to_string()),
             kind: HumanDecisionResponseKind::Approve,
             rationale: "Single-use resume grant".to_string(),
-            responded_at: "2026-12-25T12:05:00Z".to_string(),
+            responded_at: "2026-12-24T12:05:00Z".to_string(),
             canonical_readback_verified: ok_rb.online_verified,
             canonical_receipt_ref: ok_rb.receipt_ref.clone(),
         },
-        "2026-12-25T12:05:00Z",
+        "2026-12-24T12:05:00Z",
     )
     .expect("submit response");
     seed.save_to_path(&store_path).expect("atomic locked save");
@@ -2361,7 +2361,7 @@ exit 1
                     decision_id: "dec-lock-49",
                     agent_subject_rev: &head,
                     readback: &rb,
-                    now: "2026-12-25T12:10:00Z",
+                    now: "2026-12-24T12:10:00Z",
                 })
             })
             .expect("update_locked must succeed without torn writes")

@@ -44,7 +44,7 @@
     "amnion_durable_decision_store_locked_atomic": {
       "statement": "DurableDecisionStore serializes reads and writes under an exclusive OS lockfile with 0600 mode, sync_all, and atomic rename, and update_locked ensures concurrent resume consumption admits at most one winner.",
       "falsifier": "Concurrent multi-thread resume attempts through update_locked admit more than one winner, corrupt JSON on disk, or leave non-0600 permissions.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/scheduled_signal_decisions_49.rs"
       ]
@@ -52,7 +52,7 @@
     "amnion_readback_live_git_and_non_terminal_status": {
       "statement": "readback_decapod_task_binding independently verifies live Git HEAD when repo_root is a Git repository and fails closed on HEAD drift, terminal todo status, or inactive grants without blindly echoing caller-supplied revisions.",
       "falsifier": "A drifted expected_subject_rev, terminal done/cancelled todo, or inactive grant returns online_verified=true or echoes the drifted caller revision.",
-      "status": "open",
+      "status": "supported",
       "proof_refs": [
         "tests/scheduled_signal_decisions_49.rs"
       ]
@@ -63,6 +63,11 @@
       "id": "cp-amnion-49-v1",
       "summary": "Harden DurableDecisionStore atomic locked persistence and live Git/status/grant readback (#49)",
       "input_digest": "sha256:9cecf3b5c217a60f5d19d0d249f49a71db1dbc45eff3e552b7448d7fdb0d6998"
+    },
+    {
+      "id": "cp-amnion-49-v2",
+      "summary": "Use pre-expiry timestamp in concurrent DurableDecisionStore lock test (#49)",
+      "input_digest": "sha256:7530f022ae8f36c3c5ab26ce7cda83ec917786033665e5e1cd7032daf14c2583"
     }
   ],
   "intents": {
@@ -106,33 +111,33 @@
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "No architectural boundary change; hardens existing DurableDecisionStore and readback_decapod_task_binding implementation in src/unattended_intake.rs.",
-          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
-          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "reason": "No architectural boundary change.",
+          "reviewed_code_fingerprint": "ebb8afae533241050499a137af444a5900e40eb498800d36b0ac8ad5e911502c",
+          "reviewed_diff_fingerprint": "cc6b1e08ac851b5018e28184f12304b1c52ac3575aedacb23c9897091444dcab",
           "spec_material_hash": "588f4bee979a141e6204ae5e11272684e6fa4ed0202fab129b6e51c2790b6cc2"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented locked atomic DurableDecisionStore persistence (save_to_path, load_from_path, update_locked) and live Git HEAD/status/grant verification in readback_decapod_task_binding (#49).",
-          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
-          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "reason": "Re-bound INTERFACES.md after fixing fixture timestamp in concurrency test (#49).",
+          "reviewed_code_fingerprint": "ebb8afae533241050499a137af444a5900e40eb498800d36b0ac8ad5e911502c",
+          "reviewed_diff_fingerprint": "cc6b1e08ac851b5018e28184f12304b1c52ac3575aedacb23c9897091444dcab",
           "spec_material_hash": "ae6b3aa09d13e3ea6e1461f4a8b3197843e33759a8d5f538425dec4667d83127"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "No change to operational workflows.",
-          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
-          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "reason": "No operational workflow change.",
+          "reviewed_code_fingerprint": "ebb8afae533241050499a137af444a5900e40eb498800d36b0ac8ad5e911502c",
+          "reviewed_diff_fingerprint": "cc6b1e08ac851b5018e28184f12304b1c52ac3575aedacb23c9897091444dcab",
           "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented exclusive 0600 OS lockfile + sync_all + atomic rename persistence and fail-closed live Git HEAD/terminal-status/grant readback guarantees (#49).",
-          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
-          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "reason": "Re-bound SECURITY.md after fixing fixture timestamp in concurrency test (#49).",
+          "reviewed_code_fingerprint": "ebb8afae533241050499a137af444a5900e40eb498800d36b0ac8ad5e911502c",
+          "reviewed_diff_fingerprint": "cc6b1e08ac851b5018e28184f12304b1c52ac3575aedacb23c9897091444dcab",
           "spec_material_hash": "fd1038490494a076db9f2c4b098f771705b902891e257bb92ac91ef097ce66ee"
         }
       ],
@@ -144,14 +149,23 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798244221Z"
+      "updated_at": "1798244732Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:1c17598a5a5b128e58558a601b74a1e2c826c4a62ad0be5fe333113dd9d25787",
-      "checks": [],
+      "artifact_hash": "sha256:cd3d5d7c44643968b4e9aa38bb55e1769387b1bcc05b78d7064174255255329d",
+      "checks": [
+        {
+          "name": "cargo_clippy_all_targets",
+          "status": "passed"
+        },
+        {
+          "name": "cargo_test_scheduled_signal_decisions_49",
+          "status": "passed"
+        }
+      ],
       "current_phase": "intent",
       "custody": {
         "events": [
@@ -173,10 +187,17 @@
             "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "kind": "trajectory_step_recorded",
             "sequence": 4
+          },
+          {
+            "detail": "trajectory:branch_01MAQV5NVWBVZX73SFXX38G4BW",
+            "event_id": "event:5",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
+            "kind": "trajectory_step_recorded",
+            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 4,
+        "next_sequence": 5,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAQV5NVWBVZX73SFXX38G4BW": {
@@ -200,6 +221,22 @@
                   "root"
                 ],
                 "sequence": 4,
+                "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:5",
+                "observations": [
+                  "tests/scheduled_signal_decisions_49.rs"
+                ],
+                "proof_refs": [
+                  "cargo_clippy_all_targets",
+                  "cargo_test_scheduled_signal_decisions_49"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 5,
                 "validation_findings": []
               }
             ]
