@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "5f87adb30c37211302d0b9c810b289c8893ea229",
+    "accepted_commit": "94ff955997223e7acae855afdf0eb6cdf400d2cf",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -36,56 +36,53 @@
     }
   },
   "change": {
-    "id": "change_01MARBFJMA1JZS6S5BQ7W57M68",
-    "base_commit": "5f87adb30c37211302d0b9c810b289c8893ea229",
+    "id": "change_01MAT6311DCX3NYRVVWQF22W5R",
+    "base_commit": "94ff955997223e7acae855afdf0eb6cdf400d2cf",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-fix-release-only-ci": {
-      "statement": ".github/workflows/decapod-validate.yml passes truthful CHANGE_EVENT: ${{ github.event_name }} with zero provider-event spoofing, enforces 100644 M/A-only immutable CHANGE_BASE..CHANGE_HEAD classification strictly within {Cargo.toml, Cargo.lock, CHANGELOG.md}, runs decapod validate --refresh-specs under if: steps.classify_release.outputs.release_only != 'true' (including all normal PRs and push to main), verifies .decapod/ and entrypoints are untouched in Verified release-only PR (metadata-only diff) when release_only == 'true', and keeps all Rust checks unconditional.",
-      "falsifier": "scripts/test_release_workflows.py, tests/release_workflow_contract.rs, tests/release_liveness_41.rs, cargo fmt/clippy/test, or decapod validate fails, CHANGE_EVENT is spoofed on pull_request, or a non-100644/non-MA/non-release file classifies as release_only.",
+    "claim-amnion-57-sidecar-cutover": {
+      "statement": "DecapodLabs/amnion cut over from legacy 15,491,072-byte SQLite decapod.db to [repo].backend = local + [state].backend = sidecar backed by private DecapodLabs/amnion.decapod with verified 36-table SHA-256 parity (0 mismatches, 21,526 broker-read rows reclaimed), zero active decapod.db recreation, and full v0.204.0 decapod validate readiness.",
+      "falsifier": "decapod state verify reports any row-count or SHA-256 mismatch, backup_sha256_intact != true, DecapodLabs/amnion.decapod is not private, .decapod/data/decapod.db is recreated, or decapod validate reports publication_ready != true.",
       "status": "supported",
       "proof_refs": [
-        ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "decapod state verify --dir /Users/arx/src/amnion --format json",
+        "decapod validate --format json",
+        "gh repo view DecapodLabs/amnion.decapod --json isPrivate"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-fix-release-only-ci-1",
-      "summary": "Fix release-only PR validation in decapod-validate.yml by removing CHANGE_EVENT spoof, hardening 100644 M/A classification, gating decapod validate cleanly, and updating tests and specs",
-      "input_digest": "sha256:0d3af3540175efd16448ebfaa2a77ff39c242ef87bff4ccc1e96040347370579",
+      "id": "cp-amnion-57-sidecar-cutover",
+      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, refresh v0.204.0 managed surfaces, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
+      "input_digest": "sha256:7dc969afa9e7bfb981214d54a832274cd91cdd5399e4980e66f597c1e69769a7",
       "proof_refs": [
-        ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "decapod state verify --dir /Users/arx/src/amnion --format json",
+        "decapod validate --format json"
       ]
     },
     {
-      "id": "cp-fix-release-only-ci-merge-main-1",
-      "summary": "Merge origin/main (3e26242ba916, v0.5.1 release), update reviewed_sources_digest, and refresh living specs",
-      "input_digest": "sha256:9ec904a7d963d55510855863bc7e05cffd3e7828007fe6bd33722a2353cab8eb",
+      "id": "cp-amnion-57-sidecar-cutover-final",
+      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, reconcile reviewed_sources_digest for v0.5.2, refresh v0.204.0 managed surfaces, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
+      "input_digest": "sha256:14f6c16d4cdb48a654deed18de96ed88dc516c310cdd92167d1c757b3bbea234",
       "proof_refs": [
-        ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "decapod state verify --dir /Users/arx/src/amnion --format json",
+        "decapod validate --format json"
       ]
     },
     {
-      "id": "cp-fix-release-only-ci-merge-main-2",
-      "summary": "Bind all 4 canonical spec reviews to post-merge v0.5.1 origin/main diff",
-      "input_digest": "sha256:286da6d4fee1baa0bab22ddaf5d1aa1bb641e5d977645cf7d7494e916330b123",
+      "id": "cp-amnion-57-sidecar-cutover-r3",
+      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, reconcile reviewed_sources_digest for v0.5.2, refresh v0.204.0 managed surfaces and manifest, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
+      "input_digest": "sha256:c432bca37e24eb45927189c2bf21b87b7ad2ce226d5878f1ee6a5fe7d6900c98",
       "proof_refs": [
-        ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "decapod state verify --dir /Users/arx/src/amnion --format json",
+        "decapod validate --format json"
       ]
     }
   ],
   "intents": {
-    "intent:change_01MARBFJMA1JZS6S5BQ7W57M68": {
+    "intent:change_01MAT6311DCX3NYRVVWQF22W5R": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -95,14 +92,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+      "id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
-      "refined_intent": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
+      "raw_intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
+      "refined_intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -115,102 +112,98 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Remove CHANGE_EVENT=push provider-event spoofing in .github/workflows/decapod-validate.yml (which caused CI_CHANGE_CONTEXT_INVALID on DecapodLabs/amnion#58), harden classify_release to enforce immutable CHANGE_BASE..CHANGE_HEAD 100644 M/A-only diffs strictly within {Cargo.toml, Cargo.lock, CHANGELOG.md}, gate decapod validate --refresh-specs to release_only != true, add Verified release-only PR (metadata-only diff) step asserting .decapod/ and entrypoints are untouched, and update tests, proof digest, and living specs.",
+      "intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
       "phases": [],
       "proof_hooks": [
-        "python3 -m unittest -v scripts/test_release_workflows.py",
-        "cargo fmt --check",
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo test",
-        "decapod validate --format json"
+        "decapod validate"
       ],
       "schema_version": "1.1.0",
       "spec_reviews": [
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): truthful CHANGE_EVENT, 100644 M/A-only release_only classifier, and release_only != true decapod validate gating.",
-          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
-          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
-          "spec_material_hash": "065cec980e4f2d54d1b613cdce7b2575479f75830f64eaaeff938e27722f0a96"
+          "reason": "Documented v0.204.0 Memoria Git-native sidecar topology (DecapodLabs/amnion + private DecapodLabs/amnion.decapod), retired 15,491,072-byte decapod.db SQLite baseline, verified 36-table ETL parity receipt, and 21,526 reclaimed broker-read events; reconciled reviewed_sources_digest for v0.5.2 and refreshed manifest.",
+          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
+          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
+          "spec_material_hash": "04ceee285d70200a4a03035f67be170c4160868298b8a942a3be0c49d5051368"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): unmodified CHANGE_EVENT, 100644 M/A-only release_only classification, and Verified release-only PR step.",
-          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
-          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
+          "reason": "Public Rust library, CLI, TUI, and pincher.host.v1 wire interfaces are unchanged; Amnion continues invoking decapod CLI JSON RPC transparently over [repo].backend = local.",
+          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
+          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
           "spec_material_hash": "1f534aab896367cb71bca7dff102277a86e0bd78d2a55e6d35615293d419369d"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): removed CHANGE_EVENT=push spoof and documented release_only != true validation gating plus metadata-only diff verification.",
-          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
-          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
-          "spec_material_hash": "f6dbc217f5ad3e11c010a975ce9cdd9d30142da359e107657d78d400db784818"
+          "reason": "Documented operational sidecar topology, verified v0.204.0 ETL receipt and fresh-process verification parity, explicit refs/decapod/* push discipline, and rollback/backup custody invariants.",
+          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
+          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
+          "spec_material_hash": "ae085efc5d0e1a695f137956205d8b51d0f0646fc9a0ca0ab3dec97d43ce0eee"
         },
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-verified post-merge against origin/main (3e26242ba916, v0.5.1): zero provider-event spoofing, 100644 M/A-only diff mode enforcement, and explicit .decapod/ + entrypoints untouched verification.",
-          "reviewed_code_fingerprint": "1844bdc175083aa76e64262802e7d2064fde2ce35342e7cdc7c40467f58943b7",
-          "reviewed_diff_fingerprint": "557bdfa16f002bbafe218c89e27828353a438349736ee50afc0eb9c32c975842",
+          "reason": "Application threat model and redaction boundaries are unchanged; sidecar fail-closed private_only = true posture and untracked Plane 4/backup custody are captured in ARCHITECTURE.md and OPERATIONS.md.",
+          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
+          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
           "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
+      "title": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
       "todo_ids": [
-        "bugs_01marbcam34dgtrk"
+        "code_01mat61j6gqeccs7"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798262957Z"
+      "updated_at": "1798323809Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:64c2dbe0e01f68c90e2b2a9cb750525f2fa9e34122b481fde0bab86532627238",
+      "artifact_hash": "sha256:a76326dd961dd38064ef40771e83bdf7094dd40657480b32e97da6cf6940c26f",
       "checks": [
         {
-          "name": "cargo-clippy",
+          "name": "private-sidecar-push",
           "status": "passed"
         },
         {
-          "name": "cargo-fmt",
+          "name": "state-migrate",
           "status": "passed"
         },
         {
-          "name": "python-unittest-release-workflows",
+          "name": "state-migrate-dry-run",
           "status": "passed"
         },
         {
-          "name": "release-workflow-contract-tests",
+          "name": "state-verify-fresh-process",
           "status": "passed"
         }
       ],
-      "current_phase": "verify",
+      "current_phase": "verification",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MARBFJYW0T6MCCKT1H5PY4TW",
+            "detail": "trajectory:branch_01MAT63177P0RZMP51HS8ZEZ47",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -219,36 +212,37 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MARBFJYW0T6MCCKT1H5PY4TW": {
+          "branch_01MAT63177P0RZMP51HS8ZEZ47": {
             "evidence_only": true,
-            "id": "branch_01MARBFJYW0T6MCCKT1H5PY4TW",
-            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+            "id": "branch_01MAT63177P0RZMP51HS8ZEZ47",
+            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
             "steps": [
               {
-                "action": "verify",
-                "command": "python3 -m unittest -v scripts/test_release_workflows.py",
+                "action": "verification",
+                "command": "decapod state migrate --dir /Users/arx/src/amnion --dry-run --format json",
                 "custody_event_id": "event:4",
                 "observations": [
-                  ".github/workflows/decapod-validate.yml",
-                  "scripts/test_release_workflows.py",
-                  "tests/release_workflow_contract.rs",
                   ".decapod/config.toml",
                   ".github/workflows/decapod-validate.yml",
-                  "scripts/test_release_workflows.py",
-                  "tests/release_workflow_contract.rs",
-                  ".decapod/config.toml",
-                  ".decapod/managed/specs/INTENT.md",
+                  "Cargo.toml",
                   ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
                   ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  "Removed CHANGE_EVENT=push spoof, enforced 100644 M/A-only classify_release, added Verified release-only PR step and release_only != true gate on Decapod validation; 4/4 Python unittest (with Ruby YAML parse), cargo fmt, clippy, and Rust release contract tests (6/6) passed."
+                  ".decapod/config.toml",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/managed/Dockerfile.decapod",
+                  ".decapod/managed/.manifest.json",
+                  "AGENTS.md",
+                  "CLAUDE.md",
+                  "CODEX.md",
+                  "GEMINI.md",
+                  "Migrated 36 tables (27,766 source rows -> 6,240 exported rows; 21,526 ephemeral broker-read rows / 9,618,680 est. bytes reclaimed; source/backup sha256 1c3ebda04d259334804f4aad1adbe5114fbccfa1ba6a04b54e0b9de42c789efb); fresh-process decapod state verify verified_ok=true with 0 mismatches; DecapodLabs/amnion.decapod created private with refs/decapod/* pushed and verified via ls-remote; root main checkout clean with zero decapod.db."
                 ],
                 "proof_refs": [
-                  "python-unittest-release-workflows",
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "release-workflow-contract-tests"
+                  "state-migrate-dry-run",
+                  "state-migrate",
+                  "state-verify-fresh-process",
+                  "private-sidecar-push"
                 ],
                 "scope": [
                   "root"
@@ -261,42 +255,46 @@
         }
       },
       "declared_commands": [
-        "cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --test release_workflow_contract --test release_liveness_41",
         "decapod rpc --op specs.refresh",
-        "python3 -m unittest -v scripts/test_release_workflows.py"
+        "decapod state migrate --dir /Users/arx/src/amnion --dry-run --format json",
+        "decapod state migrate --dir /Users/arx/src/amnion --format json",
+        "decapod state verify --dir /Users/arx/src/amnion --format json",
+        "git -C /Users/arx/src/amnion.decapod push origin refs/decapod/*:refs/decapod/*"
       ],
       "destination": "pull request",
       "evidence": [
-        "Removed CHANGE_EVENT=push spoof, enforced 100644 M/A-only classify_release, added Verified release-only PR step and release_only != true gate on Decapod validation; 4/4 Python unittest (with Ruby YAML parse), cargo fmt, clippy, and Rust release contract tests (6/6) passed."
+        "Migrated 36 tables (27,766 source rows -> 6,240 exported rows; 21,526 ephemeral broker-read rows / 9,618,680 est. bytes reclaimed; source/backup sha256 1c3ebda04d259334804f4aad1adbe5114fbccfa1ba6a04b54e0b9de42c789efb); fresh-process decapod state verify verified_ok=true with 0 mismatches; DecapodLabs/amnion.decapod created private with refs/decapod/* pushed and verified via ls-remote; root main checkout clean with zero decapod.db."
       ],
       "inspected_files": [
         ".decapod/config.toml",
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/OPERATIONS.md",
         ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "Cargo.toml"
       ],
-      "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
+      "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
       "modified_files": [
         ".decapod/config.toml",
+        ".decapod/managed/.manifest.json",
+        ".decapod/managed/Dockerfile.decapod",
         ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/OPERATIONS.md",
-        ".decapod/managed/specs/SECURITY.md",
-        ".github/workflows/decapod-validate.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
+        "AGENTS.md",
+        "CLAUDE.md",
+        "CODEX.md",
+        "GEMINI.md"
       ],
       "next_transitions": [
+        "Commit atomic cutover and execute decapod validate --format json",
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MARBFJYW0T6MCCKT1H5PY4TW",
+      "run_id": "branch_01MAT63177P0RZMP51HS8ZEZ47",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01marbcam34dgtrk",
+      "task_id": "code_01mat61j6gqeccs7",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
