@@ -132,6 +132,16 @@
         "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ]
+    },
+    {
+      "id": "cp-release-plz-cascade-merge-main-2",
+      "summary": "Bind all 4 canonical spec reviews to post-merge diff against origin/main (ed6e4eccc5)",
+      "input_digest": "sha256:a567a4fbada22d87bd9bc81df8e6810d777a7c3d353143ede460115149be6718",
+      "proof_refs": [
+        "scripts/test_release_workflows.py",
+        "tests/release_liveness_41.rs",
+        "tests/release_workflow_contract.rs"
+      ]
     }
   ],
   "intents": {
@@ -179,33 +189,33 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Reconciled with origin/main (PR #54 Molecular TUI + PR #55 Decision Store) while preserving release-plz, macos-15 4-asset upload, release cascade dispatch, pinned Decapod install, and release_only PR classification.",
+          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #54/#55 alongside release-plz, macos-15 4-asset upload, release cascade dispatch, pinned Decapod install, and release_only PR classification.",
           "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
           "spec_material_hash": "6ea1bd8093cf8cc48c7fbbccfa6f76913274d5f913d8ec9b554ba467add9232a"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Merged PR #54 CLI Interface Molecular styles with release-plz, macos-15 release assets, decapodlabs.release_cascade.v1 payload, and pinned Decapod validation contracts.",
+          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #54 Molecular CLI styles alongside release-plz, macos-15 release assets, decapodlabs.release_cascade.v1 payload, and pinned Decapod validation contracts.",
           "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
           "spec_material_hash": "d027f1bd83344578ef50464a5e98f542da9a668cea6df5b8a8099daccd6757d7"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Reconciled with origin/main (ed6e4ec) while preserving release-plz, macos-15 release-assets, emit-release-cascade, and pinned Decapod validation operations.",
+          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves release-plz, macos-15 release-assets, emit-release-cascade, and pinned Decapod validation operations.",
           "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
           "spec_material_hash": "ce50099ac8749da2f36dc48063839ce8efdafd77f5053de84467378200431a48"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Merged PR #55 locked DurableDecisionStore persistence and live Git/status readback with release credential hygiene, SHA-256 pinned Decapod downloads, and fail-closed release_only PR scope containment.",
+          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #55 locked DurableDecisionStore persistence and live Git/status readback alongside release credential hygiene, SHA-256 pinned Decapod downloads, and fail-closed release_only PR scope containment.",
           "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
           "spec_material_hash": "3c77665ce3ee892b0cc0688d38ff35a16f7a013caa440222860d6bea9bed237e"
         }
       ],
@@ -217,7 +227,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798249886Z"
+      "updated_at": "1798249986Z"
     },
     "trajectory": {
       "active_boundaries": [
