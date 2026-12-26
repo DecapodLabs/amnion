@@ -54,8 +54,11 @@ use crate::ticket_intake::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
 pub const UNATTENDED_INTAKE_SCHEMA_V1: &str = "decapod.unattended.intake.v1";
@@ -2439,10 +2442,110 @@ pub struct CanonicalDecapodReadback {
     pub diagnostic: Option<String>,
 }
 
+static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn observe_git_head(repo_root: &Path) -> Option<String> {
+    if !repo_root.join(".git").exists() {
+        return None;
+    }
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let head = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if head.is_empty() { None } else { Some(head) }
+}
+
+fn is_terminal_todo_status(status: &str) -> bool {
+    matches!(
+        status.trim().to_ascii_lowercase().as_str(),
+        "done" | "closed" | "cancelled" | "canceled" | "archived"
+    )
+}
+
+fn revisions_match(observed_head: &str, expected_rev: &str) -> bool {
+    let obs = observed_head.trim();
+    let exp = expected_rev.trim();
+    if obs.is_empty() || exp.is_empty() {
+        return false;
+    }
+    obs.eq_ignore_ascii_case(exp)
+        || (exp.len() >= 7 && obs.len() > exp.len() && obs[..exp.len()].eq_ignore_ascii_case(exp))
+}
+
+fn decision_store_lock_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn open_decision_store_lock(path: &Path) -> Result<fs::File, UnattendedIntakeError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
+    }
+    let lock_path = decision_store_lock_path(path);
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let lock_file = opts
+        .open(&lock_path)
+        .map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
+    lock_file
+        .lock()
+        .map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
+    Ok(lock_file)
+}
+
+fn write_json_atomic_locked(path: &Path, json: &str) -> Result<(), UnattendedIntakeError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
+    }
+    let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}.{seq}", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res = (|| -> std::io::Result<()> {
+        let mut tmp_file = opts.open(&tmp_path)?;
+        tmp_file.write_all(json.as_bytes())?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(UnattendedIntakeError::Io(err.to_string()));
+    }
+    Ok(())
+}
+
 /// Performs real local `decapod` CLI task readback (`decapod todo list --format json --headless`)
-/// to independently verify that `task_id` exists in the repository's live Decapod store.
-/// Fails closed (`online_verified = false`) when Decapod is offline/unreachable or the task
-/// is absent.
+/// and live Git HEAD verification (when `repo_root` is a Git repository) to independently verify
+/// that `task_id` is still active in the repository's live Decapod store at the expected revision.
+/// Fails closed (`online_verified = false`) when Decapod is offline/unreachable, the task is
+/// absent or terminal (`done`/`closed`/`cancelled`/`archived`), the required grant is inactive,
+/// or the observed Git HEAD has drifted from `expected_subject_rev`.
 #[allow(clippy::too_many_arguments)]
 pub fn readback_decapod_task_binding(
     repo_root: &Path,
@@ -2454,6 +2557,15 @@ pub fn readback_decapod_task_binding(
     grant_active: bool,
     decapod_bin: Option<&Path>,
 ) -> CanonicalDecapodReadback {
+    let expected_rev = expected_subject_rev.trim().to_string();
+    let observed_head = observe_git_head(repo_root);
+    let effective_rev = observed_head
+        .clone()
+        .unwrap_or_else(|| expected_rev.clone());
+    let normalized_grant = grant_id
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty());
+
     match list_decapod_todos(repo_root, decapod_bin) {
         Ok(list) => {
             if let Some(found) = list
@@ -2461,12 +2573,77 @@ pub fn readback_decapod_task_binding(
                 .into_iter()
                 .find(|t| t.id.trim() == task_id.trim())
             {
+                if expected_rev.is_empty() {
+                    return CanonicalDecapodReadback {
+                        repo_id: expected_repo_id.trim().to_string(),
+                        task_id: found.id,
+                        subject_rev: effective_rev,
+                        decision_id: decision_id.trim().to_string(),
+                        grant_id: normalized_grant,
+                        grant_active,
+                        online_verified: false,
+                        receipt_ref: None,
+                        diagnostic: Some(
+                            "Expected subject revision is empty; readback fails closed".to_string(),
+                        ),
+                    };
+                }
+                if is_terminal_todo_status(&found.status) {
+                    return CanonicalDecapodReadback {
+                        repo_id: expected_repo_id.trim().to_string(),
+                        task_id: found.id.clone(),
+                        subject_rev: effective_rev,
+                        decision_id: decision_id.trim().to_string(),
+                        grant_id: normalized_grant,
+                        grant_active,
+                        online_verified: false,
+                        receipt_ref: None,
+                        diagnostic: Some(format!(
+                            "Live Decapod todo '{}' is terminal (status={}); resume readback fails closed",
+                            found.id, found.status
+                        )),
+                    };
+                }
+                if normalized_grant.is_some() && !grant_active {
+                    return CanonicalDecapodReadback {
+                        repo_id: expected_repo_id.trim().to_string(),
+                        task_id: found.id.clone(),
+                        subject_rev: effective_rev,
+                        decision_id: decision_id.trim().to_string(),
+                        grant_id: normalized_grant,
+                        grant_active: false,
+                        online_verified: false,
+                        receipt_ref: None,
+                        diagnostic: Some(format!(
+                            "Required grant for Decapod todo '{}' is not active; readback fails closed",
+                            found.id
+                        )),
+                    };
+                }
+                if let Some(ref actual_head) = observed_head
+                    && !revisions_match(actual_head, &expected_rev)
+                {
+                    return CanonicalDecapodReadback {
+                        repo_id: expected_repo_id.trim().to_string(),
+                        task_id: found.id.clone(),
+                        subject_rev: actual_head.clone(),
+                        decision_id: decision_id.trim().to_string(),
+                        grant_id: normalized_grant,
+                        grant_active,
+                        online_verified: false,
+                        receipt_ref: None,
+                        diagnostic: Some(format!(
+                            "Observed git HEAD '{}' does not match expected_subject_rev '{}'; readback fails closed",
+                            actual_head, expected_rev
+                        )),
+                    };
+                }
                 CanonicalDecapodReadback {
                     repo_id: expected_repo_id.trim().to_string(),
                     task_id: found.id.clone(),
-                    subject_rev: expected_subject_rev.trim().to_string(),
+                    subject_rev: effective_rev,
                     decision_id: decision_id.trim().to_string(),
-                    grant_id: grant_id.map(|g| g.trim().to_string()),
+                    grant_id: normalized_grant,
                     grant_active,
                     online_verified: true,
                     receipt_ref: Some(format!("decapod:todo:{}", found.id)),
@@ -2479,9 +2656,9 @@ pub fn readback_decapod_task_binding(
                 CanonicalDecapodReadback {
                     repo_id: expected_repo_id.trim().to_string(),
                     task_id: task_id.trim().to_string(),
-                    subject_rev: expected_subject_rev.trim().to_string(),
+                    subject_rev: effective_rev,
                     decision_id: decision_id.trim().to_string(),
-                    grant_id: grant_id.map(|g| g.trim().to_string()),
+                    grant_id: normalized_grant,
                     grant_active,
                     online_verified: false,
                     receipt_ref: None,
@@ -2494,9 +2671,9 @@ pub fn readback_decapod_task_binding(
         Err(err) => CanonicalDecapodReadback {
             repo_id: expected_repo_id.trim().to_string(),
             task_id: task_id.trim().to_string(),
-            subject_rev: expected_subject_rev.trim().to_string(),
+            subject_rev: effective_rev,
             decision_id: decision_id.trim().to_string(),
-            grant_id: grant_id.map(|g| g.trim().to_string()),
+            grant_id: normalized_grant,
             grant_active,
             online_verified: false,
             receipt_ref: None,
@@ -2572,13 +2749,34 @@ impl DurableDecisionStore {
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), UnattendedIntakeError> {
         let json = self.to_json_snapshot()?;
-        fs::write(path, json).map_err(|err| UnattendedIntakeError::Io(err.to_string()))
+        let _lock = open_decision_store_lock(path)?;
+        write_json_atomic_locked(path, &json)
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, UnattendedIntakeError> {
+        let _lock = open_decision_store_lock(path)?;
         let raw =
             fs::read_to_string(path).map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
         Self::from_json_snapshot(&raw)
+    }
+
+    /// Serializes a read-modify-write transaction on `path` under an exclusive OS file lock
+    /// (`<path>.lock`) and atomic `sync_all` + `rename` so concurrent resume/response writers
+    /// cannot lose consumed-resume fences or corrupt the durable JSON snapshot.
+    pub fn update_locked<F, T>(path: &Path, mutate: F) -> Result<T, UnattendedIntakeError>
+    where
+        F: FnOnce(&mut Self) -> T,
+    {
+        let _lock = open_decision_store_lock(path)?;
+        let mut store = match fs::read_to_string(path) {
+            Ok(raw) => Self::from_json_snapshot(&raw)?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::new(),
+            Err(err) => return Err(UnattendedIntakeError::Io(err.to_string())),
+        };
+        let outcome = mutate(&mut store);
+        let json = store.to_json_snapshot()?;
+        write_json_atomic_locked(path, &json)?;
+        Ok(outcome)
     }
 
     pub fn configure_notification_channel(

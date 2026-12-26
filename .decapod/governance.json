@@ -1,8 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "f8d3e4927408ba55b91e2a4e562a61ed1470bfdf",
-    "release": "v0.5.0",
+    "accepted_commit": "5aeff70af53348804a2e181bd95c6bd4df949f50",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -37,67 +36,37 @@
     }
   },
   "change": {
-    "id": "change_01MAQBE3JZVMZT991EERCTVRXQ",
-    "base_commit": "f8d3e4927408ba55b91e2a4e562a61ed1470bfdf",
+    "id": "change_01MAQV5NNQGFQ41BCNT77VH1QQ",
+    "base_commit": "5aeff70af53348804a2e181bd95c6bd4df949f50",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-molecular-tui": {
-      "statement": "Amnion TUI (src/ui.rs) and CLI presentation (src/main.rs) render with the calibrated Decapod Labs Molecular Continuity truecolor palette, rounded architectural framing, and calm visual hierarchy while preserving 100% of existing text badge contracts, monochrome/NO_COLOR zero-color fallback, and narrow-width (80x24 and 40x12) geometry.",
-      "falsifier": "Any existing test fails, monochrome/NO_COLOR emits non-Reset foreground/background colors, narrow viewports panic or clip required badges, ANSI escapes leak into non-TTY pipes/digest/JSON, or decapod validate fails.",
-      "status": "supported",
+    "amnion_durable_decision_store_locked_atomic": {
+      "statement": "DurableDecisionStore serializes reads and writes under an exclusive OS lockfile with 0600 mode, sync_all, and atomic rename, and update_locked ensures concurrent resume consumption admits at most one winner.",
+      "falsifier": "Concurrent multi-thread resume attempts through update_locked admit more than one winner, corrupt JSON on disk, or leave non-0600 permissions.",
+      "status": "open",
       "proof_refs": [
-        "cargo test",
-        "decapod validate",
-        "src/main.rs",
-        "src/ui.rs"
+        "tests/scheduled_signal_decisions_49.rs"
+      ]
+    },
+    "amnion_readback_live_git_and_non_terminal_status": {
+      "statement": "readback_decapod_task_binding independently verifies live Git HEAD when repo_root is a Git repository and fails closed on HEAD drift, terminal todo status, or inactive grants without blindly echoing caller-supplied revisions.",
+      "falsifier": "A drifted expected_subject_rev, terminal done/cancelled todo, or inactive grant returns online_verified=true or echoes the drifted caller revision.",
+      "status": "open",
+      "proof_refs": [
+        "tests/scheduled_signal_decisions_49.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-molecular-tui-1",
-      "summary": "Elevate Amnion TUI and CLI to calibrated Decapod Labs Molecular Continuity aesthetic with rounded framing, strict monochrome/NO_COLOR fallback, and living spec updates",
-      "input_digest": "sha256:4ed715ea2f4a69e9f21a9a9c0a623dd6773510a14f74e3143d26b0322bb31415",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
-    },
-    {
-      "id": "cp-molecular-tui-2",
-      "summary": "Bind INTERFACES.md and ARCHITECTURE.md living spec review dispositions into cumulative candidate checkpoint",
-      "input_digest": "sha256:65c1135b71518d5eefe19f453d3c5fac21771e55a6138d5126bedaf27ad620ac",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
-    },
-    {
-      "id": "cp-molecular-tui-final",
-      "summary": "Elevate Amnion TUI and CLI to Decapod Labs Molecular Continuity aesthetic with rounded framing, strict monochrome/NO_COLOR fallback, and reviewed living specs",
-      "input_digest": "sha256:65c1135b71518d5eefe19f453d3c5fac21771e55a6138d5126bedaf27ad620ac",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
-    },
-    {
-      "id": "cp-molecular-tui-v2",
-      "summary": "Elevate Amnion TUI and CLI to Decapod Labs Molecular Continuity aesthetic with rounded framing, strict monochrome/NO_COLOR fallback, and all 4 canonical living spec reviews",
-      "input_digest": "sha256:06c609fc81d2560c52fe5d2a710bcf3814d7ee8a72494c079ad4653517eadfbe",
-      "proof_refs": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ]
+      "id": "cp-amnion-49-v1",
+      "summary": "Harden DurableDecisionStore atomic locked persistence and live Git/status/grant readback (#49)",
+      "input_digest": "sha256:9cecf3b5c217a60f5d19d0d249f49a71db1dbc45eff3e552b7448d7fdb0d6998"
     }
   ],
   "intents": {
-    "intent:change_01MAQBE3JZVMZT991EERCTVRXQ": {
+    "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -107,14 +76,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+      "id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Elevate Amnion TUI and CLI presentation to Decapod Labs Molecular Continuity aesthetic",
-      "refined_intent": "Elevate Amnion TUI and CLI presentation to Decapod Labs Molecular Continuity aesthetic",
+      "raw_intent": "Harden DurableDecisionStore atomic locked persistence and canonical git/status readback in readback_decapod_task_binding (#49)",
+      "refined_intent": "Harden DurableDecisionStore atomic locked persistence and canonical git/status readback in readback_decapod_task_binding (#49)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -123,136 +92,108 @@
     "plan": {
       "constraints": {
         "file_touch_budget": null,
-        "forbidden_paths": [
-          ".github/workflows/",
-          "Cargo.toml",
-          "Cargo.lock"
-        ]
+        "forbidden_paths": []
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Upgrade Amnion Ratatui TUI (src/ui.rs) and human-facing CLI presentation (src/main.rs) from raw ANSI 16-color defaults to the calibrated truecolor Decapod Labs Molecular Continuity palette, rounded architectural framing, calm typographic hierarchy, and crafted CLI formatting while preserving 100% of existing badge/layout contracts and strict monochrome/NO_COLOR accessibility fallback.",
+      "intent": "Serialize DurableDecisionStore persistence under an exclusive OS lockfile with 0600 permissions, sync_all, and atomic temp-file rename (plus update_locked for race-free resume consumption), and verify live Git HEAD, non-terminal todo status, and active grant in readback_decapod_task_binding.",
       "phases": [],
       "proof_hooks": [
-        "cargo fmt --check",
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo test",
-        "decapod validate"
+        "tests/scheduled_signal_decisions_49.rs"
       ],
       "schema_version": "1.1.0",
       "spec_reviews": [
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Verified ARCHITECTURE.md against src/ui.rs and src/main.rs: documented mod molecular, Palette, panel_block, truncate_chars, compact_tab_label, molecular_cli_styles, print_cli_error, ReportedJsonError, and visual/clipping/ANSI mitigations.",
-          "reviewed_code_fingerprint": "bdb4f45424964fcc317fca396a5dfb779e58f2b56a724203e8dbf8a2827c4fa2",
-          "reviewed_diff_fingerprint": "171f53f5cd61664ea4ab6e7ba93169299e4d0c5b2afbcc685b87467a070fb5c0",
+          "reason": "No architectural boundary change; hardens existing DurableDecisionStore and readback_decapod_task_binding implementation in src/unattended_intake.rs.",
+          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
+          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
           "spec_material_hash": "588f4bee979a141e6204ae5e11272684e6fa4ed0202fab129b6e51c2790b6cc2"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Verified INTERFACES.md against src/ui.rs and src/main.rs: Molecular Continuity truecolor palette, rounded BorderType::Rounded frames, strict zero-color monochrome/NO_COLOR fallback, Clap TTY-gated help styling, non-TTY interactive guard, and 100% preserved text badge/CLI contracts.",
-          "reviewed_code_fingerprint": "bdb4f45424964fcc317fca396a5dfb779e58f2b56a724203e8dbf8a2827c4fa2",
-          "reviewed_diff_fingerprint": "171f53f5cd61664ea4ab6e7ba93169299e4d0c5b2afbcc685b87467a070fb5c0",
-          "spec_material_hash": "36bb82379b31104d7c8181680f5e6b6f0818262e16c36a0c9ce2271f42eecc85"
+          "reason": "Documented locked atomic DurableDecisionStore persistence (save_to_path, load_from_path, update_locked) and live Git HEAD/status/grant verification in readback_decapod_task_binding (#49).",
+          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
+          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "spec_material_hash": "ae6b3aa09d13e3ea6e1461f4a8b3197843e33759a8d5f538425dec4667d83127"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Reviewed OPERATIONS.md against src/ui.rs and src/main.rs: foreground-only execution model, 250ms interactive refresh budget, release workflow/packaging boundaries, and incident/degraded-source runbooks remain unchanged.",
-          "reviewed_code_fingerprint": "bdb4f45424964fcc317fca396a5dfb779e58f2b56a724203e8dbf8a2827c4fa2",
-          "reviewed_diff_fingerprint": "171f53f5cd61664ea4ab6e7ba93169299e4d0c5b2afbcc685b87467a070fb5c0",
+          "reason": "No change to operational workflows.",
+          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
+          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
           "spec_material_hash": "3ca925614f4be9db11308208dacf22c9b4777511bb6a6eca3f2b20381c5bf528"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Reviewed SECURITY.md against src/ui.rs and src/main.rs: sanitize() control/ESC stripping, ReadOnly/GovernedChange authority boundaries, unsafe_code=forbid, secret redaction, and non-TTY/monochrome ANSI-free guarantees remain intact with zero new threat surface.",
-          "reviewed_code_fingerprint": "bdb4f45424964fcc317fca396a5dfb779e58f2b56a724203e8dbf8a2827c4fa2",
-          "reviewed_diff_fingerprint": "171f53f5cd61664ea4ab6e7ba93169299e4d0c5b2afbcc685b87467a070fb5c0",
-          "spec_material_hash": "e267c1f0e32a48ec855b8255d9ab230d6d9994bdaa4c09a61b0d5ece928af701"
+          "reason": "Documented exclusive 0600 OS lockfile + sync_all + atomic rename persistence and fail-closed live Git HEAD/terminal-status/grant readback guarantees (#49).",
+          "reviewed_code_fingerprint": "fe22d7a13d7af9c1072cd0850568e8bf99fc05983cedb3e16ab95baed968f05c",
+          "reviewed_diff_fingerprint": "d7fa87271ae36fc2be06b4e8135755b24a5603636c2b0f64a8da4623990d436e",
+          "spec_material_hash": "fd1038490494a076db9f2c4b098f771705b902891e257bb92ac91ef097ce66ee"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Elevate Amnion TUI and CLI to Molecular Continuity aesthetic",
+      "title": "Harden DurableDecisionStore atomic locked persistence and live Git/status readback in readback_decapod_task_binding (#49)",
       "todo_ids": [
-        "fend_01maqbahcrxevnsv"
+        "cicd_01maqv4mx0yfq4ha"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798229786Z"
+      "updated_at": "1798244221Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:c26f3776ca744e6ab30802fadfeee3047b1e1ba1383727e2ae7c14c3c6f8a8bc",
-      "checks": [
-        {
-          "name": "cargo-clippy",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-fmt",
-          "status": "passed"
-        },
-        {
-          "name": "cargo-test",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "verification",
+      "artifact_hash": "sha256:1c17598a5a5b128e58558a601b74a1e2c826c4a62ad0be5fe333113dd9d25787",
+      "checks": [],
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAQBE3VWP41S5TFM8KKJDAZN",
+            "detail": "trajectory:branch_01MAQV5NVWBVZX73SFXX38G4BW",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01MAQBE3VWP41S5TFM8KKJDAZN",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAQBE3VWP41S5TFM8KKJDAZN": {
+          "branch_01MAQV5NVWBVZX73SFXX38G4BW": {
             "evidence_only": true,
-            "id": "branch_01MAQBE3VWP41S5TFM8KKJDAZN",
-            "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+            "id": "branch_01MAQV5NVWBVZX73SFXX38G4BW",
+            "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
             "steps": [
               {
-                "action": "design",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/ui.rs",
-                  "src/main.rs",
-                  "src/app.rs",
-                  "Cargo.toml",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md"
+                  "src/unattended_intake.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
+                  "src/unattended_intake.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/SECURITY.md"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -260,72 +201,35 @@
                 ],
                 "sequence": 4,
                 "validation_findings": []
-              },
-              {
-                "action": "verification",
-                "command": "cargo fmt --check",
-                "custody_event_id": "event:5",
-                "observations": [
-                  "src/ui.rs",
-                  "src/main.rs",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  "All 47 lib unit tests, binary CLI help test, and all 22 integration test suites pass; monochrome zero-color cell sweep and unclipped 120x36/80x24 TestBackend snapshots verified."
-                ],
-                "proof_refs": [
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "cargo-test"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 5,
-                "validation_findings": []
               }
             ]
           }
         }
       },
-      "declared_commands": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "All 47 lib unit tests, binary CLI help test, and all 22 integration test suites pass; monochrome zero-color cell sweep and unclipped 120x36/80x24 TestBackend snapshots verified."
-      ],
+      "evidence": [],
       "inspected_files": [
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
-        "Cargo.toml",
-        "src/app.rs",
-        "src/main.rs",
-        "src/ui.rs"
+        "src/unattended_intake.rs",
+        "tests/scheduled_signal_decisions_49.rs"
       ],
-      "intent_id": "intent:change_01MAQBE3JZVMZT991EERCTVRXQ",
+      "intent_id": "intent:change_01MAQV5NNQGFQ41BCNT77VH1QQ",
       "modified_files": [
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
-        "src/main.rs",
-        "src/ui.rs"
+        ".decapod/managed/specs/SECURITY.md",
+        "src/unattended_intake.rs",
+        "tests/scheduled_signal_decisions_49.rs"
       ],
       "next_transitions": [
-        "Checkpoint, commit candidate, and run decapod validate --format json",
-        "Implement Molecular Continuity palette, rounded framing, CLI presentation, and unit/snapshot tests",
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MAQBE3VWP41S5TFM8KKJDAZN",
+      "run_id": "branch_01MAQV5NVWBVZX73SFXX38G4BW",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "fend_01maqbahcrxevnsv",
+      "task_id": "cicd_01maqv4mx0yfq4ha",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
