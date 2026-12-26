@@ -42,14 +42,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (2): `.github/workflows/decapod-validate.yml`, `.github/workflows/publish-crates.yml`
-- Integration test targets (22): `tests/attention_routing_qualification_43.rs`, `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/observation_publication_19.rs`, `tests/observe_rpc_reconcile_37.rs`, `tests/orchestration_envelope_38.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/release_liveness_41.rs`, `tests/scheduled_signal_decisions_49.rs`, (+6 more)
+- Integration test targets (23): `tests/attention_routing_qualification_43.rs`, `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/decision_store_continuity_49.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/observation_publication_19.rs`, `tests/observe_rpc_reconcile_37.rs`, `tests/orchestration_envelope_38.rs`, `tests/pr_review_workbench_29.rs`, `tests/projection_replay.rs`, `tests/release_liveness_41.rs`, (+7 more)
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `bdb4f45424964fcc317fca396a5dfb779e58f2b56a724203e8dbf8a2827c4fa2`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (20 files), `tests/` (22 files)
+- Repository signal fingerprint: `468f7cbe62d47ec006de865b35363be5ec9f02770e2d553b2adda1667b0a9bee`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `src/` (20 files), `tests/` (23 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
