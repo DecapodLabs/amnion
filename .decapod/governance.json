@@ -122,6 +122,16 @@
         "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ]
+    },
+    {
+      "id": "cp-release-plz-cascade-merge-main-1",
+      "summary": "Merge origin/main (ed6e4eccc5, PR #54 Molecular TUI + PR #55 Decision Store), reconcile governance journal and living specs, and verify workflow contracts",
+      "input_digest": "sha256:deec2f1e66978f1ac484a943579a8843760f3b2439c006edd87e50a31e4e0166",
+      "proof_refs": [
+        "scripts/test_release_workflows.py",
+        "tests/release_liveness_41.rs",
+        "tests/release_workflow_contract.rs"
+      ]
     }
   ],
   "intents": {
@@ -169,34 +179,34 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Verified Deployment Topology and Risks and Mitigations for release-plz, macos-15 4-asset upload, release cascade dispatch, pinned Decapod install, and release_only PR classification.",
-          "reviewed_code_fingerprint": "d25f2b0bfab248ec0339f0c5e539c5a1092f9cf7b881516b82c10097d6932c72",
-          "reviewed_diff_fingerprint": "7aa1a76c101bb73833eaec6edf0aa4abb40474d8687de74a4c009dbbafb0f1b3",
-          "spec_material_hash": "0c63dabf3cebb4801bbf5c7f95cc099c159d99c2028f371a42b768defabdb31c"
+          "reason": "Reconciled with origin/main (PR #54 Molecular TUI + PR #55 Decision Store) while preserving release-plz, macos-15 4-asset upload, release cascade dispatch, pinned Decapod install, and release_only PR classification.",
+          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
+          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "spec_material_hash": "6ea1bd8093cf8cc48c7fbbccfa6f76913274d5f913d8ec9b554ba467add9232a"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Verified Package, Release & Cascade Surface for .github/release.toml, .github/workflows/release.yml, and .github/workflows/decapod-validate.yml.",
-          "reviewed_code_fingerprint": "d25f2b0bfab248ec0339f0c5e539c5a1092f9cf7b881516b82c10097d6932c72",
-          "reviewed_diff_fingerprint": "7aa1a76c101bb73833eaec6edf0aa4abb40474d8687de74a4c009dbbafb0f1b3",
-          "spec_material_hash": "d6ce44a121fd4c4ca0df80598e62a4a23f66d54f4fa1c8f493db715800700dd8"
+          "reason": "Merged PR #54 CLI Interface Molecular styles with release-plz, macos-15 release assets, decapodlabs.release_cascade.v1 payload, and pinned Decapod validation contracts.",
+          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
+          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "spec_material_hash": "d027f1bd83344578ef50464a5e98f542da9a668cea6df5b8a8099daccd6757d7"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Verified Bundled & Standalone Distribution release-plz, macos-15 release-assets, emit-release-cascade, and pinned Decapod validation workflow.",
-          "reviewed_code_fingerprint": "d25f2b0bfab248ec0339f0c5e539c5a1092f9cf7b881516b82c10097d6932c72",
-          "reviewed_diff_fingerprint": "7aa1a76c101bb73833eaec6edf0aa4abb40474d8687de74a4c009dbbafb0f1b3",
+          "reason": "Reconciled with origin/main (ed6e4ec) while preserving release-plz, macos-15 release-assets, emit-release-cascade, and pinned Decapod validation operations.",
+          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
+          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
           "spec_material_hash": "ce50099ac8749da2f36dc48063839ce8efdafd77f5053de84467378200431a48"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Verified release credential hygiene, SHA-256 pinned Decapod downloads, and fail-closed release_only PR boundary.",
-          "reviewed_code_fingerprint": "d25f2b0bfab248ec0339f0c5e539c5a1092f9cf7b881516b82c10097d6932c72",
-          "reviewed_diff_fingerprint": "7aa1a76c101bb73833eaec6edf0aa4abb40474d8687de74a4c009dbbafb0f1b3",
-          "spec_material_hash": "c640867d458d2146ecd042e7d4a002c3e82bb1199f89c0f317e5efb9b34c5491"
+          "reason": "Merged PR #55 locked DurableDecisionStore persistence and live Git/status readback with release credential hygiene, SHA-256 pinned Decapod downloads, and fail-closed release_only PR scope containment.",
+          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
+          "reviewed_diff_fingerprint": "e9009b854925d2590a10fb999d861f2a301daff129adf98fb63035d0071ca49c",
+          "spec_material_hash": "3c77665ce3ee892b0cc0688d38ff35a16f7a013caa440222860d6bea9bed237e"
         }
       ],
       "state": "APPROVED",
@@ -207,13 +217,13 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798228793Z"
+      "updated_at": "1798249886Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:b8630481e3555aa2d201686ce0524031c8cefd97e42c7e32e917d51ebd36497f",
+      "artifact_hash": "sha256:b6265ee4d12ea9d503ac67525ef79010f0eb6fa721f733d707e76010f9f8dd35",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -285,10 +295,17 @@
             "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
             "kind": "trajectory_step_recorded",
             "sequence": 8
+          },
+          {
+            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
+            "event_id": "event:9",
+            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+            "kind": "trajectory_step_recorded",
+            "sequence": 9
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 8,
+        "next_sequence": 9,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAQAPPAQCFVJRVDQB513WM5J": {
@@ -437,6 +454,32 @@
                 ],
                 "sequence": 8,
                 "validation_findings": []
+              },
+              {
+                "action": "verify",
+                "command": "git merge --no-commit origin/main && decapod govern artifacts reconcile-merge && decapod rpc --op specs.refresh",
+                "custody_event_id": "event:9",
+                "observations": [
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTENT.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/managed/specs/README.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  ".decapod/managed/specs/SEMANTICS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  ".decapod/managed/.manifest.json",
+                  "Merged origin/main (ed6e4eccc5, PR #54 + PR #55), reconciled .decapod/governance.json via reconcile-merge, refreshed living specs and all 4 canonical spec reviews, verified 4/4 python3 unittest and cargo fmt --check."
+                ],
+                "proof_refs": [
+                  "python-unittest-release-workflows",
+                  "cargo-fmt"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 9,
+                "validation_findings": []
               }
             ]
           }
@@ -450,11 +493,14 @@
         "cargo test",
         "cargo test --test release_liveness_41 --test release_workflow_contract",
         "decapod rpc --op specs.refresh",
+        "git merge --no-commit origin/main && decapod govern artifacts reconcile-merge && decapod rpc --op specs.refresh",
         "python3 -m unittest -v scripts/test_release_workflows.py",
+        "python3 -m unittest -v scripts/test_release_workflows.py && cargo fmt --check",
         "ruby -ryaml syntax verification on .github/workflows/release.yml and .github/workflows/decapod-validate.yml"
       ],
       "destination": "pull request",
       "evidence": [
+        "Merged origin/main (ed6e4eccc5, PR #54 + PR #55), reconciled .decapod/governance.json via reconcile-merge, refreshed living specs and all 4 canonical spec reviews, verified 4/4 python3 unittest and cargo fmt --check.",
         "Resolved ACCEPTED_BASE_VERIFIER_FAILED by keeping Rust decapod-validate assertions compatible with accepted-base overlay while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed).",
         "Resolved ACCEPTED_BASE_VERIFIER_FAILED by scoping Rust decapod-validate assertions to cross-version invariants while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed).",
         "YAML syntax check passed for release.yml and decapod-validate.yml; cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, release_liveness_41 (2/2), and release_workflow_contract (4/4) all passed; living specs refreshed and all 4 canonical spec reviews recorded.",
@@ -476,11 +522,14 @@
       "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
       "modified_files": [
         ".decapod/config.toml",
+        ".decapod/managed/.manifest.json",
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
+        ".decapod/managed/specs/SEMANTICS.md",
         ".decapod/managed/specs/VALIDATION.md",
         ".github/release.toml",
         ".github/workflows/decapod-validate.yml",

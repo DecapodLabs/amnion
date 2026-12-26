@@ -152,7 +152,7 @@ pub use unattended_intake::{
     WritebackAuthorizationGrant, WritebackMilestone, WritebackMirrorLedger, WritebackMirrorOutcome,
     WritebackMirrorRequest, WritebackRejectionReason, authorize_and_mirror_milestone,
     classify_blockage, demo_durable_decision_store, pinned_cursor_from_projections,
-    readback_decapod_task_binding, render_terminal_digest,
+    readback_decapod_task_binding, readback_decapod_task_binding_strict, render_terminal_digest,
 };
 pub use warroom::{
     ActiveMitigation, DeploymentLineageNode, DeploymentNodeState, DimensionVerdict,
