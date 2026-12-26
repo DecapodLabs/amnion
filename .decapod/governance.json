@@ -62,6 +62,16 @@
         "scripts/test_release_workflows.py",
         "tests/release_workflow_contract.rs"
       ]
+    },
+    {
+      "id": "cp-fix-release-only-ci-merge-main-1",
+      "summary": "Merge origin/main (3e26242ba916, v0.5.1 release), update reviewed_sources_digest, and refresh living specs",
+      "input_digest": "sha256:9ec904a7d963d55510855863bc7e05cffd3e7828007fe6bd33722a2353cab8eb",
+      "proof_refs": [
+        ".github/workflows/decapod-validate.yml",
+        "scripts/test_release_workflows.py",
+        "tests/release_workflow_contract.rs"
+      ]
     }
   ],
   "intents": {
