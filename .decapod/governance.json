@@ -1,8 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "f8d3e4927408ba55b91e2a4e562a61ed1470bfdf",
-    "release": "v0.5.0",
+    "accepted_commit": "5f87adb30c37211302d0b9c810b289c8893ea229",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -37,115 +36,36 @@
     }
   },
   "change": {
-    "id": "change_01MAQAPP51SDRRE09MT9QP4JQF",
-    "base_commit": "f8d3e4927408ba55b91e2a4e562a61ed1470bfdf",
+    "id": "change_01MARBFJMA1JZS6S5BQ7W57M68",
+    "base_commit": "5f87adb30c37211302d0b9c810b289c8893ea229",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-release-plz-cascade": {
-      "statement": "Amnion automates release cuts via .github/release.toml and .github/workflows/release.yml (release-plz PRs and amnion-ai crates.io publishing, macos-15 native Apple Silicon builds uploading amnion, amnion.sha256, amnion-aarch64-apple-darwin, and amnion-aarch64-apple-darwin.sha256 with --clobber, and non-failing org GitHub App release cascade dispatch to DecapodLabs/darkmatter and DecapodLabs/homebrew-tap) while .github/workflows/decapod-validate.yml pins Decapod from AGENTS.md via SHA-256 verified GitHub Release tarballs and classifies release_only PRs strictly from immutable CHANGE_BASE..CHANGE_HEAD diffs in {Cargo.toml, Cargo.lock, CHANGELOG.md}.",
-      "falsifier": "Any YAML syntax check, scripts/test_release_workflows.py, tests/release_liveness_41.rs, tests/release_workflow_contract.rs, cargo fmt/clippy/test, or decapod validate fails, legacy publish-crates.yml remains, any of the 4 exact asset names is missing, cascade dispatch fails when App secrets are unset, or a non-release file bypasses PR governance.",
-      "status": "supported",
-      "proof_refs": [
-        ".github/release.toml",
-        ".github/workflows/decapod-validate.yml",
-        ".github/workflows/release.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    "pinned-decapod-and-release-only-ci": {
-      "statement": ".github/workflows/decapod-validate.yml pins Decapod installation to AGENTS.md's decapod-release header via verified GitHub Release tarball + .sha256 (replacing floating cargo binstall) and classifies release_only strictly from immutable CHANGE_BASE..CHANGE_HEAD diff restricted to {Cargo.toml, Cargo.lock, CHANGELOG.md} while running all Rust checks and preserving normal PR governance.",
-      "falsifier": "scripts/test_release_workflows.py or tests/release_workflow_contract.rs fails, decapod-validate.yml uses floating cargo binstall, or any PR modifying paths outside {Cargo.toml, Cargo.lock, CHANGELOG.md} classifies as release_only=true.",
+    "claim-amnion-fix-release-only-ci": {
+      "statement": ".github/workflows/decapod-validate.yml passes truthful CHANGE_EVENT: ${{ github.event_name }} with zero provider-event spoofing, enforces 100644 M/A-only immutable CHANGE_BASE..CHANGE_HEAD classification strictly within {Cargo.toml, Cargo.lock, CHANGELOG.md}, runs decapod validate --refresh-specs under if: steps.classify_release.outputs.release_only != 'true' (including all normal PRs and push to main), verifies .decapod/ and entrypoints are untouched in Verified release-only PR (metadata-only diff) when release_only == 'true', and keeps all Rust checks unconditional.",
+      "falsifier": "scripts/test_release_workflows.py, tests/release_workflow_contract.rs, tests/release_liveness_41.rs, cargo fmt/clippy/test, or decapod validate fails, CHANGE_EVENT is spoofed on pull_request, or a non-100644/non-MA/non-release file classifies as release_only.",
       "status": "supported",
       "proof_refs": [
         ".github/workflows/decapod-validate.yml",
         "scripts/test_release_workflows.py",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    "release-plz-assets-and-cascade": {
-      "statement": "Amnion automates release-plz PRs/tags/crates.io publication via .github/release.toml and .github/workflows/release.yml (retiring publish-crates.yml), uploads all four verified macOS arm64 release assets (amnion, amnion.sha256, amnion-aarch64-apple-darwin, amnion-aarch64-apple-darwin.sha256) with tag-vs-Cargo.toml and --version verification, and dispatches decapodlabs.release_cascade.v1 repository_dispatch to DecapodLabs/darkmatter and DecapodLabs/homebrew-tap with graceful skipped_unconfigured handling.",
-      "falsifier": "Any workflow contract test in scripts/test_release_workflows.py, tests/release_workflow_contract.rs, or tests/release_liveness_41.rs fails, YAML syntax validation fails, or release.yml omits any required asset, secret fallback, concurrency guard, or cascade payload field.",
-      "status": "supported",
-      "proof_refs": [
-        ".github/release.toml",
-        ".github/workflows/release.yml",
-        "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "release-cascade-v1",
-      "summary": "Automate release-plz release cuts, Apple Silicon asset builds, release cascade dispatch, pinned Decapod validation, release-only PR classification, contract tests, and living specs",
-      "input_digest": "sha256:850a399c9644b04d84a4c231bbee4bad482bbb6227c1c6c127aee8d14c4286df",
+      "id": "cp-fix-release-only-ci-1",
+      "summary": "Fix release-only PR validation in decapod-validate.yml by removing CHANGE_EVENT spoof, hardening 100644 M/A classification, gating decapod validate cleanly, and updating tests and specs",
+      "input_digest": "sha256:0d3af3540175efd16448ebfaa2a77ff39c242ef87bff4ccc1e96040347370579",
       "proof_refs": [
-        ".github/release.toml",
         ".github/workflows/decapod-validate.yml",
-        ".github/workflows/release.yml",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    {
-      "id": "cp-release-plz-cascade-1",
-      "summary": "Automate release-plz cuts, Apple Silicon release assets, release cascade dispatch, pinned Decapod CI install, and verified release-only PR validation",
-      "input_digest": "sha256:850a399c9644b04d84a4c231bbee4bad482bbb6227c1c6c127aee8d14c4286df",
-      "proof_refs": [
-        ".github/release.toml",
-        ".github/workflows/decapod-validate.yml",
-        ".github/workflows/release.yml",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    {
-      "id": "cp-release-plz-cascade-2",
-      "summary": "Add scripts/test_release_workflows.py for full candidate workflow contract verification, keep Rust contract test compatible with accepted-base overlay, reconcile reviewed_sources_digest, and mark all claims supported",
-      "input_digest": "sha256:952b0a1fbd5ec1a7e3aa04cafa651f792e9235e8a224e2b5dc54a2828235fe91",
-      "proof_refs": [
         "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    {
-      "id": "cp-release-plz-cascade-3",
-      "summary": "Add scripts/test_release_workflows.py for full candidate workflow contract verification, keep Rust contract test compatible with accepted-base overlay, and reconcile reviewed_sources_digest",
-      "input_digest": "sha256:ab6ebce0545b81604d1f19b067f4b9c8beb4e0fb6d38816d047562b1a6524a45",
-      "proof_refs": [
-        "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    {
-      "id": "cp-release-plz-cascade-merge-main-1",
-      "summary": "Merge origin/main (ed6e4eccc5, PR #54 Molecular TUI + PR #55 Decision Store), reconcile governance journal and living specs, and verify workflow contracts",
-      "input_digest": "sha256:deec2f1e66978f1ac484a943579a8843760f3b2439c006edd87e50a31e4e0166",
-      "proof_refs": [
-        "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
-        "tests/release_workflow_contract.rs"
-      ]
-    },
-    {
-      "id": "cp-release-plz-cascade-merge-main-2",
-      "summary": "Bind all 4 canonical spec reviews to post-merge diff against origin/main (ed6e4eccc5)",
-      "input_digest": "sha256:a567a4fbada22d87bd9bc81df8e6810d777a7c3d353143ede460115149be6718",
-      "proof_refs": [
-        "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ]
     }
   ],
   "intents": {
-    "intent:change_01MAQAPP51SDRRE09MT9QP4JQF": {
+    "intent:change_01MARBFJMA1JZS6S5BQ7W57M68": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -155,14 +75,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+      "id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Implement automated release cuts (release-plz) and release cascade emission",
-      "refined_intent": "Implement automated release cuts (release-plz) and release cascade emission",
+      "raw_intent": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
+      "refined_intent": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -175,13 +95,13 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Add .github/release.toml and .github/workflows/release.yml (retiring bare publish-crates.yml) for automated release-plz PRs/crates.io publishing, macos-15 Apple Silicon release asset uploads (amnion, amnion.sha256, amnion-aarch64-apple-darwin, amnion-aarch64-apple-darwin.sha256), and non-failing org GitHub App release cascade dispatch to DecapodLabs/darkmatter and DecapodLabs/homebrew-tap; update .github/workflows/decapod-validate.yml to pin Decapod to AGENTS.md via verified GitHub Release tarball + sha256 and classify verified release-only PRs strictly from immutable CHANGE_BASE..CHANGE_HEAD diff; add workflow contract tests and update living specs and proof contracts.",
+      "intent": "Remove CHANGE_EVENT=push provider-event spoofing in .github/workflows/decapod-validate.yml (which caused CI_CHANGE_CONTEXT_INVALID on DecapodLabs/amnion#58), harden classify_release to enforce immutable CHANGE_BASE..CHANGE_HEAD 100644 M/A-only diffs strictly within {Cargo.toml, Cargo.lock, CHANGELOG.md}, gate decapod validate --refresh-specs to release_only != true, add Verified release-only PR (metadata-only diff) step asserting .decapod/ and entrypoints are untouched, and update tests, proof digest, and living specs.",
       "phases": [],
       "proof_hooks": [
+        "python3 -m unittest -v scripts/test_release_workflows.py",
         "cargo fmt --check",
-        "cargo test",
         "cargo clippy --all-targets --all-features -- -D warnings",
-        "ruby -ryaml syntax verification on .github/workflows/*.yml",
+        "cargo test",
         "decapod validate --format json"
       ],
       "schema_version": "1.1.0",
@@ -189,51 +109,51 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #54/#55 alongside release-plz, macos-15 4-asset upload, release cascade dispatch, pinned Decapod install, and release_only PR classification.",
-          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
-          "spec_material_hash": "6ea1bd8093cf8cc48c7fbbccfa6f76913274d5f913d8ec9b554ba467add9232a"
+          "reason": "Updated Deployment Topology for truthful CHANGE_EVENT, 100644 M/A-only release_only classifier, and release_only != true decapod validate gating.",
+          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
+          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "spec_material_hash": "065cec980e4f2d54d1b613cdce7b2575479f75830f64eaaeff938e27722f0a96"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #54 Molecular CLI styles alongside release-plz, macos-15 release assets, decapodlabs.release_cascade.v1 payload, and pinned Decapod validation contracts.",
-          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
-          "spec_material_hash": "d027f1bd83344578ef50464a5e98f542da9a668cea6df5b8a8099daccd6757d7"
+          "reason": "Updated Package, Release & Cascade Surface to document unmodified CHANGE_EVENT, 100644 M/A-only release_only classification, and Verified release-only PR step.",
+          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
+          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "spec_material_hash": "1f534aab896367cb71bca7dff102277a86e0bd78d2a55e6d35615293d419369d"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves release-plz, macos-15 release-assets, emit-release-cascade, and pinned Decapod validation operations.",
-          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
-          "spec_material_hash": "ce50099ac8749da2f36dc48063839ce8efdafd77f5053de84467378200431a48"
+          "reason": "Updated Bundled & Standalone Distribution to remove CHANGE_EVENT=push spoof and document release_only != true validation gating plus metadata-only diff verification.",
+          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
+          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "spec_material_hash": "f6dbc217f5ad3e11c010a975ce9cdd9d30142da359e107657d78d400db784818"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Re-verified post-merge against origin/main (ed6e4eccc5): preserves PR #55 locked DurableDecisionStore persistence and live Git/status readback alongside release credential hygiene, SHA-256 pinned Decapod downloads, and fail-closed release_only PR scope containment.",
-          "reviewed_code_fingerprint": "5b459011dc76fffb04f6d68a8e34fbaec61486bfa57ec3b8b554a2a3717792c8",
-          "reviewed_diff_fingerprint": "55a1d06b31f58ff089fded408e46fd3a5b18172ced40363a6326c73d27fcbf6c",
-          "spec_material_hash": "3c77665ce3ee892b0cc0688d38ff35a16f7a013caa440222860d6bea9bed237e"
+          "reason": "Updated Release Automation security boundary for zero provider-event spoofing, 100644 M/A-only diff mode enforcement, and explicit .decapod/ + entrypoints untouched verification.",
+          "reviewed_code_fingerprint": "0fdbdf62c1e53e8489284948f91a2fc9cc3f39321138f2de85cb9b0f83aa0a53",
+          "reviewed_diff_fingerprint": "f52c9140b5181f64aaca4bf70aba267298526548d4a7caaae4738600eefb6095",
+          "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Automate release cuts (release-plz), Apple Silicon asset uploads, release cascade emission, and release-only PR validation",
+      "title": "Fix release-only PR validation in decapod-validate.yml (remove CHANGE_EVENT spoof)",
       "todo_ids": [
-        "feat_01maqagtjwtmfntk"
+        "bugs_01marbcam34dgtrk"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798249986Z"
+      "updated_at": "1798261825Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:b6265ee4d12ea9d503ac67525ef79010f0eb6fa721f733d707e76010f9f8dd35",
+      "artifact_hash": "sha256:64c2dbe0e01f68c90e2b2a9cb750525f2fa9e34122b481fde0bab86532627238",
       "checks": [
         {
           "name": "cargo-clippy",
@@ -250,10 +170,6 @@
         {
           "name": "release-workflow-contract-tests",
           "status": "passed"
-        },
-        {
-          "name": "yaml-syntax",
-          "status": "passed"
         }
       ],
       "current_phase": "verify",
@@ -261,234 +177,63 @@
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
+            "detail": "trajectory:branch_01MARBFJYW0T6MCCKT1H5PY4TW",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
-          },
-          {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "event_id": "event:6",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
-            "kind": "trajectory_step_recorded",
-            "sequence": 6
-          },
-          {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "event_id": "event:7",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
-            "kind": "trajectory_step_recorded",
-            "sequence": 7
-          },
-          {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "event_id": "event:8",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
-            "kind": "trajectory_step_recorded",
-            "sequence": 8
-          },
-          {
-            "detail": "trajectory:branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "event_id": "event:9",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
-            "kind": "trajectory_step_recorded",
-            "sequence": 9
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 9,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAQAPPAQCFVJRVDQB513WM5J": {
+          "branch_01MARBFJYW0T6MCCKT1H5PY4TW": {
             "evidence_only": true,
-            "id": "branch_01MAQAPPAQCFVJRVDQB513WM5J",
-            "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+            "id": "branch_01MARBFJYW0T6MCCKT1H5PY4TW",
+            "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
             "steps": [
               {
-                "action": "planning",
+                "action": "verify",
+                "command": "python3 -m unittest -v scripts/test_release_workflows.py",
                 "custody_event_id": "event:4",
                 "observations": [
                   ".github/workflows/decapod-validate.yml",
-                  ".github/workflows/publish-crates.yml",
+                  "scripts/test_release_workflows.py",
+                  "tests/release_workflow_contract.rs",
                   ".decapod/config.toml",
-                  "Cargo.toml",
-                  "tests/release_liveness_41.rs",
+                  ".github/workflows/decapod-validate.yml",
+                  "scripts/test_release_workflows.py",
+                  "tests/release_workflow_contract.rs",
+                  ".decapod/config.toml",
                   ".decapod/managed/specs/INTENT.md",
                   ".decapod/managed/specs/ARCHITECTURE.md",
                   ".decapod/managed/specs/INTERFACES.md",
                   ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/SECURITY.md"
+                  ".decapod/managed/specs/SECURITY.md",
+                  "Removed CHANGE_EVENT=push spoof, enforced 100644 M/A-only classify_release, added Verified release-only PR step and release_only != true gate on Decapod validation; 4/4 Python unittest (with Ruby YAML parse), cargo fmt, clippy, and Rust release contract tests (6/6) passed."
                 ],
-                "proof_refs": [],
+                "proof_refs": [
+                  "python-unittest-release-workflows",
+                  "cargo-fmt",
+                  "cargo-clippy",
+                  "release-workflow-contract-tests"
+                ],
                 "scope": [
                   "root"
                 ],
                 "sequence": 4,
-                "validation_findings": []
-              },
-              {
-                "action": "verify",
-                "command": "ruby -ryaml syntax verification on .github/workflows/release.yml and .github/workflows/decapod-validate.yml",
-                "custody_event_id": "event:5",
-                "observations": [
-                  ".decapod/config.toml",
-                  ".github/workflows/decapod-validate.yml",
-                  ".github/workflows/publish-crates.yml",
-                  "tests/release_liveness_41.rs",
-                  "Cargo.toml",
-                  "AGENTS.md",
-                  ".github/release.toml",
-                  ".github/workflows/release.yml",
-                  ".github/workflows/publish-crates.yml",
-                  ".github/workflows/decapod-validate.yml",
-                  ".decapod/config.toml",
-                  "tests/release_liveness_41.rs",
-                  "tests/release_workflow_contract.rs",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "YAML syntax check passed for release.yml and decapod-validate.yml; cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, release_liveness_41 (2/2), and release_workflow_contract (4/4) all passed; living specs refreshed and all 4 canonical spec reviews recorded; plan approved."
-                ],
-                "proof_refs": [
-                  "yaml-syntax",
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "release-workflow-contract-tests"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 5,
-                "validation_findings": []
-              },
-              {
-                "action": "verify",
-                "command": "ruby -ryaml syntax verification on .github/workflows/release.yml and .github/workflows/decapod-validate.yml",
-                "custody_event_id": "event:6",
-                "observations": [
-                  ".decapod/config.toml",
-                  ".github/workflows/decapod-validate.yml",
-                  ".github/workflows/publish-crates.yml",
-                  "tests/release_liveness_41.rs",
-                  "Cargo.toml",
-                  "AGENTS.md",
-                  ".github/release.toml",
-                  ".github/workflows/release.yml",
-                  ".github/workflows/publish-crates.yml",
-                  ".github/workflows/decapod-validate.yml",
-                  ".decapod/config.toml",
-                  "tests/release_liveness_41.rs",
-                  "tests/release_workflow_contract.rs",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "YAML syntax check passed for release.yml and decapod-validate.yml; cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, release_liveness_41 (2/2), and release_workflow_contract (4/4) all passed; living specs refreshed and all 4 canonical spec reviews recorded."
-                ],
-                "proof_refs": [
-                  "yaml-syntax",
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "release-workflow-contract-tests"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 6,
-                "validation_findings": []
-              },
-              {
-                "action": "verify",
-                "command": "python3 -m unittest -v scripts/test_release_workflows.py",
-                "custody_event_id": "event:7",
-                "observations": [
-                  "tests/release_workflow_contract.rs",
-                  "scripts/test_release_workflows.py",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "Resolved ACCEPTED_BASE_VERIFIER_FAILED by scoping Rust decapod-validate assertions to cross-version invariants while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed)."
-                ],
-                "proof_refs": [
-                  "python-unittest-release-workflows",
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "release-workflow-contract-tests"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 7,
-                "validation_findings": []
-              },
-              {
-                "action": "verify",
-                "command": "python3 -m unittest -v scripts/test_release_workflows.py",
-                "custody_event_id": "event:8",
-                "observations": [
-                  "tests/release_workflow_contract.rs",
-                  "scripts/test_release_workflows.py",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  "Resolved ACCEPTED_BASE_VERIFIER_FAILED by keeping Rust decapod-validate assertions compatible with accepted-base overlay while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed)."
-                ],
-                "proof_refs": [
-                  "python-unittest-release-workflows",
-                  "cargo-fmt",
-                  "cargo-clippy",
-                  "release-workflow-contract-tests"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 8,
-                "validation_findings": []
-              },
-              {
-                "action": "verify",
-                "command": "git merge --no-commit origin/main && decapod govern artifacts reconcile-merge && decapod rpc --op specs.refresh",
-                "custody_event_id": "event:9",
-                "observations": [
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTENT.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/README.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  ".decapod/managed/specs/SEMANTICS.md",
-                  ".decapod/managed/specs/VALIDATION.md",
-                  ".decapod/managed/.manifest.json",
-                  "Merged origin/main (ed6e4eccc5, PR #54 + PR #55), reconciled .decapod/governance.json via reconcile-merge, refreshed living specs and all 4 canonical spec reviews, verified 4/4 python3 unittest and cargo fmt --check."
-                ],
-                "proof_refs": [
-                  "python-unittest-release-workflows",
-                  "cargo-fmt"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 9,
                 "validation_findings": []
               }
             ]
@@ -496,70 +241,42 @@
         }
       },
       "declared_commands": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --test release_liveness_41 --test release_workflow_contract",
         "cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings && cargo test --test release_workflow_contract --test release_liveness_41",
-        "cargo test",
-        "cargo test --test release_liveness_41 --test release_workflow_contract",
         "decapod rpc --op specs.refresh",
-        "git merge --no-commit origin/main && decapod govern artifacts reconcile-merge && decapod rpc --op specs.refresh",
-        "python3 -m unittest -v scripts/test_release_workflows.py",
-        "python3 -m unittest -v scripts/test_release_workflows.py && cargo fmt --check",
-        "ruby -ryaml syntax verification on .github/workflows/release.yml and .github/workflows/decapod-validate.yml"
+        "python3 -m unittest -v scripts/test_release_workflows.py"
       ],
       "destination": "pull request",
       "evidence": [
-        "Merged origin/main (ed6e4eccc5, PR #54 + PR #55), reconciled .decapod/governance.json via reconcile-merge, refreshed living specs and all 4 canonical spec reviews, verified 4/4 python3 unittest and cargo fmt --check.",
-        "Resolved ACCEPTED_BASE_VERIFIER_FAILED by keeping Rust decapod-validate assertions compatible with accepted-base overlay while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed).",
-        "Resolved ACCEPTED_BASE_VERIFIER_FAILED by scoping Rust decapod-validate assertions to cross-version invariants while validating all candidate-new decapod-validate.yml, release.yml, and release.toml contracts via scripts/test_release_workflows.py (4/4 python3 unittest passed, Ruby YAML AST parse passed).",
-        "YAML syntax check passed for release.yml and decapod-validate.yml; cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, release_liveness_41 (2/2), and release_workflow_contract (4/4) all passed; living specs refreshed and all 4 canonical spec reviews recorded.",
-        "YAML syntax check passed for release.yml and decapod-validate.yml; cargo fmt --check, cargo clippy --all-targets --all-features -- -D warnings, release_liveness_41 (2/2), and release_workflow_contract (4/4) all passed; living specs refreshed and all 4 canonical spec reviews recorded; plan approved."
+        "Removed CHANGE_EVENT=push spoof, enforced 100644 M/A-only classify_release, added Verified release-only PR step and release_only != true gate on Decapod validation; 4/4 Python unittest (with Ruby YAML parse), cargo fmt, clippy, and Rust release contract tests (6/6) passed."
       ],
       "inspected_files": [
         ".decapod/config.toml",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
-        ".decapod/managed/specs/OPERATIONS.md",
-        ".decapod/managed/specs/SECURITY.md",
         ".github/workflows/decapod-validate.yml",
-        ".github/workflows/publish-crates.yml",
-        "AGENTS.md",
-        "Cargo.toml",
-        "tests/release_liveness_41.rs"
+        "scripts/test_release_workflows.py",
+        "tests/release_workflow_contract.rs"
       ],
-      "intent_id": "intent:change_01MAQAPP51SDRRE09MT9QP4JQF",
+      "intent_id": "intent:change_01MARBFJMA1JZS6S5BQ7W57M68",
       "modified_files": [
         ".decapod/config.toml",
-        ".decapod/managed/.manifest.json",
         ".decapod/managed/specs/ARCHITECTURE.md",
         ".decapod/managed/specs/INTENT.md",
         ".decapod/managed/specs/INTERFACES.md",
         ".decapod/managed/specs/OPERATIONS.md",
-        ".decapod/managed/specs/README.md",
         ".decapod/managed/specs/SECURITY.md",
-        ".decapod/managed/specs/SEMANTICS.md",
-        ".decapod/managed/specs/VALIDATION.md",
-        ".github/release.toml",
         ".github/workflows/decapod-validate.yml",
-        ".github/workflows/publish-crates.yml",
-        ".github/workflows/release.yml",
         "scripts/test_release_workflows.py",
-        "tests/release_liveness_41.rs",
         "tests/release_workflow_contract.rs"
       ],
       "next_transitions": [
-        "Author .github/release.toml, .github/workflows/release.yml, updated decapod-validate.yml, tests, config contract, and living specs",
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MAQAPPAQCFVJRVDQB513WM5J",
+      "run_id": "branch_01MARBFJYW0T6MCCKT1H5PY4TW",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "feat_01maqagtjwtmfntk",
+      "task_id": "bugs_01marbcam34dgtrk",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

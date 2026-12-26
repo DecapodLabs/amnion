@@ -36,7 +36,7 @@ fn classify_release_only_pr(
     event_name: &str,
     head_ref: &str,
     has_release_label: bool,
-    changed_paths: &[&str],
+    diff_entries: &[(&str, &str, &str, &str)],
 ) -> bool {
     if event_name != "pull_request" {
         return false;
@@ -44,12 +44,17 @@ fn classify_release_only_pr(
     let candidate = head_ref.starts_with("release-plz-")
         || head_ref.starts_with("release-please--")
         || has_release_label;
-    if !candidate || changed_paths.is_empty() {
+    if !candidate || diff_entries.is_empty() {
         return false;
     }
-    changed_paths
+    diff_entries
         .iter()
-        .all(|p| matches!(*p, "Cargo.toml" | "Cargo.lock" | "CHANGELOG.md"))
+        .all(|(old_mode, new_mode, status, path)| {
+            *new_mode == "100644"
+                && ((*status == "M" && *old_mode == "100644")
+                    || (*status == "A" && *old_mode == "000000"))
+                && matches!(*path, "Cargo.toml" | "Cargo.lock" | "CHANGELOG.md")
+        })
 }
 
 #[test]
@@ -182,7 +187,13 @@ fn decapod_validate_workflow_preserves_required_rust_and_decapod_gates() {
     assert!(workflow.contains("cargo test"));
     assert!(workflow.contains("cargo clippy --all-targets --all-features -- -D warnings"));
 
-    // Immutable change context and Decapod validation stay mandatory
+    // Pinned Decapod install from AGENTS.md + immutable change context stay mandatory
+    assert!(workflow.contains("<!-- decapod-release:"));
+    assert!(workflow.contains("decapod-x86_64-unknown-linux-gnu.tar.xz"));
+    assert!(workflow.contains("sha256sum -c"));
+    assert!(!workflow.contains("cargo-binstall") && !workflow.contains("cargo binstall"));
+    assert!(workflow.contains("id: classify_release"));
+    assert!(workflow.contains("Cargo.toml|Cargo.lock|CHANGELOG.md"));
     assert!(workflow.contains("CHANGE_BASE:"));
     assert!(workflow.contains("CHANGE_HEAD:"));
     assert!(workflow.contains("DECAPOD_VALIDATE_REQUIRE_CHANGE_CONTEXT: 1"));
@@ -190,33 +201,45 @@ fn decapod_validate_workflow_preserves_required_rust_and_decapod_gates() {
 }
 
 #[test]
-fn release_only_classifier_contract_rejects_non_release_paths_and_empty_diffs() {
-    // Positive cases
+fn release_only_classifier_contract_enforces_100644_ma_and_rejects_non_release_paths() {
+    // Positive cases: 100644 M/A strictly within {Cargo.toml, Cargo.lock, CHANGELOG.md}
     assert!(classify_release_only_pr(
         "pull_request",
         "release-plz-2026-12-25",
         false,
-        &["Cargo.toml", "Cargo.lock", "CHANGELOG.md"],
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", "Cargo.lock"),
+            ("000000", "100644", "A", "CHANGELOG.md"),
+        ],
     ));
     assert!(classify_release_only_pr(
         "pull_request",
         "release-please--branches--main",
         false,
-        &["Cargo.toml", "Cargo.lock"],
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", "Cargo.lock"),
+        ],
     ));
     assert!(classify_release_only_pr(
         "pull_request",
         "chore/manual-release-0-6-0",
         true,
-        &["Cargo.toml", "Cargo.lock", "CHANGELOG.md"],
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", "Cargo.lock"),
+            ("100644", "100644", "M", "CHANGELOG.md"),
+        ],
     ));
 
-    // Negative cases: fail-closed on non-release events, empty diffs, missing branch/label, or extra files
+    // Negative cases: fail-closed on non-PR events, empty diffs, missing branch/label,
+    // disallowed modes/statuses (deletions, symlinks, executables, renames), or extra files
     assert!(!classify_release_only_pr(
         "push",
         "release-plz-2026-12-25",
         true,
-        &["Cargo.toml"],
+        &[("100644", "100644", "M", "Cargo.toml")],
     ));
     assert!(!classify_release_only_pr(
         "pull_request",
@@ -228,30 +251,60 @@ fn release_only_classifier_contract_rejects_non_release_paths_and_empty_diffs() 
         "pull_request",
         "feat/regular-change",
         false,
-        &["Cargo.toml", "Cargo.lock"],
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", "Cargo.lock"),
+        ],
     ));
     assert!(!classify_release_only_pr(
         "pull_request",
         "release-plz-sneaky",
         true,
-        &["Cargo.toml", "Cargo.lock", "src/main.rs"],
+        &[("100644", "000000", "D", "CHANGELOG.md")],
     ));
     assert!(!classify_release_only_pr(
         "pull_request",
         "release-plz-sneaky",
         true,
-        &["Cargo.toml", ".github/workflows/release.yml"],
+        &[("100644", "120000", "T", "CHANGELOG.md")],
     ));
     assert!(!classify_release_only_pr(
         "pull_request",
         "release-plz-sneaky",
         true,
-        &["Cargo.toml", ".decapod/config.toml"],
+        &[("100644", "100755", "M", "Cargo.toml")],
     ));
     assert!(!classify_release_only_pr(
         "pull_request",
         "release-plz-sneaky",
         true,
-        &["nested/Cargo.toml"],
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", "src/main.rs"),
+        ],
+    ));
+    assert!(!classify_release_only_pr(
+        "pull_request",
+        "release-plz-sneaky",
+        true,
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", ".github/workflows/release.yml"),
+        ],
+    ));
+    assert!(!classify_release_only_pr(
+        "pull_request",
+        "release-plz-sneaky",
+        true,
+        &[
+            ("100644", "100644", "M", "Cargo.toml"),
+            ("100644", "100644", "M", ".decapod/config.toml"),
+        ],
+    ));
+    assert!(!classify_release_only_pr(
+        "pull_request",
+        "release-plz-sneaky",
+        true,
+        &[("100644", "100644", "M", "nested/Cargo.toml")],
     ));
 }
