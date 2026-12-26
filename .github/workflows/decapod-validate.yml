@@ -115,27 +115,43 @@ jobs:
                 reason="immutable CHANGE_BASE..CHANGE_HEAD commits unavailable"
               else
                 changed_count=0
-                disallowed_path=""
-                while IFS= read -r path; do
-                  [[ -z "${path}" ]] && continue
+                disallowed_reason=""
+                while IFS=$'\t' read -r meta path; do
+                  [[ -z "${meta}" ]] && continue
+                  read -r old_mode new_mode _old_sha _new_sha status <<< "${meta#:}"
                   changed_count=$((changed_count + 1))
+
+                  if [[ "${new_mode}" != "100644" ]]; then
+                    disallowed_reason="disallowed file mode '${new_mode}' on '${path}' (only 100644 regular files permitted)"
+                    break
+                  fi
+
+                  if [[ "${status}" == "M" && "${old_mode}" == "100644" ]]; then
+                    :
+                  elif [[ "${status}" == "A" && "${old_mode}" == "000000" ]]; then
+                    :
+                  else
+                    disallowed_reason="disallowed diff status '${status}' (old_mode=${old_mode}) on '${path}' (only 100644 M/A permitted)"
+                    break
+                  fi
+
                   case "${path}" in
                     Cargo.toml|Cargo.lock|CHANGELOG.md)
                       ;;
                     *)
-                      disallowed_path="${path}"
+                      disallowed_reason="disallowed path outside {Cargo.toml, Cargo.lock, CHANGELOG.md}: ${path}"
                       break
                       ;;
                   esac
-                done < <(git diff --no-renames --name-only "${CHANGE_BASE}..${CHANGE_HEAD}")
+                done < <(git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}")
 
                 if [[ "${changed_count}" -eq 0 ]]; then
                   reason="empty diff in CHANGE_BASE..CHANGE_HEAD"
-                elif [[ -n "${disallowed_path}" ]]; then
-                  reason="disallowed path outside {Cargo.toml, Cargo.lock, CHANGELOG.md}: ${disallowed_path}"
+                elif [[ -n "${disallowed_reason}" ]]; then
+                  reason="${disallowed_reason}"
                 else
                   release_only="true"
-                  reason="verified release-only PR (${changed_count} allowed release metadata path(s) in CHANGE_BASE..CHANGE_HEAD)"
+                  reason="verified release-only PR (${changed_count} allowed 100644 M/A metadata path(s) in CHANGE_BASE..CHANGE_HEAD)"
                 fi
               fi
             fi
@@ -144,13 +160,44 @@ jobs:
           printf 'release_only=%s\n' "${release_only}" >> "${GITHUB_OUTPUT}"
           echo "release_only=${release_only} (${reason})"
 
-      - name: Decapod validation
+      - name: Verified release-only PR (metadata-only diff)
+        if: steps.classify_release.outputs.release_only == 'true'
+        shell: bash
         env:
-          CHANGE_EVENT: ${{ steps.classify_release.outputs.release_only == 'true' && 'push' || github.event_name }}
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha }}
+          CHANGE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          GOVERNED_DIFF="$(git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}" -- .decapod AGENTS.md CLAUDE.md GEMINI.md CODEX.md)"
+          if [[ -n "${GOVERNED_DIFF}" ]]; then
+            echo "::error::Release-only PR modified .decapod/ or agent entrypoints vs CHANGE_BASE; failing closed."
+            echo "${GOVERNED_DIFF}"
+            exit 1
+          fi
+          echo "Verified release-only PR metadata-only diff (${CHANGE_BASE}..${CHANGE_HEAD}):"
+          git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}"
+          {
+            echo "### Verified Release-Only PR (Metadata-Only Diff)"
+            echo ""
+            echo "- status: \`verified_release_only\`"
+            echo "- range: \`${CHANGE_BASE}..${CHANGE_HEAD}\`"
+            echo "- governed_surfaces: \`.decapod/\` and entrypoints (\`AGENTS.md\`, \`CLAUDE.md\`, \`GEMINI.md\`, \`CODEX.md\`) verified untouched"
+            echo "- rust_checks: \`cargo fmt --check\`, \`cargo test\`, and \`cargo clippy --all-targets --all-features -- -D warnings\` run unconditionally in the \`rust\` job"
+            echo "- post_merge: \`push\` to \`main\` runs full \`decapod validate --refresh-specs\`"
+            echo ""
+            echo "\`\`\`text"
+            git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}"
+            echo "\`\`\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Decapod validation
+        if: steps.classify_release.outputs.release_only != 'true'
+        env:
+          CHANGE_EVENT: ${{ github.event_name }}
           CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CHANGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           DECAPOD_VALIDATE_REQUIRE_CHANGE_CONTEXT: 1
           DECAPOD_VALIDATE_SKIP_GIT_GATES: 1
-          DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES: ${{ (github.event_name == 'push' || steps.classify_release.outputs.release_only == 'true') && '1' || '' }}
+          DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES: ${{ github.event_name == 'push' && '1' || '' }}
         run: |
           decapod validate --refresh-specs

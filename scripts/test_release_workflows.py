@@ -197,20 +197,58 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         # Pinned Decapod install from AGENTS.md via GitHub Release tarball + .sha256
         self.assertNotIn("cargo-binstall", raw)
         self.assertNotIn("cargo binstall", raw)
+
+        # Never spoof CHANGE_EVENT=push on pull_request events
+        self.assertNotIn("release_only == 'true' && 'push'", raw)
+        self.assertNotIn("CHANGE_EVENT: push", raw)
+
+        steps_by_name = {
+            step.get("name"): step for step in jobs["decapod"]["steps"] if step.get("name")
+        }
+
+        classify_step = steps_by_name["Classify verified release-only PR"]
+        self.assertEqual(classify_step.get("id"), "classify_release")
+        classify_run = classify_step["run"]
+        for required in [
+            "release-plz-*",
+            "release-please--*",
+            'git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}"',
+            '"${new_mode}" != "100644"',
+            '"${status}" == "M" && "${old_mode}" == "100644"',
+            '"${status}" == "A" && "${old_mode}" == "000000"',
+            "Cargo.toml|Cargo.lock|CHANGELOG.md",
+        ]:
+            self.assertIn(required, classify_run)
+
+        verified_step = steps_by_name["Verified release-only PR (metadata-only diff)"]
+        self.assertEqual(
+            verified_step.get("if"),
+            "steps.classify_release.outputs.release_only == 'true'",
+        )
+        for required in [
+            ".decapod AGENTS.md CLAUDE.md GEMINI.md CODEX.md",
+            'git diff --raw --no-renames "${CHANGE_BASE}..${CHANGE_HEAD}"',
+        ]:
+            self.assertIn(required, verified_step["run"])
+
+        validate_step = steps_by_name["Decapod validation"]
+        self.assertEqual(
+            validate_step.get("if"),
+            "steps.classify_release.outputs.release_only != 'true'",
+        )
+        self.assertEqual(validate_step["env"]["CHANGE_EVENT"], "${{ github.event_name }}")
+        self.assertEqual(
+            validate_step["env"]["DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES"],
+            "${{ github.event_name == 'push' && '1' || '' }}",
+        )
+        self.assertIn("decapod validate --refresh-specs", validate_step["run"])
+
         for required in [
             "<!-- decapod-release:",
             "decapod-x86_64-unknown-linux-gnu.tar.xz",
             ".sha256",
             "sha256sum -c",
-            "id: classify_release",
-            "release-plz-*",
-            "release-please--*",
             "contains(github.event.pull_request.labels.*.name, 'release')",
-            'git diff --no-renames --name-only "${CHANGE_BASE}..${CHANGE_HEAD}"',
-            "Cargo.toml|Cargo.lock|CHANGELOG.md",
-            "CHANGE_EVENT: ${{ steps.classify_release.outputs.release_only == 'true' && 'push' || github.event_name }}",
-            "DECAPOD_VALIDATE_SKIP_FINGERPRINT_GATES:",
-            "decapod validate --refresh-specs",
         ]:
             self.assertIn(required, raw)
 
