@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.5.1](https://github.com/DecapodLabs/amnion/compare/v0.5.0...v0.5.1) - 2026-12-26
+
+### Added
+
+- *(ui)* elevate Amnion TUI and CLI to Decapod Labs Molecular Continuity aesthetic
+- *(release)* automate release-plz cuts, Apple Silicon assets, cascade dispatch, and release-only PR validation
+
+### Fixed
+
+- *(intake)* add sealed-PATH git resolution and backward-compatible readback_decapod_task_binding_strict ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+- *(intake)* enforce exclusive locked atomic DurableDecisionStore persistence and live Git/status readback ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+
+### Other
+
+- *(governance)* bind canonical spec reviews to post-merge origin/main diff
+- reconcile with origin/main (PR #54 Molecular TUI + PR #55 Decision Store)
+- *(intake)* verify consumed_resumes response_id in concurrent lock test ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+- *(intake)* use pre-expiry timestamp in concurrent DurableDecisionStore lock test ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+- *(release)* add scripts/test_release_workflows.py contract suite and reconcile proof digest
+- *(release)* add scripts/test_release_workflows.py contract suite and reconcile proof digest
+- *(release)* automate release-plz cuts, Apple Silicon assets, cascade dispatch, and release-only validation
