@@ -171,7 +171,7 @@ rustc = "/home/runner/.rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/rus
 
 [proof.required_profile]
 id = "repo.pr-readiness.v1"
-reviewed_sources_digest = "sha256:6ed2bc4e0fa246c9c6bfe42c12396527da7357801aac23ae4b1ed242e8ea59e6"
+reviewed_sources_digest = "sha256:882da23d3e4554a073f8661f9d7ad52d013193e713a65218d69a419467943235"
 
 [repo]
 architecture_direction = "cli"
@@ -190,6 +190,12 @@ primary_languages = ["Rust"]
 product_name = "amnion"
 product_summary = "Amnion is the calm, projection-first human interaction layer for Decapod-governed agent work backed by Pincher."
 product_type = "cli"
+
+[state]
+backend = "sidecar"
+suffix = ".decapod"
+remote_url = "https://github.com/DecapodLabs/amnion.decapod.git"
+private_only = true
 
 [tracker]
 provider = "decapod"
