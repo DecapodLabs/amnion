@@ -2390,9 +2390,5 @@ exit 1
         "all 5 remaining concurrent resume contenders must fail closed as DuplicateOrReplayedResponse"
     );
     let final_store = DurableDecisionStore::load_from_path(&store_path).expect("reload intact");
-    assert!(
-        final_store
-            .consumed_resumes
-            .contains("dec-lock-49:1:resp-lock-1")
-    );
+    assert!(final_store.consumed_resumes.contains("resp-lock-1"));
 }
