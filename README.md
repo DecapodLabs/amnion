@@ -1,6 +1,6 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.201.2-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.204.2-dc2626)](https://github.com/DecapodLabs/decapod)
 
 **A calm terminal UI for supervising Decapod-governed coding agent work.**
 
@@ -48,7 +48,7 @@ amnion --scan ./workspace-repos
 amnion --repo . --json
 ```
 
-## CLI & Development Reference (`v0.5.0`)
+## CLI & Development Reference (`v0.5.3`)
 
 When running from a local source checkout, replace `amnion` with `cargo run --`:
 
@@ -65,32 +65,32 @@ cargo run -- --repo . --pincher-bin pincher
 # Deterministic fixture/demo mode (13 representative contract states)
 cargo run -- --fixture
 
-# Headless JSON projection snapshot (includes `projections`, `inbox`, `selection_context`, and `inquisition`)
+# Headless JSON projection snapshot
 cargo run -- --json
 cargo run -- --fixture --json
 
-# Terminal Inquisition Lens (read-only Decapod Inquisition & SDLC enrichment)
+# Terminal Inquisition Lens (read-only blast-radius and SDLC enrichment)
 cargo run -- inquisition --fixture --json
 cargo run -- inquisition --fixture --degraded --json
 
-# Multi-repo Portfolio Inbox, FleetDispute triage, zero-transcript handoffs & delivery approvals
+# Multi-repo portfolio inbox, dispute triage, handoffs, and scoped delivery approvals
 cargo run -- --group decapod-group.toml
 cargo run -- --scan ./workspace-repos
 cargo run -- fleet --fixture --json
 
-# Interactive Agent-PR Review Workbench & Pre-Merge Simulation Drawer
+# Agent-PR review workbench and pre-merge simulation drawer
 cargo run -- review --fixture --simulate --json
 
-# Terminal Incident War-Room & Engineering Maturity Scorecard Monitor
+# Incident war-room and engineering maturity scorecard monitor
 cargo run -- warroom --fixture --capture-postmortem --json
 cargo run -- scorecard --fixture --json
 cargo run -- scorecard --group decapod-group.toml --json
 
-# Evidence-anchored SDLC & closed-loop postmortem Decapod todo authoring
+# Evidence-anchored SDLC and postmortem Decapod todo authoring
 cargo run -- todo from-sdlc --kind ci_run --ref sdlc:ci/run-42 --commit-sha abcdef123456 --title "Fix failing CI check" --summary "Observed exit code 1" --dry-run --json
 cargo run -- todo from-postmortem --file postmortem.json --dry-run --json
 
-# Ticket-manager-agnostic intent intake & verified status mirroring (GitHub, Jira, Linear, GitLab, Shortcut, Manual)
+# Ticket-manager-agnostic intent intake and verified status mirroring
 cargo run -- intake normalize --provider github --file issue.json --json
 cargo run -- intake submit --provider manual --title "Harden parser" --prompt "Add negative tests" --dry-run --json
 cargo run -- intake mirror --provider github --file issue.json --state validated --todo-id feat_123 --commit-sha abcdef123456 --branch agent/work --receipt-id rcpt-1 --dry-run --json

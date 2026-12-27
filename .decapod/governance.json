@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "94ff955997223e7acae855afdf0eb6cdf400d2cf",
+    "accepted_commit": "cd97f52976d3cbc89f8214d9dbf4c7dc76dbfdf1",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -36,53 +36,50 @@
     }
   },
   "change": {
-    "id": "change_01MAT6311DCX3NYRVVWQF22W5R",
-    "base_commit": "94ff955997223e7acae855afdf0eb6cdf400d2cf",
+    "id": "change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
+    "base_commit": "cd97f52976d3cbc89f8214d9dbf4c7dc76dbfdf1",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-amnion-57-sidecar-cutover": {
-      "statement": "DecapodLabs/amnion cut over from legacy 15,491,072-byte SQLite decapod.db to [repo].backend = local + [state].backend = sidecar backed by private DecapodLabs/amnion.decapod with verified 36-table SHA-256 parity (0 mismatches, 21,526 broker-read rows reclaimed), zero active decapod.db recreation, and full v0.204.0 decapod validate readiness.",
-      "falsifier": "decapod state verify reports any row-count or SHA-256 mismatch, backup_sha256_intact != true, DecapodLabs/amnion.decapod is not private, .decapod/data/decapod.db is recreated, or decapod validate reports publication_ready != true.",
+    "claim-readme-disclosure": {
+      "statement": "Public README aligns CLI reference version (v0.5.3) with Cargo.toml and Decapod badge (v0.204.2), keeps CLI usage comments concise and free of internal issue references, and preserves install instructions and contracts.",
+      "falsifier": "README.md contains stale versions, internal issue references in CLI usage comments, omits cargo install amnion-ai, or decapod validate fails.",
       "status": "supported",
       "proof_refs": [
-        "decapod state verify --dir /Users/arx/src/amnion --format json",
-        "decapod validate --format json",
-        "gh repo view DecapodLabs/amnion.decapod --json isPrivate"
+        ".decapod/managed/specs/INTENT.md",
+        "README.md"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-amnion-57-sidecar-cutover",
-      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, refresh v0.204.0 managed surfaces, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
-      "input_digest": "sha256:7dc969afa9e7bfb981214d54a832274cd91cdd5399e4980e66f597c1e69769a7",
-      "proof_refs": [
-        "decapod state verify --dir /Users/arx/src/amnion --format json",
-        "decapod validate --format json"
-      ]
+      "id": "chk_readme_disclosure",
+      "summary": "Tighten public README usage comments, align v0.5.3 and Decapod v0.204.2 badge, and refresh specs",
+      "input_digest": "sha256:db48449c0d1ce91999f8be00c35918120d0f691a624df1e17ec8d44ab66333ac"
     },
     {
-      "id": "cp-amnion-57-sidecar-cutover-final",
-      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, reconcile reviewed_sources_digest for v0.5.2, refresh v0.204.0 managed surfaces, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
-      "input_digest": "sha256:14f6c16d4cdb48a654deed18de96ed88dc516c310cdd92167d1c757b3bbea234",
-      "proof_refs": [
-        "decapod state verify --dir /Users/arx/src/amnion --format json",
-        "decapod validate --format json"
-      ]
+      "id": "chk_readme_disclosure_v2",
+      "summary": "Approved plan, claim, trajectory, README selective disclosure & v0.5.3/v0.204.2 alignment, and refreshed specs",
+      "input_digest": "sha256:54931b91f018d70cb24608841e2feac29eaf96ef59d92a051dd531d18f1ee132"
     },
     {
-      "id": "cp-amnion-57-sidecar-cutover-r3",
-      "summary": "Configure [repo].backend = local + [state].backend = sidecar for private DecapodLabs/amnion.decapod, reconcile reviewed_sources_digest for v0.5.2, refresh v0.204.0 managed surfaces and manifest, and record verified 36-table ETL cutover in ARCHITECTURE.md and OPERATIONS.md (#57).",
-      "input_digest": "sha256:c432bca37e24eb45927189c2bf21b87b7ad2ce226d5878f1ee6a5fe7d6900c98",
-      "proof_refs": [
-        "decapod state verify --dir /Users/arx/src/amnion --format json",
-        "decapod validate --format json"
-      ]
+      "id": "chk_readme_disclosure_v3",
+      "summary": "Tighten public README usage comments, align v0.5.3/Decapod v0.204.2, reconcile reviewed_sources_digest, and refresh specs",
+      "input_digest": "sha256:bdf07b8000ce6559ea70c679f0f63b15a3228cf712ececec789aa3aa6fba948f"
+    },
+    {
+      "id": "chk_readme_disclosure_final",
+      "summary": "Tighten public README usage comments, align v0.5.3/Decapod v0.204.2, reconcile reviewed_sources_digest, review specs, and refresh specs",
+      "input_digest": "sha256:d214e4fa57cc60cb860bb034634f12cdbf9912663138b90031b895d0f44422fd"
+    },
+    {
+      "id": "chk_readme_disclosure_v4",
+      "summary": "Tighten public README usage comments, align v0.5.3/Decapod v0.204.2, reconcile reviewed_sources_digest, update INTENT.md and OPERATIONS.md, and refresh specs",
+      "input_digest": "sha256:d4183a769450b9d7e350eabd036fe6e65a9dadc3ddad517d980a7fea8ddb0529"
     }
   ],
   "intents": {
-    "intent:change_01MAT6311DCX3NYRVVWQF22W5R": {
+    "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -92,14 +89,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+      "id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
-      "refined_intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
+      "raw_intent": "Tighten public README usage comments for selective disclosure",
+      "refined_intent": "Tighten public README usage comments for selective disclosure",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -112,7 +109,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
+      "intent": "Tighten public README usage comments for selective disclosure",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -120,90 +117,73 @@
       "schema_version": "1.1.0",
       "spec_reviews": [
         {
-          "disposition": "updated",
+          "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented v0.204.0 Memoria Git-native sidecar topology (DecapodLabs/amnion + private DecapodLabs/amnion.decapod), retired 15,491,072-byte decapod.db SQLite baseline, verified 36-table ETL parity receipt, and 21,526 reclaimed broker-read events; reconciled reviewed_sources_digest for v0.5.2 and refreshed manifest.",
-          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
-          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
+          "reason": "Public README documentation-only change aligning v0.5.3 and Decapod v0.204.2 badge and tightening CLI usage comments; ARCHITECTURE.md prose remains accurate with refreshed generated attestations.",
+          "reviewed_code_fingerprint": "6b30305e704146bb8d182aad53937a9ac4d64563ebd0a9dc5cba41b3e853a9fa",
+          "reviewed_diff_fingerprint": "ac24a2b5bfdca6780752f85f72ac0f1fc049f2748427ab0170d8f5dfb5e48ece",
           "spec_material_hash": "04ceee285d70200a4a03035f67be170c4160868298b8a942a3be0c49d5051368"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Public Rust library, CLI, TUI, and pincher.host.v1 wire interfaces are unchanged; Amnion continues invoking decapod CLI JSON RPC transparently over [repo].backend = local.",
-          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
-          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
+          "reason": "Public README documentation-only change aligning v0.5.3 and Decapod v0.204.2 badge and tightening CLI usage comments; INTERFACES.md prose remains accurate with refreshed generated attestations.",
+          "reviewed_code_fingerprint": "6b30305e704146bb8d182aad53937a9ac4d64563ebd0a9dc5cba41b3e853a9fa",
+          "reviewed_diff_fingerprint": "ac24a2b5bfdca6780752f85f72ac0f1fc049f2748427ab0170d8f5dfb5e48ece",
           "spec_material_hash": "1f534aab896367cb71bca7dff102277a86e0bd78d2a55e6d35615293d419369d"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Documented operational sidecar topology, verified v0.204.0 ETL receipt and fresh-process verification parity, explicit refs/decapod/* push discipline, and rollback/backup custody invariants.",
-          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
-          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
-          "spec_material_hash": "ae085efc5d0e1a695f137956205d8b51d0f0646fc9a0ca0ab3dec97d43ce0eee"
+          "reason": "Updated OPERATIONS.md to document the v0.204.2 Decapod pin and reconciled reviewed_sources_digest for v0.5.3 in .decapod/config.toml.",
+          "reviewed_code_fingerprint": "6b30305e704146bb8d182aad53937a9ac4d64563ebd0a9dc5cba41b3e853a9fa",
+          "reviewed_diff_fingerprint": "ac24a2b5bfdca6780752f85f72ac0f1fc049f2748427ab0170d8f5dfb5e48ece",
+          "spec_material_hash": "c86e114cfbe5957837412b8ac92c755f2e47ceae10e5dad5e377d14d1f4d995e"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Application threat model and redaction boundaries are unchanged; sidecar fail-closed private_only = true posture and untracked Plane 4/backup custody are captured in ARCHITECTURE.md and OPERATIONS.md.",
-          "reviewed_code_fingerprint": "c1b15243861ff19cbf0f29f5935050bece07a51513cb2a831403b013e9dbac29",
-          "reviewed_diff_fingerprint": "2dcee83d4d23dc42c207ec952e71f724bb6b6d932e77632d4910f6821943401a",
+          "reason": "Public README documentation-only change aligning v0.5.3 and Decapod v0.204.2 badge and tightening CLI usage comments; SECURITY.md prose remains accurate with refreshed generated attestations.",
+          "reviewed_code_fingerprint": "6b30305e704146bb8d182aad53937a9ac4d64563ebd0a9dc5cba41b3e853a9fa",
+          "reviewed_diff_fingerprint": "ac24a2b5bfdca6780752f85f72ac0f1fc049f2748427ab0170d8f5dfb5e48ece",
           "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "ops(decapod): lift-and-shift ETL cutover to Memoria sidecar (amnion.decapod) (#57)",
+      "title": "Tighten public README usage comments for selective disclosure",
       "todo_ids": [
-        "code_01mat61j6gqeccs7"
+        "docs_01maw5p6nvs8de2z"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798323809Z"
+      "updated_at": "1798390404Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:a76326dd961dd38064ef40771e83bdf7094dd40657480b32e97da6cf6940c26f",
-      "checks": [
-        {
-          "name": "private-sidecar-push",
-          "status": "passed"
-        },
-        {
-          "name": "state-migrate",
-          "status": "passed"
-        },
-        {
-          "name": "state-migrate-dry-run",
-          "status": "passed"
-        },
-        {
-          "name": "state-verify-fresh-process",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "verification",
+      "artifact_hash": "sha256:cbc944d5bcbf865addfd9803c2d2d8784813cab801d15853534a71c1c19d69d5",
+      "checks": [],
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+            "intent_id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+            "intent_id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAT63177P0RZMP51HS8ZEZ47",
+            "detail": "trajectory:branch_01MAW5Q55BB65QK42DXGGH5T8V",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+            "intent_id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -212,38 +192,21 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAT63177P0RZMP51HS8ZEZ47": {
+          "branch_01MAW5Q55BB65QK42DXGGH5T8V": {
             "evidence_only": true,
-            "id": "branch_01MAT63177P0RZMP51HS8ZEZ47",
-            "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+            "id": "branch_01MAW5Q55BB65QK42DXGGH5T8V",
+            "intent_id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
             "steps": [
               {
-                "action": "verification",
-                "command": "decapod state migrate --dir /Users/arx/src/amnion --dry-run --format json",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  ".decapod/config.toml",
-                  ".github/workflows/decapod-validate.yml",
+                  "README.md",
                   "Cargo.toml",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/config.toml",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/Dockerfile.decapod",
-                  ".decapod/managed/.manifest.json",
-                  "AGENTS.md",
-                  "CLAUDE.md",
-                  "CODEX.md",
-                  "GEMINI.md",
-                  "Migrated 36 tables (27,766 source rows -> 6,240 exported rows; 21,526 ephemeral broker-read rows / 9,618,680 est. bytes reclaimed; source/backup sha256 1c3ebda04d259334804f4aad1adbe5114fbccfa1ba6a04b54e0b9de42c789efb); fresh-process decapod state verify verified_ok=true with 0 mismatches; DecapodLabs/amnion.decapod created private with refs/decapod/* pushed and verified via ls-remote; root main checkout clean with zero decapod.db."
+                  "README.md",
+                  ".decapod/managed/specs/INTENT.md"
                 ],
-                "proof_refs": [
-                  "state-migrate-dry-run",
-                  "state-migrate",
-                  "state-verify-fresh-process",
-                  "private-sidecar-push"
-                ],
+                "proof_refs": [],
                 "scope": [
                   "root"
                 ],
@@ -254,47 +217,28 @@
           }
         }
       },
-      "declared_commands": [
-        "decapod rpc --op specs.refresh",
-        "decapod state migrate --dir /Users/arx/src/amnion --dry-run --format json",
-        "decapod state migrate --dir /Users/arx/src/amnion --format json",
-        "decapod state verify --dir /Users/arx/src/amnion --format json",
-        "git -C /Users/arx/src/amnion.decapod push origin refs/decapod/*:refs/decapod/*"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "Migrated 36 tables (27,766 source rows -> 6,240 exported rows; 21,526 ephemeral broker-read rows / 9,618,680 est. bytes reclaimed; source/backup sha256 1c3ebda04d259334804f4aad1adbe5114fbccfa1ba6a04b54e0b9de42c789efb); fresh-process decapod state verify verified_ok=true with 0 mismatches; DecapodLabs/amnion.decapod created private with refs/decapod/* pushed and verified via ls-remote; root main checkout clean with zero decapod.db."
-      ],
+      "evidence": [],
       "inspected_files": [
-        ".decapod/config.toml",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/OPERATIONS.md",
-        ".github/workflows/decapod-validate.yml",
-        "Cargo.toml"
+        "Cargo.toml",
+        "README.md"
       ],
-      "intent_id": "intent:change_01MAT6311DCX3NYRVVWQF22W5R",
+      "intent_id": "intent:change_01MAW5Q4WVDWD4T6JFRQFN5E6Z",
       "modified_files": [
-        ".decapod/config.toml",
-        ".decapod/managed/.manifest.json",
-        ".decapod/managed/Dockerfile.decapod",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/OPERATIONS.md",
-        "AGENTS.md",
-        "CLAUDE.md",
-        "CODEX.md",
-        "GEMINI.md"
+        ".decapod/managed/specs/INTENT.md",
+        "README.md"
       ],
       "next_transitions": [
-        "Commit atomic cutover and execute decapod validate --format json",
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MAT63177P0RZMP51HS8ZEZ47",
+      "run_id": "branch_01MAW5Q55BB65QK42DXGGH5T8V",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "code_01mat61j6gqeccs7",
+      "task_id": "docs_01maw5p6nvs8de2z",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
