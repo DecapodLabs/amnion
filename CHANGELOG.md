@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4](https://github.com/DecapodLabs/amnion/compare/v0.5.3...v0.5.4) - 2026-12-27
+
+### Other
+
+- *(readme)* tighten public CLI usage comments and align v0.5.3 / Decapod v0.204.2
+
 ## [0.5.3](https://github.com/DecapodLabs/amnion/compare/v0.5.2...v0.5.3) - 2026-12-26
 
 ### Other
