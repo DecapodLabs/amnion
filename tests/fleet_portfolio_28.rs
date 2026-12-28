@@ -261,10 +261,19 @@ fn fleet_dispute_state_machine_never_flattens_conflicts_abstentions_or_unresolve
 #[test]
 fn zero_transcript_handoff_envelope_v2_generates_validates_and_rejects_bloat_or_secrets_28() {
     let state = Reducer::new().reduce(fixtures::demo_events());
-    let proj = &state.projections()[0];
+    let mut proj = state.projections().remove(0);
+    proj.repo_id = Some("DecapodLabs/amnion".into());
+    proj.commit_sha = Some("956124b2b8d298517bfcfd242963adb48bfd8d01".into());
+    proj.branch = Some("agent/wave2/test".into());
+    proj.custody.touched_files.push("unassigned/path".into());
+    proj.custody.blockers.push(amnion::projection::Blocker {
+        reference: None,
+        canonical_decision_id: Some("dec-52".into()),
+        cause: "Awaiting decision".into(),
+    });
 
     let env = HandoffEnvelopeV2::generate_from_projection(
-        proj,
+        &proj,
         "hoff-test-1",
         "DecapodLabs/amnion",
         "956124b2b8d298517bfcfd242963adb48bfd8d01",
@@ -274,6 +283,26 @@ fn zero_transcript_handoff_envelope_v2_generates_validates_and_rejects_bloat_or_
     )
     .expect("generate handoff envelope");
     assert_eq!(env.schema_version, HANDOFF_ENVELOPE_SCHEMA_V2);
+    assert_ne!(env.schema_version, "decapod.handoff-envelope.v2");
+    assert!(!env.lease_yielded);
+    assert!(env.narrowed_delegation_paths.is_empty());
+    assert!(
+        env.unresolved_obligations
+            .iter()
+            .any(|o| o.contains("dec-52"))
+    );
+    assert!(
+        HandoffEnvelopeV2::generate_from_projection(
+            &proj,
+            "other",
+            "DecapodLabs/foreign",
+            &env.commit_sha,
+            "sha1",
+            &env.branch,
+            2,
+        )
+        .is_err()
+    );
     assert!(!env.contains_raw_transcript);
     assert!(!env.grants_readiness);
     assert!(env.encoded_bytes() <= MAX_HANDOFF_ENVELOPE_BYTES);
@@ -282,6 +311,21 @@ fn zero_transcript_handoff_envelope_v2_generates_validates_and_rejects_bloat_or_
     let raw = serde_json::to_string(&env).unwrap();
     let parsed = HandoffEnvelopeV2::parse_and_validate(&raw).expect("valid consumer parse");
     assert_eq!(parsed, env);
+    for (field, value) in [
+        ("schema_version", json!("decapod.handoff-envelope.v2")),
+        ("commit_sha", json!("abc")),
+        ("hash_alg", json!("sha256")),
+        ("lease_yielded", json!(true)),
+        ("narrowed_delegation_paths", json!(["src"])),
+        ("native_resume", json!(true)),
+    ] {
+        let mut changed = serde_json::to_value(&env).unwrap();
+        changed[field] = value;
+        assert!(
+            HandoffEnvelopeV2::parse_and_validate(&changed.to_string()).is_err(),
+            "{field}"
+        );
+    }
 
     // Reject forbidden raw transcript field
     let mut with_transcript: serde_json::Value = serde_json::from_str(&raw).unwrap();

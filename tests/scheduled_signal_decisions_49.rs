@@ -1638,6 +1638,42 @@ fn async_decision_negative_matrix_rejects_duplicate_expired_denied_foreign_revok
 // ============================================================================
 
 #[test]
+fn reconstructed_context_keeps_only_current_verified_receipts() {
+    let sha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let mut proj = build_verified_delivery_projection("intent-1", "task-1", sha, "receipt-1");
+    proj.branch = Some("agent/unattended/issue-49".into());
+    proj.freshness = SourceFreshness::Fresh;
+    let summarize = |p| {
+        amnion::fleet::HandoffEnvelopeV2::generate_from_projection(
+            p,
+            "summary-1",
+            "repo:DecapodLabs/amnion",
+            sha,
+            "sha1",
+            "agent/unattended/issue-49",
+            1,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        summarize(&proj).verified_evidence_refs,
+        ["validation_receipt:receipt-1"]
+    );
+    proj.validation_receipt.as_mut().unwrap().revoked = true;
+    let historic = summarize(&proj);
+    assert!(historic.verified_evidence_refs.is_empty());
+    assert!(
+        historic
+            .open_assumptions
+            .iter()
+            .any(|s| s.contains("receipt-1"))
+    );
+    proj.validation_receipt.as_mut().unwrap().revoked = false;
+    proj.freshness = SourceFreshness::Stale { age_seconds: 30 };
+    assert!(summarize(&proj).verified_evidence_refs.is_empty());
+}
+
+#[test]
 fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_preserves_changes_and_blocks_leaks()
  {
     let secret = synthetic_secret();
@@ -1832,6 +1868,27 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         receipt_count: 1,
     };
 
+    let foreign = PinnedObservationCursor {
+        repo_id: "repo:other/repo".into(),
+        ..cursor.clone()
+    };
+    let other = ReturnToWorkDigest::from_canonical_receipts(
+        foreign.clone(),
+        &[],
+        &decisions,
+        "2026-12-24T14:10:00Z",
+    )
+    .unwrap();
+    assert!(other.outstanding_human_decisions.is_empty());
+    assert!(
+        ReturnToWorkDigest::from_canonical_receipts(
+            foreign,
+            &projections,
+            &decisions,
+            "2026-12-24T14:10:00Z",
+        )
+        .is_err()
+    );
     let digest_v1 = ReturnToWorkDigest::from_canonical_receipts(
         cursor.clone(),
         &projections,

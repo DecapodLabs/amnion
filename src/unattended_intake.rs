@@ -3509,9 +3509,21 @@ impl ReturnToWorkDigest {
             ));
         }
 
+        let scope = normalize_repo_slug(&cursor.repo_id);
+        if scope.is_empty()
+            || projections.iter().any(|p| {
+                p.repo_id
+                    .as_deref()
+                    .is_some_and(|id| normalize_repo_slug(id) != scope)
+            })
+        {
+            return Err(UnattendedIntakeError::InvalidConfig(
+                "digest requires one pinned repository".into(),
+            ));
+        }
         // Section 2: Outstanding human-only decisions & genuine external prerequisites.
         let mut outstanding_human_decisions = Vec::new();
-        for dec in decisions.retrieve_outstanding(None, now) {
+        for dec in decisions.retrieve_outstanding(Some(&cursor.repo_id), now) {
             outstanding_human_decisions.push(DigestOutstandingDecision {
                 kind: "human_decision".to_string(),
                 id: dec.decision_id,
