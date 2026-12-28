@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5](https://github.com/DecapodLabs/amnion/compare/v0.5.4...v0.5.5) - 2026-12-28
+
+### Fixed
+
+- require receipt provenance to match the observed delivery
+- isolate handoff scope and require exact readback without mutating snapshots
+- *(handoff)* keep renewal evidence scoped to the current task and review the release inventory
+- *(handoff)* separate reconstructed context from lease and proof authority
+
+### Other
+
+- *(governance)* record source-bound handoff contract reviews
+
 ## [0.5.4](https://github.com/DecapodLabs/amnion/compare/v0.5.3...v0.5.4) - 2026-12-27
 
 ### Other
