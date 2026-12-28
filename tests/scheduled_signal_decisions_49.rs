@@ -1638,6 +1638,88 @@ fn async_decision_negative_matrix_rejects_duplicate_expired_denied_foreign_revok
 // ============================================================================
 
 #[test]
+fn reconstructed_context_keeps_only_current_verified_receipts() {
+    let sha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let mut proj = build_verified_delivery_projection("intent-1", "task-1", sha, "receipt-1");
+    proj.branch = Some("agent/unattended/issue-49".into());
+    proj.freshness = SourceFreshness::Fresh;
+    let summarize = |p: &amnion::projection::IntentProjection| {
+        amnion::fleet::HandoffEnvelopeV2::generate_from_projection(
+            p,
+            "summary-1",
+            "repo:DecapodLabs/amnion",
+            sha,
+            "sha1",
+            "agent/unattended/issue-49",
+            1,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        summarize(&proj).verified_evidence_refs,
+        ["validation_receipt:receipt-1"]
+    );
+    for field in [
+        "head_sha",
+        "repo_id",
+        "session_id",
+        "intent_id",
+        "accepted_rev",
+    ] {
+        let mut incomplete = proj.clone();
+        let mut receipt =
+            serde_json::to_value(incomplete.validation_receipt.as_ref().unwrap()).unwrap();
+        receipt[field] = Value::Null;
+        incomplete.validation_receipt = Some(serde_json::from_value(receipt).unwrap());
+        assert!(!incomplete.is_verified_delivery(), "{field}");
+        assert!(summarize(&incomplete).verified_evidence_refs.is_empty());
+    }
+    let mut mismatch = proj.clone();
+    mismatch.validation_receipt.as_mut().unwrap().head_sha =
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+    assert!(!mismatch.is_verified_delivery());
+    assert!(summarize(&mismatch).verified_evidence_refs.is_empty());
+    proj.validation_receipt.as_mut().unwrap().revoked = true;
+    let historic = summarize(&proj);
+    assert!(historic.verified_evidence_refs.is_empty());
+    assert!(
+        historic
+            .open_assumptions
+            .iter()
+            .any(|s| s.contains("receipt-1"))
+    );
+    proj.validation_receipt.as_mut().unwrap().revoked = false;
+    proj.freshness = SourceFreshness::Stale { age_seconds: 30 };
+    assert!(summarize(&proj).verified_evidence_refs.is_empty());
+    proj.context_renewals.push(
+        serde_json::from_value(json!({
+            "renewal_id": "renewal-1", "timestamp": "2026-12-24T10:07:00Z", "reason": "reconnect",
+            "custody_task_id": "other", "worktree_head_sha": sha,
+            "outstanding_criteria": ["pending color review"],
+            "verified_evidence_refs": ["color-check"]
+        }))
+        .unwrap(),
+    );
+    let wrong_task = serde_json::to_string(&summarize(&proj)).unwrap();
+    assert!(!wrong_task.contains("color"));
+    proj.context_renewals[0].custody_task_id = Some("task-1".into());
+    let same_task = summarize(&proj);
+    assert!(
+        same_task
+            .unresolved_obligations
+            .iter()
+            .any(|s| s == "pending color review")
+    );
+    assert!(
+        same_task
+            .open_assumptions
+            .iter()
+            .any(|s| s.contains("color-check"))
+    );
+    assert!(same_task.verified_evidence_refs.is_empty());
+}
+
+#[test]
 fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_preserves_changes_and_blocks_leaks()
  {
     let secret = synthetic_secret();
@@ -1832,6 +1914,27 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         receipt_count: 1,
     };
 
+    let foreign = PinnedObservationCursor {
+        repo_id: "repo:other/repo".into(),
+        ..cursor.clone()
+    };
+    let other = ReturnToWorkDigest::from_canonical_receipts(
+        foreign.clone(),
+        &[],
+        &decisions,
+        "2026-12-24T14:10:00Z",
+    )
+    .unwrap();
+    assert!(other.outstanding_human_decisions.is_empty());
+    assert!(
+        ReturnToWorkDigest::from_canonical_receipts(
+            foreign,
+            &projections,
+            &decisions,
+            "2026-12-24T14:10:00Z",
+        )
+        .is_err()
+    );
     let digest_v1 = ReturnToWorkDigest::from_canonical_receipts(
         cursor.clone(),
         &projections,
@@ -1897,6 +2000,34 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         Some(ObservationPublicationDisposition::Verified)
     );
     assert!(digest_v1.verified_outcome_refs[0].readback_verified);
+    // A readback from another repository or commit cannot attest this delivery.
+    for (repo, sha) in [
+        ("repo:other/repo", commit_ok),
+        (
+            "repo:DecapodLabs/amnion",
+            "dddddddddddddddddddddddddddddddddddddddd",
+        ),
+    ] {
+        let mut conflicting = projections.clone();
+        let publication = conflicting
+            .iter_mut()
+            .find_map(|p| p.observation_publication.as_mut())
+            .unwrap();
+        publication.repo_id = Some(repo.into());
+        publication.commit_sha = sha.into();
+        let digest = ReturnToWorkDigest::from_canonical_receipts(
+            cursor.clone(),
+            &conflicting,
+            &decisions,
+            "2026-12-24T14:10:00Z",
+        )
+        .unwrap();
+        assert_eq!(digest.verified_outcome_refs.len(), 1);
+        let outcome = &digest.verified_outcome_refs[0];
+        assert_eq!(outcome.receipt_id, "rcpt-dig-verified-1");
+        assert!(outcome.publication_obligation_id.is_none());
+        assert!(outcome.evidence_refs.is_empty());
+    }
     // Section 6: missing / unknown / stale coverage.
     assert!(!digest_v1.missing_or_unknown_coverage.is_empty());
     assert!(

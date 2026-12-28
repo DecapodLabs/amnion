@@ -96,6 +96,25 @@ exit 1
     );
     assert_eq!(ok_rb.subject_rev, actual_head);
 
+    for (root, rev) in [
+        (dir.path(), actual_head.as_str()),
+        (git_repo.as_path(), &actual_head[..7]),
+    ] {
+        let readback = readback_decapod_task_binding_strict(
+            root,
+            "repo:DecapodLabs/amnion",
+            "code_active_49",
+            rev,
+            "dec-lock-49",
+            Some("grant-49"),
+            true,
+            Some(&fake_decapod),
+        );
+        assert!(!readback.online_verified);
+        assert!(readback.receipt_ref.is_none());
+        assert_ne!(readback.subject_rev, rev);
+    }
+
     // 1b. Terminal (`done`) task MUST fail closed!
     let done_rb = readback_decapod_task_binding_strict(
         &git_repo,
@@ -258,4 +277,19 @@ exit 1
     );
     let final_store = DurableDecisionStore::load_from_path(&store_path).expect("reload intact");
     assert!(final_store.consumed_resumes.contains("resp-lock-1"));
+}
+
+#[test]
+fn reading_a_decision_snapshot_never_creates_files_or_directories() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("absent/decisions.json");
+    assert!(DurableDecisionStore::load_from_path(&missing).is_err());
+    assert!(!missing.parent().unwrap().exists());
+
+    let path = dir.path().join("decisions.json");
+    let json = DurableDecisionStore::new().to_json_snapshot().unwrap();
+    fs::write(&path, &json).unwrap();
+    DurableDecisionStore::load_from_path(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), json);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }

@@ -2675,21 +2675,20 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
             lines.push(Line::from(""));
             lines.push(Line::from(Span::styled(
                 format!(
-                    "Zero-Transcript Handoffs ({}, decapod.handoff-envelope.v2):",
+                    "Reconstructed context ({}, no native resume or lease transfer)",
                     fleet.handoffs.len()
                 ),
                 palette.heading(),
             )));
             for h in &fleet.handoffs {
                 lines.push(Line::from(format!(
-                    "  [HANDOFF:V2] {} {}@{} ({} br={}) gen={} yielded={} bytes={} raw_transcript={} grants_readiness={}",
+                    "  [HANDOFF:V2] {} {}@{} ({} br={}) observed_gen={} bytes={} raw_transcript={} grants_readiness={}",
                     sanitize(&h.handoff_id),
                     sanitize(&h.repo_id),
                     sanitize(&h.commit_sha.chars().take(7).collect::<String>()),
                     sanitize(&h.hash_alg),
                     sanitize(&h.branch),
                     h.lease_generation,
-                    h.lease_yielded,
                     h.encoded_bytes(),
                     h.contains_raw_transcript,
                     h.grants_readiness,

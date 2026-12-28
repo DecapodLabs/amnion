@@ -1,5 +1,5 @@
 //! Multi-repo group Portfolio Inbox, `FleetDispute` triage state machine,
-//! zero-transcript `decapod.handoff-envelope.v2` custody packets, scoped
+//! reconstructed handoff summaries, scoped
 //! high-materiality delivery approval routing, and per-repo confirmed
 //! `GovernedChange` todo fan-out (#28).
 //!
@@ -28,7 +28,7 @@ use std::process::Command;
 use thiserror::Error;
 
 pub const FEDERATION_GROUP_SCHEMA_V1: &str = "decapod.federation.group.v1";
-pub const HANDOFF_ENVELOPE_SCHEMA_V2: &str = "decapod.handoff-envelope.v2";
+pub const HANDOFF_ENVELOPE_SCHEMA_V2: &str = "amnion.handoff-summary.v2";
 pub const FLEET_PORTFOLIO_SCHEMA_V1: &str = "amnion.fleet_portfolio.v1";
 pub const MAX_HANDOFF_ENVELOPE_BYTES: usize = 256 * 1024;
 
@@ -1241,10 +1241,11 @@ impl FleetDispute {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Zero-Transcript Handoff Envelope (`decapod.handoff-envelope.v2`)
+// 3. Zero-Transcript Handoff Envelope (`amnion.handoff-summary.v2`)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HandoffEnvelopeV2 {
     pub schema_version: String,
     pub handoff_id: String,
@@ -1281,7 +1282,7 @@ pub struct HandoffEnvelopeV2 {
 }
 
 impl HandoffEnvelopeV2 {
-    /// Generates a bounded, zero-transcript custody packet directly from a reconciled
+    /// Reconstructs bounded context for display from a reconciled
     /// `IntentProjection` and explicit Git revision coordinates `(repo_id, commit_sha, hash_alg, branch)`.
     pub fn generate_from_projection(
         projection: &IntentProjection,
@@ -1292,58 +1293,7 @@ impl HandoffEnvelopeV2 {
         branch: impl Into<String>,
         lease_generation: u64,
     ) -> Result<Self, FleetError> {
-        let summary = projection.evidence_completion_summary();
-        let mut verified_evidence_refs = summary.applicable_proof_refs;
-        if let Some(rcpt) = &projection.validation_receipt {
-            let r = format!("validation_receipt:{}", rcpt.receipt_id);
-            if !verified_evidence_refs.contains(&r) {
-                verified_evidence_refs.push(r);
-            }
-        }
-        let mut open_assumptions: Vec<String> = summary
-            .exclusions_and_limitations
-            .into_iter()
-            .map(|s| redact_secrets(&s))
-            .collect();
-        let mut rejected_hypotheses = Vec::new();
-        let mut active_counterexamples = Vec::new();
-        if let Some(inq) = &projection.inquisition {
-            for assump in &inq.handoff.stale_assumptions {
-                let entry = format!(
-                    "{}: {}",
-                    assump.assumption_id,
-                    redact_secrets(&assump.summary)
-                );
-                if !open_assumptions.contains(&entry) {
-                    open_assumptions.push(entry);
-                }
-            }
-            for hyp in &inq.root_cause.hypotheses {
-                if hyp.retracted {
-                    rejected_hypotheses.push(format!(
-                        "{}: {}",
-                        hyp.hypothesis_id,
-                        redact_secrets(&hyp.summary)
-                    ));
-                }
-            }
-            for c in &inq.coverage.contradicted_or_counterexampled {
-                active_counterexamples.push(redact_secrets(c));
-            }
-        }
-
-        let mut unresolved_obligations = Vec::new();
-        if let Some(next) = summary.next_action {
-            unresolved_obligations.push(redact_secrets(&next));
-        }
-        for abst in summary.unresolved_abstentions {
-            unresolved_obligations.push(format!("abstention: {}", redact_secrets(&abst)));
-        }
-        for conflict in summary.assessment_conflicts {
-            unresolved_obligations.push(format!("conflict: {}", redact_secrets(&conflict)));
-        }
-
-        let envelope = Self {
+        let mut envelope = Self {
             schema_version: HANDOFF_ENVELOPE_SCHEMA_V2.to_string(),
             handoff_id: handoff_id.into(),
             repo_id: repo_id.into(),
@@ -1352,29 +1302,126 @@ impl HandoffEnvelopeV2 {
             branch: branch.into(),
             tag: None,
             lease_generation,
-            lease_yielded: true,
-            from_principal: projection
-                .custody
-                .agent_id
-                .clone()
-                .unwrap_or_else(|| "agent:unknown".to_string()),
+            lease_yielded: false,
+            from_principal: "agent:unknown".into(),
             to_principal: None,
-            intent_anchor: format!("intent:{}", projection.intent_id),
-            narrowed_delegation_paths: projection.custody.touched_files.clone(),
-            verified_evidence_refs,
-            open_assumptions,
-            unresolved_obligations,
-            rejected_hypotheses,
-            active_counterexamples,
+            intent_anchor: "intent:unknown".into(),
+            narrowed_delegation_paths: Vec::new(),
+            verified_evidence_refs: Vec::new(),
+            open_assumptions: Vec::new(),
+            unresolved_obligations: Vec::new(),
+            rejected_hypotheses: Vec::new(),
+            active_counterexamples: Vec::new(),
             contains_raw_transcript: false,
             grants_readiness: false,
             created_at: now_iso8601(),
         };
+        // Display the coverage gap without copying even the intent or agent
+        // identity from a different repository, branch or revision.
+        if projection.repo_id.as_ref() == Some(&envelope.repo_id)
+            && projection.commit_sha.as_ref() == Some(&envelope.commit_sha)
+            && projection.branch.as_ref() == Some(&envelope.branch)
+        {
+            envelope.include_context(projection);
+        } else {
+            envelope.unresolved_obligations.push(
+                "Context unavailable. Obtain a projection for this repository, commit and branch."
+                    .into(),
+            );
+        }
         envelope.validate()?;
         Ok(envelope)
     }
 
-    /// Consumes and strictly validates a JSON `decapod.handoff-envelope.v2` packet.
+    fn include_context(&mut self, projection: &IntentProjection) {
+        if let Some(agent) = &projection.custody.agent_id {
+            self.from_principal.clone_from(agent);
+        }
+        self.intent_anchor.clone_from(&projection.intent_id);
+        let summary = projection.evidence_completion_summary();
+        // The summary also contains observations and historic receipts.
+        self.open_assumptions = summary
+            .exclusions_and_limitations
+            .into_iter()
+            .map(|s| redact_secrets(&s))
+            .collect();
+        if let Some(receipt) = &projection.validation_receipt {
+            let reference = format!("validation_receipt:{}", receipt.receipt_id);
+            if projection.freshness == SourceFreshness::Fresh && projection.is_verified_delivery() {
+                self.verified_evidence_refs.push(reference);
+            } else {
+                self.open_assumptions.push(format!("Check {reference}"));
+            }
+        }
+        if let Some(inq) = &projection.inquisition {
+            for assump in &inq.handoff.stale_assumptions {
+                let entry = format!(
+                    "{}: {}",
+                    assump.assumption_id,
+                    redact_secrets(&assump.summary)
+                );
+                if !self.open_assumptions.contains(&entry) {
+                    self.open_assumptions.push(entry);
+                }
+            }
+            for hyp in &inq.root_cause.hypotheses {
+                if hyp.retracted {
+                    self.rejected_hypotheses.push(format!(
+                        "{}: {}",
+                        hyp.hypothesis_id,
+                        redact_secrets(&hyp.summary)
+                    ));
+                }
+            }
+            for c in &inq.coverage.contradicted_or_counterexampled {
+                self.active_counterexamples.push(redact_secrets(c));
+            }
+        }
+
+        if let Some(next) = summary.next_action {
+            self.unresolved_obligations.push(redact_secrets(&next));
+        }
+        for abst in summary.unresolved_abstentions {
+            self.unresolved_obligations
+                .push(format!("abstention: {}", redact_secrets(&abst)));
+        }
+        for conflict in summary.assessment_conflicts {
+            self.unresolved_obligations
+                .push(format!("conflict: {}", redact_secrets(&conflict)));
+        }
+
+        for blocker in &projection.custody.blockers {
+            if let Some(decision) = &blocker.canonical_decision_id {
+                self.unresolved_obligations
+                    .push(format!("Decision pending {}", redact_secrets(decision)));
+            }
+        }
+        if let (Some(renewal), Some(todo)) =
+            (projection.context_renewals.last(), &projection.custody.todo)
+            && !renewal.stale_context_rejected
+            && renewal.worktree_head_sha.as_ref() == Some(&self.commit_sha)
+            && renewal.custody_task_id.as_ref() == Some(&todo.id)
+            && renewal
+                .accepted_base_sha
+                .as_ref()
+                .is_none_or(|base| Some(base) == projection.accepted_rev.as_ref())
+        {
+            self.unresolved_obligations.extend(
+                renewal
+                    .outstanding_criteria
+                    .iter()
+                    .map(|c| redact_secrets(c)),
+            );
+            self.open_assumptions.extend(
+                renewal
+                    .verified_evidence_refs
+                    .iter()
+                    .map(|r| format!("Check evidence reference {}", redact_secrets(r))),
+            );
+        }
+    }
+
+    /// Consumes and strictly validates a JSON `amnion.handoff-summary.v2` packet.
     /// Rejects raw transcript fields, oversized payloads (>256 KiB), missing anchor
     /// fields, secret leakage, and authority escalation (`grants_readiness == true`).
     pub fn parse_and_validate(raw_json: &str) -> Result<Self, FleetError> {
@@ -1394,7 +1441,8 @@ impl HandoffEnvelopeV2 {
                 }
             }
         }
-        let envelope: Self = serde_json::from_value(val)
+        // Decode the original bytes so duplicate identity fields are rejected.
+        let envelope: Self = serde_json::from_str(raw_json)
             .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
         envelope.validate()?;
         Ok(envelope)
@@ -1412,14 +1460,17 @@ impl HandoffEnvelopeV2 {
                 "contains_raw_transcript must be false".to_string(),
             ));
         }
-        if self.grants_readiness {
+        if self.grants_readiness || self.lease_yielded || !self.narrowed_delegation_paths.is_empty()
+        {
             return Err(FleetError::InvalidHandoffEnvelope(
-                "handoff envelope cannot grant readiness (grants_readiness must be false)"
-                    .to_string(),
+                "a reconstructed summary cannot assert readiness, yield a lease or delegate paths"
+                    .into(),
             ));
         }
         for (name, value) in [
             ("handoff_id", self.handoff_id.as_str()),
+            ("from_principal", self.from_principal.as_str()),
+            ("created_at", self.created_at.as_str()),
             ("repo_id", self.repo_id.as_str()),
             ("commit_sha", self.commit_sha.as_str()),
             ("hash_alg", self.hash_alg.as_str()),
@@ -1433,13 +1484,16 @@ impl HandoffEnvelopeV2 {
             }
         }
         if !matches!(
-            self.hash_alg.to_ascii_lowercase().as_str(),
-            "sha1" | "sha256"
-        ) {
-            return Err(FleetError::InvalidHandoffEnvelope(format!(
-                "unsupported hash_alg '{}'; expected 'sha1' or 'sha256'",
-                self.hash_alg
-            )));
+            (
+                self.hash_alg.to_ascii_lowercase().as_str(),
+                self.commit_sha.len()
+            ),
+            ("sha1", 40) | ("sha256", 64)
+        ) || !self.commit_sha.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(FleetError::InvalidHandoffEnvelope(
+                "expected a full commit ID matching sha1 or sha256".into(),
+            ));
         }
         let encoded = serde_json::to_string(self)
             .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
@@ -1455,6 +1509,16 @@ impl HandoffEnvelopeV2 {
             .chain(&self.rejected_hypotheses)
             .chain(&self.active_counterexamples)
             .chain(&self.verified_evidence_refs)
+            .chain(&self.tag)
+            .chain(&self.to_principal)
+            .chain([
+                &self.handoff_id,
+                &self.from_principal,
+                &self.intent_anchor,
+                &self.repo_id,
+                &self.branch,
+                &self.created_at,
+            ])
         {
             if contains_sensitive_material(field_val) {
                 return Err(FleetError::SensitiveMaterial(
@@ -2131,14 +2195,11 @@ pub fn demo_fleet_portfolio() -> FleetPortfolioProjection {
         branch: "agent/fleet/checkout-v2".to_string(),
         tag: None,
         lease_generation: 3,
-        lease_yielded: true,
+        lease_yielded: false,
         from_principal: "agent:harness-alpha".to_string(),
         to_principal: Some("agent:harness-gamma".to_string()),
         intent_anchor: "intent:todo:feat_checkout_v2".to_string(),
-        narrowed_delegation_paths: vec![
-            "src/ledger_client.rs".to_string(),
-            "tests/idempotency.rs".to_string(),
-        ],
+        narrowed_delegation_paths: Vec::new(),
         verified_evidence_refs: vec![
             "xrepo:DecapodLabs/core-ledger:validation:ve_core_240".to_string(),
         ],
