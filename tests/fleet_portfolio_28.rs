@@ -291,18 +291,36 @@ fn zero_transcript_handoff_envelope_v2_generates_validates_and_rejects_bloat_or_
             .iter()
             .any(|o| o.contains("dec-52"))
     );
-    assert!(
-        HandoffEnvelopeV2::generate_from_projection(
-            &proj,
-            "other",
+    for (repo, revision, branch) in [
+        (
             "DecapodLabs/foreign",
-            &env.commit_sha,
-            "sha1",
-            &env.branch,
-            2,
+            env.commit_sha.as_str(),
+            env.branch.as_str(),
+        ),
+        (
+            env.repo_id.as_str(),
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            env.branch.as_str(),
+        ),
+        (
+            env.repo_id.as_str(),
+            env.commit_sha.as_str(),
+            "other-branch",
+        ),
+    ] {
+        let gap = HandoffEnvelopeV2::generate_from_projection(
+            &proj, "other", repo, revision, "sha1", branch, 2,
         )
-        .is_err()
-    );
+        .unwrap();
+        assert_eq!(gap.intent_anchor, "intent:unknown");
+        assert_eq!(gap.from_principal, "agent:unknown");
+        assert!(gap.verified_evidence_refs.is_empty());
+        assert!(gap.open_assumptions.is_empty());
+        assert!(gap.rejected_hypotheses.is_empty());
+        assert!(gap.active_counterexamples.is_empty());
+        assert_eq!(gap.unresolved_obligations.len(), 1);
+        assert!(gap.unresolved_obligations[0].starts_with("Context unavailable"));
+    }
     assert!(!env.contains_raw_transcript);
     assert!(!env.grants_readiness);
     assert!(env.encoded_bytes() <= MAX_HANDOFF_ENVELOPE_BYTES);

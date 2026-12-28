@@ -2481,16 +2481,6 @@ fn is_terminal_todo_status(status: &str) -> bool {
     )
 }
 
-fn revisions_match(observed_head: &str, expected_rev: &str) -> bool {
-    let obs = observed_head.trim();
-    let exp = expected_rev.trim();
-    if obs.is_empty() || exp.is_empty() {
-        return false;
-    }
-    obs.eq_ignore_ascii_case(exp)
-        || (exp.len() >= 7 && obs.len() > exp.len() && obs[..exp.len()].eq_ignore_ascii_case(exp))
-}
-
 fn decision_store_lock_path(path: &Path) -> PathBuf {
     let mut os = path.as_os_str().to_os_string();
     os.push(".lock");
@@ -2582,7 +2572,7 @@ pub fn readback_decapod_task_binding(
 }
 
 /// Strict canonical readback performing real local `decapod` CLI task readback plus
-/// live Git `rev-parse HEAD` verification (when `repo_root` is a Git repository) and
+/// exact live Git `rev-parse HEAD` verification (required even if Git is unavailable) and
 /// non-terminal task status gating. Never echoes a drifted caller-supplied revision when
 /// live Git HEAD differs; fails closed on terminal statuses (`done`/`closed`/`cancelled`/`archived`),
 /// inactive grants, or observed Git HEAD drift.
@@ -2623,14 +2613,11 @@ fn readback_decapod_task_binding_impl(
     strict_git_and_status: bool,
 ) -> CanonicalDecapodReadback {
     let expected_rev = expected_subject_rev.trim().to_string();
-    let observed_head = if strict_git_and_status {
-        observe_git_head(repo_root)
+    let effective_rev = if strict_git_and_status {
+        observe_git_head(repo_root).unwrap_or_default()
     } else {
-        None
+        expected_rev.clone()
     };
-    let effective_rev = observed_head
-        .clone()
-        .unwrap_or_else(|| expected_rev.clone());
     let normalized_grant = grant_id
         .map(|g| g.trim().to_string())
         .filter(|g| !g.is_empty());
@@ -2689,22 +2676,24 @@ fn readback_decapod_task_binding_impl(
                         )),
                     };
                 }
-                if let Some(ref actual_head) = observed_head
-                    && !revisions_match(actual_head, &expected_rev)
-                {
+                if strict_git_and_status && !effective_rev.eq_ignore_ascii_case(&expected_rev) {
+                    let reason = if effective_rev.is_empty() {
+                        "Live Git HEAD unavailable".to_owned()
+                    } else {
+                        format!(
+                            "Observed git HEAD '{effective_rev}' does not match expected_subject_rev '{expected_rev}'"
+                        )
+                    };
                     return CanonicalDecapodReadback {
                         repo_id: expected_repo_id.trim().to_string(),
                         task_id: found.id.clone(),
-                        subject_rev: actual_head.clone(),
+                        subject_rev: effective_rev,
                         decision_id: decision_id.trim().to_string(),
                         grant_id: normalized_grant,
                         grant_active,
                         online_verified: false,
                         receipt_ref: None,
-                        diagnostic: Some(format!(
-                            "Observed git HEAD '{}' does not match expected_subject_rev '{}'; readback fails closed",
-                            actual_head, expected_rev
-                        )),
+                        diagnostic: Some(format!("{reason}; readback fails closed")),
                     };
                 }
                 CanonicalDecapodReadback {
@@ -2822,8 +2811,9 @@ impl DurableDecisionStore {
         write_json_atomic_locked(path, &json)
     }
 
+    /// Writers replace the entire snapshot by atomic rename. Opening it once
+    /// observes one complete generation without creating a lock or directory.
     pub fn load_from_path(path: &Path) -> Result<Self, UnattendedIntakeError> {
-        let _lock = open_decision_store_lock(path)?;
         let raw =
             fs::read_to_string(path).map_err(|err| UnattendedIntakeError::Io(err.to_string()))?;
         Self::from_json_snapshot(&raw)
@@ -3696,10 +3686,14 @@ impl ReturnToWorkDigest {
                 .clone()
                 .unwrap_or_else(|| cursor.repo_id.clone());
             let verified_delivery = proj.is_verified_delivery();
-            let verified_pub = proj
-                .observation_publication
-                .as_ref()
-                .filter(|p| p.readback_verified && p.disposition.is_verified());
+            let verified_pub = proj.observation_publication.as_ref().filter(|p| {
+                p.readback_verified
+                    && p.disposition.is_verified()
+                    && proj.commit_sha.as_ref() == Some(&p.commit_sha)
+                    && p.repo_id
+                        .as_deref()
+                        .is_none_or(|id| normalize_repo_slug(id) == scope)
+            });
 
             if verified_delivery && let Some(ref rcpt) = proj.validation_receipt {
                 let mut ev_refs: Vec<String> = verified_pub

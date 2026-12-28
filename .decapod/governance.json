@@ -71,6 +71,14 @@
       "proof_refs": [
         ".decapod/managed/specs/INTERFACES.md"
       ]
+    },
+    {
+      "id": "handoff-boundary-4",
+      "summary": "Keep decisions read-only and withhold unbound context and publication claims",
+      "input_digest": "sha256:231de1eb87dcab32b578ffc66cbc3fc29d3f4432179de3490d4b161b366416ea",
+      "proof_refs": [
+        "tests/decision_store_continuity_49.rs"
+      ]
     }
   ],
   "intents": {
@@ -115,33 +123,33 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "The fleet projection uses current receipt reconciliation and the existing task binding. The digest queries the decision store at its pinned repository.",
-          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
-          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
+          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
           "spec_material_hash": "42eb4da4277038ee4aad3b3752173632bc5a31ba86daed290c088547eaee6800"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "The fleet summary no longer claims the Decapod wire schema. It explicitly reconstructs context and rejects conflicting scope, authority claims and malformed revision coordinates.",
-          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
-          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
-          "spec_material_hash": "e0402798865c7a23135a2a82c58b500b31796e51595dbad0b62e962c4751e4fe"
+          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
+          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
+          "spec_material_hash": "98c707ee2aafff515895c4fa7696116be2be031e5fed3c6f86b3dd5bcfe38c31"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "The source review reconciles existing v0.5.4 Cargo manifests only. No proof commands, environments, packaging, network use or deployment procedures changed.",
-          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
-          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
+          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
           "spec_material_hash": "c86e114cfbe5957837412b8ac92c755f2e47ceae10e5dad5e377d14d1f4d995e"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "The projection continues to reject secrets, raw transcript fields and readiness assertions as specified. No new privileges, execution interfaces or custody transfer are granted by reading reconstructed summaries.",
-          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
-          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
-          "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
+          "reason": "The strict live readback now fails closed if HEAD is missing or abbreviated. Snapshot reads are free of filesystem writes and decisions still require separately verified authorization.",
+          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
+          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
+          "spec_material_hash": "2a980f41450fe4cb506ff8e1e269cecdacdc4b5cf891c867ea1aa468d5fd10b1"
         }
       ],
       "state": "APPROVED",
@@ -152,14 +160,14 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798418392Z"
+      "updated_at": "1798419165Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch",
         "Read-only projection. No grant or publication."
       ],
-      "artifact_hash": "sha256:8c5039890adbdc9b349e79ec53168dfd1db0f43bfa799547db5ca3e87d73000b",
+      "artifact_hash": "sha256:61f58de56009a8bb8a02732423044d949d75dc808b6c04e06aacbe7794f0b208",
       "checks": [
         {
           "name": "git-diff",
@@ -205,10 +213,17 @@
             "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
             "kind": "trajectory_step_recorded",
             "sequence": 6
+          },
+          {
+            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
+            "event_id": "event:7",
+            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "kind": "trajectory_step_recorded",
+            "sequence": 7
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 6,
+        "next_sequence": 7,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAX0Q69JYVQFH4Y0BTM037GP": {
@@ -274,6 +289,27 @@
                 ],
                 "sequence": 6,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:7",
+                "observations": [
+                  "src/unattended_intake.rs",
+                  "tests/decision_store_continuity_49.rs",
+                  "src/fleet.rs",
+                  "tests/fleet_portfolio_28.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
+                  "Incompatible coordinates produce an explicit coverage gap with zero foreign context. Negative readback cases cover missing or short HEAD and conflicting publication scope."
+                ],
+                "proof_refs": [
+                  "git-diff"
+                ],
+                "scope": [
+                  "root",
+                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
+                ],
+                "sequence": 7,
+                "validation_findings": []
               }
             ]
           }
@@ -286,6 +322,7 @@
       ],
       "destination": "pull request",
       "evidence": [
+        "Incompatible coordinates produce an explicit coverage gap with zero foreign context. Negative readback cases cover missing or short HEAD and conflicting publication scope.",
         "Projection generation previously asserted lease yield and swept observations into verified evidence. Tests distinguish stale, revoked and current references, mixed repositories and reconstructed summaries.",
         "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
         "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
@@ -298,7 +335,10 @@
       "modified_files": [
         ".decapod/config.toml",
         "src/fleet.rs",
-        "tests/fleet_portfolio_28.rs"
+        "src/unattended_intake.rs",
+        "tests/decision_store_continuity_49.rs",
+        "tests/fleet_portfolio_28.rs",
+        "tests/scheduled_signal_decisions_49.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"

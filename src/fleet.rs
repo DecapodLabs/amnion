@@ -1293,19 +1293,54 @@ impl HandoffEnvelopeV2 {
         branch: impl Into<String>,
         lease_generation: u64,
     ) -> Result<Self, FleetError> {
-        let (repo_id, commit_sha, branch) = (repo_id.into(), commit_sha.into(), branch.into());
-        if projection.repo_id.as_ref() != Some(&repo_id)
-            || projection.commit_sha.as_ref() != Some(&commit_sha)
-            || projection.branch.as_ref() != Some(&branch)
+        let mut envelope = Self {
+            schema_version: HANDOFF_ENVELOPE_SCHEMA_V2.to_string(),
+            handoff_id: handoff_id.into(),
+            repo_id: repo_id.into(),
+            commit_sha: commit_sha.into(),
+            hash_alg: hash_alg.into(),
+            branch: branch.into(),
+            tag: None,
+            lease_generation,
+            lease_yielded: false,
+            from_principal: "agent:unknown".into(),
+            to_principal: None,
+            intent_anchor: "intent:unknown".into(),
+            narrowed_delegation_paths: Vec::new(),
+            verified_evidence_refs: Vec::new(),
+            open_assumptions: Vec::new(),
+            unresolved_obligations: Vec::new(),
+            rejected_hypotheses: Vec::new(),
+            active_counterexamples: Vec::new(),
+            contains_raw_transcript: false,
+            grants_readiness: false,
+            created_at: now_iso8601(),
+        };
+        // Display the coverage gap without copying even the intent or agent
+        // identity from a different repository, branch or revision.
+        if projection.repo_id.as_ref() == Some(&envelope.repo_id)
+            && projection.commit_sha.as_ref() == Some(&envelope.commit_sha)
+            && projection.branch.as_ref() == Some(&envelope.branch)
         {
-            return Err(FleetError::InvalidHandoffEnvelope(
-                "missing or mismatched projection repository, candidate or branch".into(),
-            ));
+            envelope.include_context(projection);
+        } else {
+            envelope.unresolved_obligations.push(
+                "Context unavailable. Obtain a projection for this repository, commit and branch."
+                    .into(),
+            );
         }
+        envelope.validate()?;
+        Ok(envelope)
+    }
+
+    fn include_context(&mut self, projection: &IntentProjection) {
+        if let Some(agent) = &projection.custody.agent_id {
+            self.from_principal.clone_from(agent);
+        }
+        self.intent_anchor.clone_from(&projection.intent_id);
         let summary = projection.evidence_completion_summary();
         // The summary also contains observations and historic receipts.
-        let mut verified_evidence_refs = Vec::new();
-        let mut open_assumptions: Vec<String> = summary
+        self.open_assumptions = summary
             .exclusions_and_limitations
             .into_iter()
             .map(|s| redact_secrets(&s))
@@ -1313,13 +1348,11 @@ impl HandoffEnvelopeV2 {
         if let Some(receipt) = &projection.validation_receipt {
             let reference = format!("validation_receipt:{}", receipt.receipt_id);
             if projection.freshness == SourceFreshness::Fresh && projection.is_verified_delivery() {
-                verified_evidence_refs.push(reference);
+                self.verified_evidence_refs.push(reference);
             } else {
-                open_assumptions.push(format!("Check {reference}"));
+                self.open_assumptions.push(format!("Check {reference}"));
             }
         }
-        let mut rejected_hypotheses = Vec::new();
-        let mut active_counterexamples = Vec::new();
         if let Some(inq) = &projection.inquisition {
             for assump in &inq.handoff.stale_assumptions {
                 let entry = format!(
@@ -1327,13 +1360,13 @@ impl HandoffEnvelopeV2 {
                     assump.assumption_id,
                     redact_secrets(&assump.summary)
                 );
-                if !open_assumptions.contains(&entry) {
-                    open_assumptions.push(entry);
+                if !self.open_assumptions.contains(&entry) {
+                    self.open_assumptions.push(entry);
                 }
             }
             for hyp in &inq.root_cause.hypotheses {
                 if hyp.retracted {
-                    rejected_hypotheses.push(format!(
+                    self.rejected_hypotheses.push(format!(
                         "{}: {}",
                         hyp.hypothesis_id,
                         redact_secrets(&hyp.summary)
@@ -1341,80 +1374,51 @@ impl HandoffEnvelopeV2 {
                 }
             }
             for c in &inq.coverage.contradicted_or_counterexampled {
-                active_counterexamples.push(redact_secrets(c));
+                self.active_counterexamples.push(redact_secrets(c));
             }
         }
 
-        let mut unresolved_obligations = Vec::new();
         if let Some(next) = summary.next_action {
-            unresolved_obligations.push(redact_secrets(&next));
+            self.unresolved_obligations.push(redact_secrets(&next));
         }
         for abst in summary.unresolved_abstentions {
-            unresolved_obligations.push(format!("abstention: {}", redact_secrets(&abst)));
+            self.unresolved_obligations
+                .push(format!("abstention: {}", redact_secrets(&abst)));
         }
         for conflict in summary.assessment_conflicts {
-            unresolved_obligations.push(format!("conflict: {}", redact_secrets(&conflict)));
+            self.unresolved_obligations
+                .push(format!("conflict: {}", redact_secrets(&conflict)));
         }
 
         for blocker in &projection.custody.blockers {
             if let Some(decision) = &blocker.canonical_decision_id {
-                unresolved_obligations
+                self.unresolved_obligations
                     .push(format!("Decision pending {}", redact_secrets(decision)));
             }
         }
         if let (Some(renewal), Some(todo)) =
             (projection.context_renewals.last(), &projection.custody.todo)
             && !renewal.stale_context_rejected
-            && renewal.worktree_head_sha.as_ref() == Some(&commit_sha)
+            && renewal.worktree_head_sha.as_ref() == Some(&self.commit_sha)
             && renewal.custody_task_id.as_ref() == Some(&todo.id)
             && renewal
                 .accepted_base_sha
                 .as_ref()
                 .is_none_or(|base| Some(base) == projection.accepted_rev.as_ref())
         {
-            unresolved_obligations.extend(
+            self.unresolved_obligations.extend(
                 renewal
                     .outstanding_criteria
                     .iter()
                     .map(|c| redact_secrets(c)),
             );
-            open_assumptions.extend(
+            self.open_assumptions.extend(
                 renewal
                     .verified_evidence_refs
                     .iter()
                     .map(|r| format!("Check evidence reference {}", redact_secrets(r))),
             );
         }
-
-        let envelope = Self {
-            schema_version: HANDOFF_ENVELOPE_SCHEMA_V2.to_string(),
-            handoff_id: handoff_id.into(),
-            repo_id,
-            commit_sha,
-            hash_alg: hash_alg.into(),
-            branch,
-            tag: None,
-            lease_generation,
-            lease_yielded: false,
-            from_principal: projection
-                .custody
-                .agent_id
-                .clone()
-                .unwrap_or_else(|| "agent:unknown".to_string()),
-            to_principal: None,
-            intent_anchor: projection.intent_id.clone(),
-            narrowed_delegation_paths: Vec::new(),
-            verified_evidence_refs,
-            open_assumptions,
-            unresolved_obligations,
-            rejected_hypotheses,
-            active_counterexamples,
-            contains_raw_transcript: false,
-            grants_readiness: false,
-            created_at: now_iso8601(),
-        };
-        envelope.validate()?;
-        Ok(envelope)
     }
 
     /// Consumes and strictly validates a JSON `amnion.handoff-summary.v2` packet.

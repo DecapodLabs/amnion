@@ -1980,6 +1980,34 @@ fn opt_in_pinned_cursor_return_to_work_digest_covers_all_six_sections_dedupes_pr
         Some(ObservationPublicationDisposition::Verified)
     );
     assert!(digest_v1.verified_outcome_refs[0].readback_verified);
+    // A readback from another repository or commit cannot attest this delivery.
+    for (repo, sha) in [
+        ("repo:other/repo", commit_ok),
+        (
+            "repo:DecapodLabs/amnion",
+            "dddddddddddddddddddddddddddddddddddddddd",
+        ),
+    ] {
+        let mut conflicting = projections.clone();
+        let publication = conflicting
+            .iter_mut()
+            .find_map(|p| p.observation_publication.as_mut())
+            .unwrap();
+        publication.repo_id = Some(repo.into());
+        publication.commit_sha = sha.into();
+        let digest = ReturnToWorkDigest::from_canonical_receipts(
+            cursor.clone(),
+            &conflicting,
+            &decisions,
+            "2026-12-24T14:10:00Z",
+        )
+        .unwrap();
+        assert_eq!(digest.verified_outcome_refs.len(), 1);
+        let outcome = &digest.verified_outcome_refs[0];
+        assert_eq!(outcome.receipt_id, "rcpt-dig-verified-1");
+        assert!(outcome.publication_obligation_id.is_none());
+        assert!(outcome.evidence_refs.is_empty());
+    }
     // Section 6: missing / unknown / stale coverage.
     assert!(!digest_v1.missing_or_unknown_coverage.is_empty());
     assert!(
