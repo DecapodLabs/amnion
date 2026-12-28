@@ -63,6 +63,14 @@
       "proof_refs": [
         "tests/fleet_portfolio_28.rs"
       ]
+    },
+    {
+      "id": "spec-review-3",
+      "summary": "Review the current handoff contracts and retained authority boundaries against implementation and configuration",
+      "input_digest": "sha256:0d8a223b5e29b18a8a45a44ff0094ff905e23789596f7caf232e64ee74cde7d2",
+      "proof_refs": [
+        ".decapod/managed/specs/INTERFACES.md"
+      ]
     }
   ],
   "intents": {
@@ -102,6 +110,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "The fleet projection uses current receipt reconciliation and the existing task binding. The digest queries the decision store at its pinned repository.",
+          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
+          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "spec_material_hash": "42eb4da4277038ee4aad3b3752173632bc5a31ba86daed290c088547eaee6800"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "The fleet summary no longer claims the Decapod wire schema. It explicitly reconstructs context and rejects conflicting scope, authority claims and malformed revision coordinates.",
+          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
+          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "spec_material_hash": "e0402798865c7a23135a2a82c58b500b31796e51595dbad0b62e962c4751e4fe"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "The source review reconciles existing v0.5.4 Cargo manifests only. No proof commands, environments, packaging, network use or deployment procedures changed.",
+          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
+          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "spec_material_hash": "c86e114cfbe5957837412b8ac92c755f2e47ceae10e5dad5e377d14d1f4d995e"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "The projection continues to reject secrets, raw transcript fields and readiness assertions as specified. No new privileges, execution interfaces or custody transfer are granted by reading reconstructed summaries.",
+          "reviewed_code_fingerprint": "be44f1a7e17f3c17c8576163e519ec60939399ce2ea3c9b6b6e22b7f3f894b99",
+          "reviewed_diff_fingerprint": "8b903c1501bc4c15e1ec8dd28362bc4e99b8ad68c84573edbc34376d5873f719",
+          "spec_material_hash": "5a29e488fb498d69612484c09102ddb1898d8175258726b1ecc4fe991af23a7c"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Preserve bounded evidence and unresolved scope across agent handoff",
@@ -110,7 +152,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798417808Z"
+      "updated_at": "1798418392Z"
     },
     "trajectory": {
       "active_boundaries": [
