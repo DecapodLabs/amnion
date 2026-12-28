@@ -1671,6 +1671,32 @@ fn reconstructed_context_keeps_only_current_verified_receipts() {
     proj.validation_receipt.as_mut().unwrap().revoked = false;
     proj.freshness = SourceFreshness::Stale { age_seconds: 30 };
     assert!(summarize(&proj).verified_evidence_refs.is_empty());
+    proj.context_renewals.push(
+        serde_json::from_value(json!({
+            "renewal_id": "renewal-1", "timestamp": "2026-12-24T10:07:00Z", "reason": "reconnect",
+            "custody_task_id": "other", "worktree_head_sha": sha,
+            "outstanding_criteria": ["pending color review"],
+            "verified_evidence_refs": ["color-check"]
+        }))
+        .unwrap(),
+    );
+    let wrong_task = serde_json::to_string(&summarize(&proj)).unwrap();
+    assert!(!wrong_task.contains("color"));
+    proj.context_renewals[0].custody_task_id = Some("task-1".into());
+    let same_task = summarize(&proj);
+    assert!(
+        same_task
+            .unresolved_obligations
+            .iter()
+            .any(|s| s == "pending color review")
+    );
+    assert!(
+        same_task
+            .open_assumptions
+            .iter()
+            .any(|s| s.contains("color-check"))
+    );
+    assert!(same_task.verified_evidence_refs.is_empty());
 }
 
 #[test]

@@ -55,6 +55,14 @@
       "proof_refs": [
         "tests/fleet_portfolio_28.rs"
       ]
+    },
+    {
+      "id": "review-2",
+      "summary": "fix(handoff): keep renewal evidence scoped to the current task and review the release inventory",
+      "input_digest": "sha256:398f71b2a8cab638aebe54a8ddc22f10772686469618b0897f2298953461efd5",
+      "proof_refs": [
+        "tests/fleet_portfolio_28.rs"
+      ]
     }
   ],
   "intents": {
@@ -109,7 +117,7 @@
         "Current claimed task and isolated work branch",
         "Read-only projection. No grant or publication."
       ],
-      "artifact_hash": "sha256:ea1d6da3aeb894301c4b63fed79017a2396e4d2e2e6f07d66c6ebd948ed0cad3",
+      "artifact_hash": "sha256:8c5039890adbdc9b349e79ec53168dfd1db0f43bfa799547db5ca3e87d73000b",
       "checks": [
         {
           "name": "git-diff",
@@ -148,10 +156,17 @@
             "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
             "kind": "trajectory_step_recorded",
             "sequence": 5
+          },
+          {
+            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
+            "event_id": "event:6",
+            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "kind": "trajectory_step_recorded",
+            "sequence": 6
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 5,
+        "next_sequence": 6,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAX0Q69JYVQFH4Y0BTM037GP": {
@@ -194,19 +209,44 @@
                 ],
                 "sequence": 5,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "command": "decapod action write",
+                "custody_event_id": "event:6",
+                "observations": [
+                  "src/fleet.rs",
+                  "tests/fleet_portfolio_28.rs",
+                  ".decapod/config.toml",
+                  "src/fleet.rs",
+                  "tests/fleet_portfolio_28.rs",
+                  "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
+                ],
+                "proof_refs": [
+                  "git-diff",
+                  "specs-refresh"
+                ],
+                "scope": [
+                  "root",
+                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
+                ],
+                "sequence": 6,
+                "validation_findings": []
               }
             ]
           }
         }
       },
       "declared_commands": [
+        "decapod action write",
         "decapod rpc --op specs.refresh",
         "git diff --check"
       ],
       "destination": "pull request",
       "evidence": [
         "Projection generation previously asserted lease yield and swept observations into verified evidence. Tests distinguish stale, revoked and current references, mixed repositories and reconstructed summaries.",
-        "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository."
+        "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
+        "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
       ],
       "inspected_files": [
         "src/fleet.rs",
@@ -214,6 +254,7 @@
       ],
       "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
       "modified_files": [
+        ".decapod/config.toml",
         "src/fleet.rs",
         "tests/fleet_portfolio_28.rs"
       ],

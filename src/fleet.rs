@@ -1303,26 +1303,20 @@ impl HandoffEnvelopeV2 {
             ));
         }
         let summary = projection.evidence_completion_summary();
-        // The summary also contains observations and historic receipts. Only
-        // the current, independently reconciled receipt earns verified status.
-        let verified_evidence_refs = projection
-            .validation_receipt
-            .iter()
-            .filter(|_| {
-                projection.freshness == SourceFreshness::Fresh && projection.is_verified_delivery()
-            })
-            .map(|receipt| format!("validation_receipt:{}", receipt.receipt_id))
-            .collect();
+        // The summary also contains observations and historic receipts.
+        let mut verified_evidence_refs = Vec::new();
         let mut open_assumptions: Vec<String> = summary
             .exclusions_and_limitations
             .into_iter()
             .map(|s| redact_secrets(&s))
             .collect();
-        for reference in summary.applicable_proof_refs {
-            open_assumptions.push(format!(
-                "Check evidence reference {}",
-                redact_secrets(&reference)
-            ));
+        if let Some(receipt) = &projection.validation_receipt {
+            let reference = format!("validation_receipt:{}", receipt.receipt_id);
+            if projection.freshness == SourceFreshness::Fresh && projection.is_verified_delivery() {
+                verified_evidence_refs.push(reference);
+            } else {
+                open_assumptions.push(format!("Check {reference}"));
+            }
         }
         let mut rejected_hypotheses = Vec::new();
         let mut active_counterexamples = Vec::new();
@@ -1368,22 +1362,27 @@ impl HandoffEnvelopeV2 {
                     .push(format!("Decision pending {}", redact_secrets(decision)));
             }
         }
-        if let Some(renewal) = projection.context_renewals.last()
+        if let (Some(renewal), Some(todo)) =
+            (projection.context_renewals.last(), &projection.custody.todo)
             && !renewal.stale_context_rejected
             && renewal.worktree_head_sha.as_ref() == Some(&commit_sha)
-            && renewal.custody_task_id.as_deref()
-                == projection
-                    .custody
-                    .todo
-                    .as_ref()
-                    .map(|todo| todo.id.as_str())
-            && renewal.custody_task_id.is_some()
+            && renewal.custody_task_id.as_ref() == Some(&todo.id)
+            && renewal
+                .accepted_base_sha
+                .as_ref()
+                .is_none_or(|base| Some(base) == projection.accepted_rev.as_ref())
         {
             unresolved_obligations.extend(
                 renewal
                     .outstanding_criteria
                     .iter()
                     .map(|c| redact_secrets(c)),
+            );
+            open_assumptions.extend(
+                renewal
+                    .verified_evidence_refs
+                    .iter()
+                    .map(|r| format!("Check evidence reference {}", redact_secrets(r))),
             );
         }
 
@@ -1403,7 +1402,7 @@ impl HandoffEnvelopeV2 {
                 .clone()
                 .unwrap_or_else(|| "agent:unknown".to_string()),
             to_principal: None,
-            intent_anchor: format!("intent:{}", projection.intent_id),
+            intent_anchor: projection.intent_id.clone(),
             narrowed_delegation_paths: Vec::new(),
             verified_evidence_refs,
             open_assumptions,
