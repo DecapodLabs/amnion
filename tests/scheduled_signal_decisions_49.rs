@@ -1643,7 +1643,7 @@ fn reconstructed_context_keeps_only_current_verified_receipts() {
     let mut proj = build_verified_delivery_projection("intent-1", "task-1", sha, "receipt-1");
     proj.branch = Some("agent/unattended/issue-49".into());
     proj.freshness = SourceFreshness::Fresh;
-    let summarize = |p| {
+    let summarize = |p: &amnion::projection::IntentProjection| {
         amnion::fleet::HandoffEnvelopeV2::generate_from_projection(
             p,
             "summary-1",
@@ -1659,6 +1659,26 @@ fn reconstructed_context_keeps_only_current_verified_receipts() {
         summarize(&proj).verified_evidence_refs,
         ["validation_receipt:receipt-1"]
     );
+    for field in [
+        "head_sha",
+        "repo_id",
+        "session_id",
+        "intent_id",
+        "accepted_rev",
+    ] {
+        let mut incomplete = proj.clone();
+        let mut receipt =
+            serde_json::to_value(incomplete.validation_receipt.as_ref().unwrap()).unwrap();
+        receipt[field] = Value::Null;
+        incomplete.validation_receipt = Some(serde_json::from_value(receipt).unwrap());
+        assert!(!incomplete.is_verified_delivery(), "{field}");
+        assert!(summarize(&incomplete).verified_evidence_refs.is_empty());
+    }
+    let mut mismatch = proj.clone();
+    mismatch.validation_receipt.as_mut().unwrap().head_sha =
+        Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+    assert!(!mismatch.is_verified_delivery());
+    assert!(summarize(&mismatch).verified_evidence_refs.is_empty());
     proj.validation_receipt.as_mut().unwrap().revoked = true;
     let historic = summarize(&proj);
     assert!(historic.verified_evidence_refs.is_empty());

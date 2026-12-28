@@ -191,39 +191,21 @@ impl CanonicalValidationReceipt {
         if self.receipt_id.trim().is_empty() || self.candidate_sha.trim().is_empty() {
             return false;
         }
-        if let (Some(exp), Some(act)) = (expected_repo, self.repo_id.as_deref())
-            && !exp.trim().is_empty()
-            && !act.trim().is_empty()
-            && exp != act
-        {
-            return false;
-        }
-        if let (Some(exp), Some(act)) = (expected_session, self.session_id.as_deref())
-            && !exp.trim().is_empty()
-            && !act.trim().is_empty()
-            && exp != act
-        {
-            return false;
-        }
-        if let (Some(exp), Some(act)) = (expected_intent, self.intent_id.as_deref())
-            && !exp.trim().is_empty()
-            && !act.trim().is_empty()
-            && exp != act
-        {
-            return false;
-        }
-        if let (Some(exp), Some(act)) = (expected_accepted_rev, self.accepted_rev.as_deref())
-            && !exp.trim().is_empty()
-            && !act.trim().is_empty()
-            && exp != act
-        {
-            return false;
-        }
-        let expected_head = current_head_sha.or(self.head_sha.as_deref());
-        match expected_head {
-            Some(head) if !head.trim().is_empty() => self.candidate_sha == head,
-            _ => false,
-        }
+        // A missing binding is not a match. A receipt must also agree
+        // with its own HEAD even if the projection has a newer HEAD.
+        let candidate = self.candidate_sha.as_str();
+        current_head_sha == Some(candidate)
+            && self.head_sha.as_deref() == Some(candidate)
+            && [
+                (expected_repo, self.repo_id.as_deref()),
+                (expected_session, self.session_id.as_deref()),
+                (expected_intent, self.intent_id.as_deref()),
+                (expected_accepted_rev, self.accepted_rev.as_deref()),
+            ]
+            .into_iter()
+            .all(|(expected, actual)| {
+                expected.is_none_or(|id| !id.trim().is_empty() && actual == Some(id))
+            })
     }
 }
 

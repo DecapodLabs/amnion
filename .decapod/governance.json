@@ -79,6 +79,14 @@
       "proof_refs": [
         "tests/decision_store_continuity_49.rs"
       ]
+    },
+    {
+      "id": "handoff-boundary-5",
+      "summary": "Require the receipt HEAD and expected delivery bindings",
+      "input_digest": "sha256:34beb520e699164f23fab470e9057b8182abc8b6d2441417a93057b842c6f413",
+      "proof_refs": [
+        "tests/scheduled_signal_decisions_49.rs"
+      ]
     }
   ],
   "intents": {
@@ -123,32 +131,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "The fleet projection uses current receipt reconciliation and the existing task binding. The digest queries the decision store at its pinned repository.",
-          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
-          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
+          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
+          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
           "spec_material_hash": "42eb4da4277038ee4aad3b3752173632bc5a31ba86daed290c088547eaee6800"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
           "reason": "The fleet summary no longer claims the Decapod wire schema. It explicitly reconstructs context and rejects conflicting scope, authority claims and malformed revision coordinates.",
-          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
-          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
-          "spec_material_hash": "98c707ee2aafff515895c4fa7696116be2be031e5fed3c6f86b3dd5bcfe38c31"
+          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
+          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
+          "spec_material_hash": "540b342efe106a1235c2b3429020b3f30a508f230f9ff41a133a913a197a3a5a"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "The source review reconciles existing v0.5.4 Cargo manifests only. No proof commands, environments, packaging, network use or deployment procedures changed.",
-          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
-          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
+          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
+          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
           "spec_material_hash": "c86e114cfbe5957837412b8ac92c755f2e47ceae10e5dad5e377d14d1f4d995e"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "The strict live readback now fails closed if HEAD is missing or abbreviated. Snapshot reads are free of filesystem writes and decisions still require separately verified authorization.",
-          "reviewed_code_fingerprint": "a8d772c16909a293e998fadf4d8179fb7d7b82d6b69aa4f5d70a19c50b988cfa",
-          "reviewed_diff_fingerprint": "a206b733deeb11b00f939beb7e3f9087b75207f3ea266d89bc0f6c8ea1dceab0",
+          "reason": "The strict live readback now fails closed if HEAD is missing or abbreviated. Snapshot reads are free of filesystem writes. The delivery predicate requires a supplied current HEAD and matching receipt coordinates.",
+          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
+          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
           "spec_material_hash": "2a980f41450fe4cb506ff8e1e269cecdacdc4b5cf891c867ea1aa468d5fd10b1"
         }
       ],
@@ -160,14 +168,14 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798419165Z"
+      "updated_at": "1798419875Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch",
         "Read-only projection. No grant or publication."
       ],
-      "artifact_hash": "sha256:61f58de56009a8bb8a02732423044d949d75dc808b6c04e06aacbe7794f0b208",
+      "artifact_hash": "sha256:f45ea2d1be5305e6b98ebb457892bb4f58761ab8faeeb434f18ac081e563c4ef",
       "checks": [
         {
           "name": "git-diff",
@@ -220,10 +228,17 @@
             "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
             "kind": "trajectory_step_recorded",
             "sequence": 7
+          },
+          {
+            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
+            "event_id": "event:8",
+            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "kind": "trajectory_step_recorded",
+            "sequence": 8
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 7,
+        "next_sequence": 8,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MAX0Q69JYVQFH4Y0BTM037GP": {
@@ -310,6 +325,24 @@
                 ],
                 "sequence": 7,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:8",
+                "observations": [
+                  "src/projection.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
+                  "Negative receipt tests require expected bindings and agreement between observed HEAD, receipt HEAD and candidate."
+                ],
+                "proof_refs": [
+                  "git-diff"
+                ],
+                "scope": [
+                  "root",
+                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
+                ],
+                "sequence": 8,
+                "validation_findings": []
               }
             ]
           }
@@ -323,6 +356,7 @@
       "destination": "pull request",
       "evidence": [
         "Incompatible coordinates produce an explicit coverage gap with zero foreign context. Negative readback cases cover missing or short HEAD and conflicting publication scope.",
+        "Negative receipt tests require expected bindings and agreement between observed HEAD, receipt HEAD and candidate.",
         "Projection generation previously asserted lease yield and swept observations into verified evidence. Tests distinguish stale, revoked and current references, mixed repositories and reconstructed summaries.",
         "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
         "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
@@ -335,6 +369,7 @@
       "modified_files": [
         ".decapod/config.toml",
         "src/fleet.rs",
+        "src/projection.rs",
         "src/unattended_intake.rs",
         "tests/decision_store_continuity_49.rs",
         "tests/fleet_portfolio_28.rs",
@@ -345,7 +380,8 @@
       ],
       "repo_scope": [
         "root",
-        "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
+        "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs",
+        "src/projection.rs"
       ],
       "run_id": "branch_01MAX0Q69JYVQFH4Y0BTM037GP",
       "schema_version": "1.1.0",
