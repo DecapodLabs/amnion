@@ -307,6 +307,8 @@ pub fn is_mutating_action(action_kind: &str) -> bool {
             | "review_request_revision"
             | "review_escalate"
             | "rollback_admit"
+            | "durable_decision_respond"
+            | "durable_decision_resume"
     )
 }
 

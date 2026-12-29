@@ -33,13 +33,14 @@
 //!   source excerpts, per-worker chatter, or unsolicited channel activation.
 
 use crate::attention_routing::contains_instruction_injection;
-use crate::decapod_todo::list_decapod_todos;
+use crate::decapod_todo::{list_decapod_todos, list_decapod_todos_live};
 use crate::events::{
     ObservationCoverageStatus, ObservationPublicationDisposition, ProviderErrorDisposition,
     SourceFreshness, contains_sensitive_material, is_forbidden_private_telemetry_key, now_iso8601,
     parse_iso8601_unix_seconds, redact_secrets, strip_private_prompt_and_reasoning,
     timestamp_is_plausible,
 };
+use crate::fleet::HandoffEnvelopeV2;
 use crate::pincher_adapter::sha256_hex;
 use crate::projection::{
     AuthoritativeProofState, AuthorityState, IntentProjection, IntentStatus, OperationalState,
@@ -65,6 +66,7 @@ pub const UNATTENDED_INTAKE_SCHEMA_V1: &str = "decapod.unattended.intake.v1";
 pub const VERSIONED_SOURCE_CONFIG_SCHEMA_V1: &str = "decapod.source.config.v1";
 pub const DURABLE_HUMAN_DECISION_SCHEMA_V1: &str = "decapod.human.decision.v1";
 pub const RETURN_TO_WORK_DIGEST_SCHEMA_V1: &str = "decapod.return_digest.v1";
+pub const LIVE_DECISION_ACTION_SCHEMA_V1: &str = "amnion.decision_action.v1";
 
 const MAX_POLL_ITEMS_BOUND: usize = 100;
 const MIN_POLL_CADENCE_SECONDS: u64 = 10;
@@ -4214,6 +4216,2051 @@ pub fn pinned_cursor_from_projections(
         sequence_watermark,
         receipt_count,
     }
+}
+
+// ============================================================================
+// 5. Live CLI/TUI Decision Response & Strict Readback Resume Admission (#61)
+// ============================================================================
+
+/// Explicit classification of whether native resume remains possible given live
+/// canonical Decapod custody, Git HEAD, task generation, grant state, and decision
+/// lifecycle. Strictly distinguishes reconstructed handoff context from live custody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeResumePossibility {
+    /// Live Decapod task, Git HEAD, task generation, and grant are active and aligned.
+    AdmissibleWithLiveCustody,
+    /// The old reply/decision cannot be used (e.g. expired or awaiting human response),
+    /// but live Decapod task custody remains active at matching HEAD & generation so
+    /// native resume is still possible once a fresh authorized decision is recorded.
+    PossibleAfterFreshDecision,
+    /// Native resume against the old generation or commit revision is NOT possible
+    /// because task generation or Git HEAD moved, though the task itself remains active
+    /// and can be freshly re-anchored from live Decapod state.
+    RequiresFreshReanchor,
+    /// Native resume is not possible (offline/unverified readback, missing/terminal task,
+    /// revoked/inactive grant, denied decision, or already-consumed single-use resume).
+    NotPossible,
+}
+
+impl NativeResumePossibility {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AdmissibleWithLiveCustody => "admissible_with_live_custody",
+            Self::PossibleAfterFreshDecision => "possible_after_fresh_decision",
+            Self::RequiresFreshReanchor => "requires_fresh_reanchor",
+            Self::NotPossible => "not_possible",
+        }
+    }
+
+    pub fn text_badge(self) -> &'static str {
+        match self {
+            Self::AdmissibleWithLiveCustody => "[RESUME:ADMISSIBLE]",
+            Self::PossibleAfterFreshDecision => "[RESUME:FRESH_DECISION]",
+            Self::RequiresFreshReanchor => "[RESUME:REANCHOR]",
+            Self::NotPossible => "[RESUME:BLOCKED]",
+        }
+    }
+}
+
+/// Typed fail-closed failure reason surfaced by live CLI/TUI decision response and
+/// resume-admission paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LiveDecisionFailureKind {
+    DecisionStoreMissing {
+        path: String,
+    },
+    DecisionNotFound {
+        decision_id: String,
+    },
+    InvalidHandoffSummary {
+        reason: String,
+    },
+    HandoffProvenanceMismatch {
+        field: String,
+        handoff_value: String,
+        decision_value: String,
+    },
+    OfflineOrUnverifiedReadback {
+        reason: String,
+    },
+    TaskMissing {
+        task_id: String,
+    },
+    TerminalTaskState {
+        task_id: String,
+        status: String,
+    },
+    GrantInactive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant_id: Option<String>,
+    },
+    TaskGenerationChanged {
+        expected_generation: u64,
+        observed_generation: u64,
+    },
+    TaskGenerationUnverifiable {
+        expected_generation: u64,
+    },
+    HeadDrifted {
+        expected_rev: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        observed_rev: Option<String>,
+    },
+    DecisionExpired {
+        decision_id: String,
+        expires_at: String,
+        now: String,
+    },
+    DecisionRejected {
+        rejection: DecisionResumeRejection,
+    },
+    StoreError {
+        detail: String,
+    },
+}
+
+/// Live canonical assessment built directly on top of
+/// `readback_decapod_task_binding_strict` plus live Decapod task status & generation
+/// observation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StrictTaskReadbackAssessment {
+    pub readback: CanonicalDecapodReadback,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_task_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_task_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_task_generation: Option<u64>,
+    pub head_drifted: bool,
+    pub task_missing: bool,
+    pub task_terminal: bool,
+    pub generation_changed: bool,
+    pub generation_unverifiable: bool,
+    pub grant_inactive: bool,
+    pub readback_offline: bool,
+    pub strict_verified: bool,
+}
+
+/// Structured, fail-closed report emitted by live CLI/TUI decision response and
+/// resume-admission paths (`amnion.decision_action.v1`).
+///
+/// Authority invariants (always enforced):
+/// - `grants_decapod_authority = false`
+/// - `forges_verified_state = false`
+/// - `reconstructed_context_grants_authority = false`
+/// - `reconstructed_context_transfers_lease = false`
+/// - `open_checks_retained = true`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveDecisionActionReport {
+    pub schema_version: String,
+    pub operation: String,
+    pub admitted: bool,
+    pub action_taken: String,
+    pub decision_id: String,
+    pub decision_revision: u32,
+    pub repo_id: String,
+    pub task_id: String,
+    pub expected_subject_rev: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_head_rev: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_task_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_task_generation: Option<u64>,
+    pub context_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff_id: Option<String>,
+    pub reconstructed_context_grants_authority: bool,
+    pub reconstructed_context_transfers_lease: bool,
+    pub grants_decapod_authority: bool,
+    pub forges_verified_state: bool,
+    pub open_checks_retained: bool,
+    #[serde(default)]
+    pub open_checks: Vec<String>,
+    #[serde(default)]
+    pub open_assumptions: Vec<String>,
+    pub native_resume_possible: bool,
+    pub fresh_reanchor_possible: bool,
+    pub native_resume_status: NativeResumePossibility,
+    pub native_resume_reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_kind: Option<LiveDecisionFailureKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection: Option<DecisionResumeRejection>,
+    pub readback: StrictTaskReadbackAssessment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<ResumeAdmissibilityVerdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<DecisionContinuation>,
+    pub diagnostic: String,
+    pub observed_at: String,
+}
+
+/// Request parameters for live CLI/TUI decision response mutation via
+/// `DurableDecisionStore::update_locked` and `readback_decapod_task_binding_strict`.
+pub struct LiveDecisionRespondRequest<'a> {
+    pub decisions_path: &'a Path,
+    pub repo_root: &'a Path,
+    pub decapod_bin: Option<&'a Path>,
+    pub decision_id: &'a str,
+    pub response_id: Option<&'a str>,
+    pub decision_revision: Option<u32>,
+    pub repo_id: Option<&'a str>,
+    pub task_id: Option<&'a str>,
+    pub subject_rev: Option<&'a str>,
+    pub actor: &'a str,
+    pub grant_id: Option<&'a str>,
+    pub grant_active: bool,
+    pub kind: HumanDecisionResponseKind,
+    pub rationale: &'a str,
+    pub expected_task_generation: Option<u64>,
+    pub handoff_summary: Option<&'a HandoffEnvelopeV2>,
+    pub open_checks: &'a [String],
+    pub now: &'a str,
+    pub admit_resume: bool,
+}
+
+/// Request parameters for live CLI/TUI resume admission (or read-only check) via
+/// `readback_decapod_task_binding_strict` and (when mutating) `DurableDecisionStore::update_locked`.
+pub struct LiveDecisionResumeRequest<'a> {
+    pub decisions_path: &'a Path,
+    pub repo_root: &'a Path,
+    pub decapod_bin: Option<&'a Path>,
+    pub decision_id: &'a str,
+    pub repo_id: Option<&'a str>,
+    pub task_id: Option<&'a str>,
+    pub subject_rev: Option<&'a str>,
+    pub grant_id: Option<&'a str>,
+    pub grant_active: bool,
+    pub expected_task_generation: Option<u64>,
+    pub handoff_summary: Option<&'a HandoffEnvelopeV2>,
+    pub open_checks: &'a [String],
+    pub now: &'a str,
+}
+
+fn empty_readback_assessment(
+    repo_id: &str,
+    task_id: &str,
+    decision_id: &str,
+    expected_task_generation: Option<u64>,
+    diagnostic: String,
+) -> StrictTaskReadbackAssessment {
+    StrictTaskReadbackAssessment {
+        readback: CanonicalDecapodReadback {
+            repo_id: repo_id.to_string(),
+            task_id: task_id.to_string(),
+            subject_rev: String::new(),
+            decision_id: decision_id.to_string(),
+            grant_id: None,
+            grant_active: false,
+            online_verified: false,
+            receipt_ref: None,
+            diagnostic: Some(diagnostic),
+        },
+        observed_task_status: None,
+        expected_task_generation,
+        observed_task_generation: None,
+        head_drifted: false,
+        task_missing: false,
+        task_terminal: false,
+        generation_changed: false,
+        generation_unverifiable: false,
+        grant_inactive: false,
+        readback_offline: false,
+        strict_verified: false,
+    }
+}
+
+fn collect_retained_open_checks(
+    handoff: Option<&HandoffEnvelopeV2>,
+    decision: Option<&DurableHumanDecision>,
+    caller_open_checks: &[String],
+) -> (Vec<String>, Vec<String>) {
+    let mut checks = Vec::new();
+    let mut assumptions = Vec::new();
+    let push_unique = |target: &mut Vec<String>, raw: &str| {
+        let clean = sanitize_digest_text(raw);
+        if !clean.is_empty() && !target.contains(&clean) {
+            target.push(clean);
+        }
+    };
+    if let Some(h) = handoff {
+        for ob in &h.unresolved_obligations {
+            push_unique(&mut checks, ob);
+        }
+        for assump in &h.open_assumptions {
+            push_unique(&mut assumptions, assump);
+        }
+    }
+    for check in caller_open_checks {
+        push_unique(&mut checks, check);
+    }
+    if checks.is_empty()
+        && let Some(dec) = decision
+    {
+        push_unique(&mut checks, &dec.continuation.next_step_summary);
+    }
+    (checks, assumptions)
+}
+
+/// Performs live strict canonical Decapod + Git HEAD + task-generation readback by
+/// invoking `readback_decapod_task_binding_strict` and read-only `decapod todo list`
+/// metadata inspection. Never mutates Decapod or Git state.
+#[allow(clippy::too_many_arguments)]
+pub fn assess_strict_decapod_task_readback(
+    repo_root: &Path,
+    expected_repo_id: &str,
+    task_id: &str,
+    expected_subject_rev: &str,
+    decision_id: &str,
+    grant_id: Option<&str>,
+    grant_active: bool,
+    expected_task_generation: Option<u64>,
+    decapod_bin: Option<&Path>,
+) -> StrictTaskReadbackAssessment {
+    let readback = readback_decapod_task_binding_strict(
+        repo_root,
+        expected_repo_id,
+        task_id,
+        expected_subject_rev,
+        decision_id,
+        grant_id,
+        grant_active,
+        decapod_bin,
+    );
+
+    let observed_head_rev = if readback.subject_rev.trim().is_empty() {
+        None
+    } else {
+        Some(readback.subject_rev.trim().to_string())
+    };
+    let expected_rev = expected_subject_rev.trim();
+    let head_drifted = expected_rev.is_empty()
+        || observed_head_rev
+            .as_deref()
+            .is_none_or(|obs| !obs.eq_ignore_ascii_case(expected_rev));
+
+    let (readback_offline, task_missing, observed_task_status, observed_task_generation) =
+        match list_decapod_todos_live(repo_root, None, decapod_bin) {
+            Ok(live_list) => {
+                if let Some(found) = live_list
+                    .items
+                    .into_iter()
+                    .find(|entry| entry.record.id.trim() == task_id.trim())
+                {
+                    (
+                        false,
+                        false,
+                        Some(found.record.status),
+                        found.task_generation,
+                    )
+                } else {
+                    (false, true, None, None)
+                }
+            }
+            Err(_) => (true, false, None, None),
+        };
+
+    let task_terminal = observed_task_status
+        .as_deref()
+        .is_some_and(is_terminal_todo_status);
+    let grant_inactive = !grant_active;
+    let generation_changed = matches!(
+        (expected_task_generation, observed_task_generation),
+        (Some(exp), Some(obs)) if exp != obs
+    );
+    let generation_unverifiable = !readback_offline
+        && !task_missing
+        && !task_terminal
+        && expected_task_generation.is_some()
+        && observed_task_generation.is_none();
+
+    let strict_verified = readback.online_verified
+        && !readback_offline
+        && !task_missing
+        && !task_terminal
+        && !grant_inactive
+        && !generation_changed
+        && !generation_unverifiable
+        && !head_drifted;
+
+    StrictTaskReadbackAssessment {
+        readback,
+        observed_task_status,
+        expected_task_generation,
+        observed_task_generation,
+        head_drifted,
+        task_missing,
+        task_terminal,
+        generation_changed,
+        generation_unverifiable,
+        grant_inactive,
+        readback_offline,
+        strict_verified,
+    }
+}
+
+fn classify_strict_readback_failure(
+    assessment: &StrictTaskReadbackAssessment,
+    task_id: &str,
+    expected_subject_rev: &str,
+    grant_id: Option<&str>,
+) -> Option<(
+    LiveDecisionFailureKind,
+    bool,
+    bool,
+    NativeResumePossibility,
+    String,
+    String,
+)> {
+    if assessment.readback_offline {
+        let reason = assessment
+            .readback
+            .diagnostic
+            .clone()
+            .unwrap_or_else(|| "Live Decapod CLI readback unavailable or offline".to_string());
+        return Some((
+            LiveDecisionFailureKind::OfflineOrUnverifiedReadback {
+                reason: reason.clone(),
+            },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Live Decapod readback is offline or unverified; native resume cannot be verified or admitted.".to_string(),
+            reason,
+        ));
+    }
+    if assessment.task_missing {
+        let diag = format!("Live Decapod task '{task_id}' was not found in canonical todo state");
+        return Some((
+            LiveDecisionFailureKind::TaskMissing {
+                task_id: task_id.to_string(),
+            },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!(
+                "Decapod task '{task_id}' is absent from canonical state; native resume is not possible."
+            ),
+            diag,
+        ));
+    }
+    if assessment.task_terminal {
+        let status = assessment
+            .observed_task_status
+            .clone()
+            .unwrap_or_else(|| "terminal".to_string());
+        let diag = format!(
+            "Live Decapod task '{task_id}' reached terminal status '{status}'; old reply/resume rejected fail-closed"
+        );
+        return Some((
+            LiveDecisionFailureKind::TerminalTaskState {
+                task_id: task_id.to_string(),
+                status: status.clone(),
+            },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!(
+                "Decapod task '{task_id}' is in terminal status '{status}'; native resume is no longer possible."
+            ),
+            diag,
+        ));
+    }
+    if assessment.grant_inactive {
+        let g = grant_id.map(str::to_owned);
+        let diag = match g.as_deref() {
+            Some(id) => format!(
+                "Required live custody grant '{id}' is inactive, revoked, or mismatched; fail-closed rejection"
+            ),
+            None => "Live custody grant is inactive; fail-closed rejection".to_string(),
+        };
+        return Some((
+            LiveDecisionFailureKind::GrantInactive { grant_id: g },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Live custody grant is inactive or revoked; native resume is not possible without an active grant.".to_string(),
+            diag,
+        ));
+    }
+    if assessment.generation_changed {
+        let expected_generation = assessment.expected_task_generation.unwrap_or(0);
+        let observed_generation = assessment.observed_task_generation.unwrap_or(0);
+        let diag = format!(
+            "Live Decapod task '{task_id}' generation changed from {expected_generation} to {observed_generation}; old reply rejected with no action"
+        );
+        return Some((
+            LiveDecisionFailureKind::TaskGenerationChanged {
+                expected_generation,
+                observed_generation,
+            },
+            false,
+            true,
+            NativeResumePossibility::RequiresFreshReanchor,
+            format!(
+                "Native resume against task generation {expected_generation} is not possible because live task '{task_id}' is now at generation {observed_generation}; fresh re-anchor against current live custody is required."
+            ),
+            diag,
+        ));
+    }
+    if assessment.generation_unverifiable {
+        let expected_generation = assessment.expected_task_generation.unwrap_or(0);
+        let diag = format!(
+            "Live Decapod todo readback for task '{task_id}' omitted task generation/revision; cannot verify expected generation {expected_generation}"
+        );
+        return Some((
+            LiveDecisionFailureKind::TaskGenerationUnverifiable {
+                expected_generation,
+            },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!(
+                "Live task generation could not be verified against expected generation {expected_generation}; native resume fails closed."
+            ),
+            diag,
+        ));
+    }
+    if assessment.head_drifted {
+        let observed_rev = if assessment.readback.subject_rev.trim().is_empty() {
+            None
+        } else {
+            Some(assessment.readback.subject_rev.trim().to_string())
+        };
+        let observed_label = observed_rev
+            .as_deref()
+            .unwrap_or("<unavailable>")
+            .to_string();
+        let diag = format!(
+            "Live Git HEAD drifted: expected '{expected_subject_rev}', observed '{observed_label}'; fail-closed rejection"
+        );
+        return Some((
+            LiveDecisionFailureKind::HeadDrifted {
+                expected_rev: expected_subject_rev.to_string(),
+                observed_rev,
+            },
+            false,
+            true,
+            NativeResumePossibility::RequiresFreshReanchor,
+            format!(
+                "Native resume against revision '{expected_subject_rev}' is not possible because live HEAD is '{observed_label}'; task '{task_id}' remains active and requires fresh re-anchoring."
+            ),
+            diag,
+        ));
+    }
+    if !assessment.readback.online_verified {
+        let reason = assessment
+            .readback
+            .diagnostic
+            .clone()
+            .unwrap_or_else(|| "Strict canonical Decapod readback failed closed".to_string());
+        return Some((
+            LiveDecisionFailureKind::OfflineOrUnverifiedReadback {
+                reason: reason.clone(),
+            },
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Canonical Decapod readback did not verify live custody; native resume is blocked."
+                .to_string(),
+            reason,
+        ));
+    }
+    None
+}
+
+fn validate_handoff_against_decision(
+    handoff: &HandoffEnvelopeV2,
+    decision: &DurableHumanDecision,
+    caller_expected_generation: Option<u64>,
+) -> Option<LiveDecisionFailureKind> {
+    if normalize_repo_slug(&handoff.repo_id) != normalize_repo_slug(&decision.subject.repo_id) {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "repo_id".to_string(),
+            handoff_value: handoff.repo_id.clone(),
+            decision_value: decision.subject.repo_id.clone(),
+        });
+    }
+    if !handoff
+        .commit_sha
+        .trim()
+        .eq_ignore_ascii_case(decision.subject.subject_rev.trim())
+    {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "commit_sha".to_string(),
+            handoff_value: handoff.commit_sha.clone(),
+            decision_value: decision.subject.subject_rev.clone(),
+        });
+    }
+    if !handoff.intent_anchor.trim().is_empty()
+        && handoff.intent_anchor.trim() != "intent:unknown"
+        && handoff.intent_anchor.trim() != decision.subject.intent_id.trim()
+    {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "intent_anchor".to_string(),
+            handoff_value: handoff.intent_anchor.clone(),
+            decision_value: decision.subject.intent_id.clone(),
+        });
+    }
+    if let Some(caller_gen) = caller_expected_generation
+        && caller_gen != handoff.lease_generation
+    {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "lease_generation".to_string(),
+            handoff_value: handoff.lease_generation.to_string(),
+            decision_value: caller_gen.to_string(),
+        });
+    }
+    None
+}
+
+fn native_resume_from_rejection(
+    rejection: &DecisionResumeRejection,
+    store: &DurableDecisionStore,
+    decision: &DurableHumanDecision,
+) -> (bool, bool, NativeResumePossibility, String) {
+    match rejection {
+        DecisionResumeRejection::Expired { expires_at, .. } => (
+            true,
+            true,
+            NativeResumePossibility::PossibleAfterFreshDecision,
+            format!(
+                "Old decision expired at {expires_at} and was rejected with no action; live Decapod task '{}' remains active at matching HEAD and generation, so native resume is still possible after issuing a fresh decision.",
+                decision.subject.task_id
+            ),
+        ),
+        DecisionResumeRejection::NoResponseRecorded { .. } => (
+            true,
+            true,
+            NativeResumePossibility::PossibleAfterFreshDecision,
+            format!(
+                "No human response has been recorded yet for '{}'; live Decapod custody is active at matching HEAD and generation, so native resume becomes admissible once an authorized response is recorded.",
+                decision.decision_id
+            ),
+        ),
+        DecisionResumeRejection::ForeignActor { actor, authority } => (
+            true,
+            true,
+            NativeResumePossibility::PossibleAfterFreshDecision,
+            format!(
+                "Actor '{actor}' is not authorized for '{authority}'; live custody remains intact and native resume is still possible with an authorized actor."
+            ),
+        ),
+        DecisionResumeRejection::SensitiveMaterialBlocked { field } => (
+            true,
+            true,
+            NativeResumePossibility::PossibleAfterFreshDecision,
+            format!(
+                "Response rejected because '{field}' contained sensitive material; live custody remains intact and native resume is still possible with a redacted reply."
+            ),
+        ),
+        DecisionResumeRejection::OutOfOrderOrSuperseded {
+            expected_revision,
+            actual_revision,
+        } => (
+            false,
+            true,
+            NativeResumePossibility::RequiresFreshReanchor,
+            format!(
+                "Reply targeted superseded decision revision {actual_revision} (live revision is {expected_revision}); re-read live decision state before resuming."
+            ),
+        ),
+        DecisionResumeRejection::ForeignRepo { .. }
+        | DecisionResumeRejection::ForeignTask { .. }
+        | DecisionResumeRejection::SubjectRevisionMismatch { .. } => (
+            false,
+            true,
+            NativeResumePossibility::RequiresFreshReanchor,
+            "Request subject did not match the live pinned decision subject; fresh re-anchor against canonical state is required.".to_string(),
+        ),
+        DecisionResumeRejection::DecisionNotActionable {
+            status: DurableHumanDecisionStatus::RespondedApproved,
+        } => {
+            let already_consumed = store
+                .responses_by_decision
+                .get(&decision.decision_id)
+                .is_some_and(|r| store.consumed_resumes.contains(&r.response_id));
+            if already_consumed {
+                (
+                    false,
+                    false,
+                    NativeResumePossibility::NotPossible,
+                    "Decision was already approved and consumed for resume; single-use resume slot cannot be replayed.".to_string(),
+                )
+            } else {
+                (
+                    true,
+                    true,
+                    NativeResumePossibility::AdmissibleWithLiveCustody,
+                    "Decision is already approved and live custody is active; resume can be admitted directly via `decisions resume`.".to_string(),
+                )
+            }
+        }
+        DecisionResumeRejection::DuplicateOrReplayedResponse { response_id } => (
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!(
+                "Response '{response_id}' was already consumed; duplicate/replayed execution is blocked."
+            ),
+        ),
+        DecisionResumeRejection::DeniedByHuman { actor, .. } => (
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!("Decision was explicitly denied by '{actor}'; native resume is blocked."),
+        ),
+        DecisionResumeRejection::RevokedGrant { grant_id } => (
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            format!("Grant '{grant_id}' is revoked or mismatched; native resume is blocked."),
+        ),
+        DecisionResumeRejection::DecisionNotFound { .. }
+        | DecisionResumeRejection::OfflineOrUnverifiedReadback { .. }
+        | DecisionResumeRejection::DecisionNotActionable { .. } => (
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Decision is not actionable for native resume under current canonical custody."
+                .to_string(),
+        ),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_live_action_report(
+    operation: &str,
+    admitted: bool,
+    action_taken: &str,
+    decision_id: String,
+    decision_revision: u32,
+    repo_id: String,
+    task_id: String,
+    expected_subject_rev: String,
+    expected_task_generation: Option<u64>,
+    handoff: Option<&HandoffEnvelopeV2>,
+    open_checks: Vec<String>,
+    open_assumptions: Vec<String>,
+    native_resume_possible: bool,
+    fresh_reanchor_possible: bool,
+    native_resume_status: NativeResumePossibility,
+    native_resume_reason: String,
+    failure_kind: Option<LiveDecisionFailureKind>,
+    rejection: Option<DecisionResumeRejection>,
+    readback: StrictTaskReadbackAssessment,
+    verdict: Option<ResumeAdmissibilityVerdict>,
+    continuation: Option<DecisionContinuation>,
+    diagnostic: String,
+    observed_at: String,
+) -> LiveDecisionActionReport {
+    let observed_head_rev = if readback.readback.subject_rev.trim().is_empty() {
+        None
+    } else {
+        Some(readback.readback.subject_rev.trim().to_string())
+    };
+    let observed_task_generation = readback.observed_task_generation;
+    let context_source = if handoff.is_some() {
+        "reconstructed_handoff_summary".to_string()
+    } else {
+        "durable_decision_store".to_string()
+    };
+    LiveDecisionActionReport {
+        schema_version: LIVE_DECISION_ACTION_SCHEMA_V1.to_string(),
+        operation: operation.to_string(),
+        admitted,
+        action_taken: action_taken.to_string(),
+        decision_id,
+        decision_revision,
+        repo_id,
+        task_id,
+        expected_subject_rev,
+        observed_head_rev,
+        expected_task_generation,
+        observed_task_generation,
+        context_source,
+        handoff_id: handoff.map(|h| h.handoff_id.clone()),
+        reconstructed_context_grants_authority: false,
+        reconstructed_context_transfers_lease: false,
+        grants_decapod_authority: false,
+        forges_verified_state: false,
+        open_checks_retained: true,
+        open_checks,
+        open_assumptions,
+        native_resume_possible,
+        fresh_reanchor_possible,
+        native_resume_status,
+        native_resume_reason,
+        failure_kind,
+        rejection,
+        readback,
+        verdict,
+        continuation,
+        diagnostic,
+        observed_at,
+    }
+}
+
+/// Live CLI/TUI decision-response path:
+/// - Validates any reconstructed `#67` handoff summary without treating it as custody or authority.
+/// - Fails closed without creating files when `decisions_path` is absent.
+/// - Serializes read-modify-write strictly through `DurableDecisionStore::update_locked`.
+/// - Runs `readback_decapod_task_binding_strict` + live task-generation verification inside the lock.
+/// - Rejects expired decisions, changed task generations, drifted HEAD, terminal tasks, inactive
+///   grants, and foreign/replayed replies with **NO action**, retains all `open_checks`, and
+///   explicitly reports whether native resume remains possible.
+pub fn respond_to_durable_decision_live(
+    req: LiveDecisionRespondRequest<'_>,
+) -> LiveDecisionActionReport {
+    let operation = if req.admit_resume {
+        "respond_and_resume"
+    } else {
+        "respond"
+    };
+    let now = req.now.trim().to_string();
+    let base_expected_gen = req
+        .expected_task_generation
+        .or_else(|| req.handoff_summary.map(|h| h.lease_generation));
+    let (initial_checks, initial_assumptions) =
+        collect_retained_open_checks(req.handoff_summary, None, req.open_checks);
+
+    if !timestamp_is_plausible(&now) {
+        let diag = format!("Invalid RFC3339 timestamp '{now}'");
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            req.decision_revision.unwrap_or(0),
+            req.repo_id.unwrap_or_default().to_string(),
+            req.task_id.unwrap_or_default().to_string(),
+            req.subject_rev.unwrap_or_default().to_string(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Cannot evaluate decision expiry without a valid RFC3339 timestamp.".to_string(),
+            Some(LiveDecisionFailureKind::StoreError {
+                detail: diag.clone(),
+            }),
+            None,
+            empty_readback_assessment(
+                req.repo_id.unwrap_or_default(),
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    if let Some(handoff) = req.handoff_summary
+        && let Err(err) = handoff.validate()
+    {
+        let diag = format!("Reconstructed handoff summary failed validation: {err}");
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            req.decision_revision.unwrap_or(0),
+            handoff.repo_id.clone(),
+            req.task_id.unwrap_or_default().to_string(),
+            handoff.commit_sha.clone(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Reconstructed handoff summary is invalid and cannot anchor a live reply.".to_string(),
+            Some(LiveDecisionFailureKind::InvalidHandoffSummary {
+                reason: err.to_string(),
+            }),
+            None,
+            empty_readback_assessment(
+                &handoff.repo_id,
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    if !req.decisions_path.is_file() {
+        let path_str = req.decisions_path.display().to_string();
+        let diag = format!(
+            "Durable decisions store '{}' does not exist; failing closed without creating store or lock",
+            path_str
+        );
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            req.decision_revision.unwrap_or(0),
+            req.repo_id.unwrap_or_default().to_string(),
+            req.task_id.unwrap_or_default().to_string(),
+            req.subject_rev.unwrap_or_default().to_string(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Durable decision store is absent; native resume cannot proceed.".to_string(),
+            Some(LiveDecisionFailureKind::DecisionStoreMissing { path: path_str }),
+            None,
+            empty_readback_assessment(
+                req.repo_id.unwrap_or_default(),
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    let decision_id = req.decision_id.trim().to_string();
+    let update_res = DurableDecisionStore::update_locked(req.decisions_path, |store| {
+        let Some(decision) = store.decisions.get(&decision_id).cloned() else {
+            let diag = format!(
+                "Decision '{decision_id}' not found in durable store '{}'",
+                req.decisions_path.display()
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision_id.clone(),
+                req.decision_revision.unwrap_or(0),
+                req.repo_id.unwrap_or_default().to_string(),
+                req.task_id.unwrap_or_default().to_string(),
+                req.subject_rev.unwrap_or_default().to_string(),
+                base_expected_gen,
+                req.handoff_summary,
+                initial_checks.clone(),
+                initial_assumptions.clone(),
+                false,
+                false,
+                NativeResumePossibility::NotPossible,
+                format!("Decision '{decision_id}' does not exist; native resume is not possible."),
+                Some(LiveDecisionFailureKind::DecisionNotFound {
+                    decision_id: decision_id.clone(),
+                }),
+                Some(DecisionResumeRejection::DecisionNotFound {
+                    decision_id: decision_id.clone(),
+                }),
+                empty_readback_assessment(
+                    req.repo_id.unwrap_or_default(),
+                    req.task_id.unwrap_or_default(),
+                    &decision_id,
+                    base_expected_gen,
+                    diag.clone(),
+                ),
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        };
+
+        let (open_checks, open_assumptions) =
+            collect_retained_open_checks(req.handoff_summary, Some(&decision), req.open_checks);
+
+        let caller_grant = req.grant_id.map(str::trim).filter(|s| !s.is_empty());
+        let effective_grant = caller_grant.or(decision.required_grant_id.as_deref());
+        let grant_mismatch = decision
+            .required_grant_id
+            .as_deref()
+            .zip(caller_grant)
+            .is_some_and(|(req_g, got_g)| req_g != got_g);
+        let grant_revoked = effective_grant.is_some_and(|g| store.revoked_grants.contains(g));
+        let effective_grant_active = req.grant_active && !grant_revoked && !grant_mismatch;
+
+        let assessment = assess_strict_decapod_task_readback(
+            req.repo_root,
+            &decision.subject.repo_id,
+            &decision.subject.task_id,
+            &decision.subject.subject_rev,
+            &decision.decision_id,
+            effective_grant,
+            effective_grant_active,
+            base_expected_gen,
+            req.decapod_bin,
+        );
+
+        // 1. Live canonical custody & generation readback MUST pass first.
+        if let Some((failure_kind, native_ok, reanchor_ok, resume_status, resume_reason, diag)) =
+            classify_strict_readback_failure(
+                &assessment,
+                &decision.subject.task_id,
+                &decision.subject.subject_rev,
+                effective_grant,
+            )
+        {
+            let rejection = match &failure_kind {
+                LiveDecisionFailureKind::GrantInactive { grant_id } => {
+                    Some(DecisionResumeRejection::RevokedGrant {
+                        grant_id: grant_id
+                            .clone()
+                            .unwrap_or_else(|| "inactive_grant".to_string()),
+                    })
+                }
+                LiveDecisionFailureKind::HeadDrifted {
+                    expected_rev,
+                    observed_rev,
+                } => Some(DecisionResumeRejection::SubjectRevisionMismatch {
+                    expected_rev: expected_rev.clone(),
+                    actual_rev: observed_rev.clone().unwrap_or_default(),
+                }),
+                _ => Some(DecisionResumeRejection::OfflineOrUnverifiedReadback {
+                    reason: diag.clone(),
+                }),
+            };
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(failure_kind),
+                rejection,
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 2. Reconstructed handoff provenance check against the live pinned decision subject.
+        if let Some(handoff) = req.handoff_summary
+            && let Some(mismatch) =
+                validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
+        {
+            let diag = format!(
+                "Reconstructed handoff summary '{}' provenance does not match live decision '{}'",
+                handoff.handoff_id, decision.decision_id
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                false,
+                true,
+                NativeResumePossibility::RequiresFreshReanchor,
+                "Reconstructed summary provenance diverged from live decision subject; native resume from this summary is blocked until freshly re-anchored.".to_string(),
+                Some(mismatch),
+                None,
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 3. Decision expiry check BEFORE mutating store: reject old reply with NO action,
+        //    retain open checks, and explicitly report that live custody still permits a fresh decision.
+        if decision.is_expired_at(&now) {
+            let rejection = DecisionResumeRejection::Expired {
+                decision_id: decision.decision_id.clone(),
+                expires_at: decision.expires_at.clone(),
+                now: now.clone(),
+            };
+            let (native_ok, reanchor_ok, resume_status, resume_reason) =
+                native_resume_from_rejection(&rejection, store, &decision);
+            let diag = format!(
+                "Decision '{}' expired at {} (observed_at={}); old reply rejected with no action",
+                decision.decision_id, decision.expires_at, now
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(LiveDecisionFailureKind::DecisionExpired {
+                    decision_id: decision.decision_id.clone(),
+                    expires_at: decision.expires_at.clone(),
+                    now: now.clone(),
+                }),
+                Some(rejection),
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 4. Submit authorized response inside the exclusive lock.
+        let response_id = req
+            .response_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+                format!(
+                    "resp_{}_r{}_{}_{}",
+                    decision.decision_id,
+                    decision.decision_revision,
+                    std::process::id(),
+                    seq
+                )
+            });
+        let resp_repo_id = req
+            .repo_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.repo_id)
+            .to_string();
+        let resp_task_id = req
+            .task_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.task_id)
+            .to_string();
+        let resp_subject_rev = req
+            .subject_rev
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.subject_rev)
+            .to_string();
+        let resp_revision = req.decision_revision.unwrap_or(decision.decision_revision);
+
+        let is_deny = matches!(req.kind, HumanDecisionResponseKind::Deny);
+        let response = HumanDecisionResponse {
+            response_id,
+            decision_id: decision.decision_id.clone(),
+            decision_revision: resp_revision,
+            repo_id: resp_repo_id.clone(),
+            task_id: resp_task_id.clone(),
+            subject_rev: resp_subject_rev.clone(),
+            actor: req.actor.trim().to_string(),
+            grant_id: effective_grant.map(str::to_owned),
+            kind: req.kind.clone(),
+            rationale: req.rationale.trim().to_string(),
+            responded_at: now.clone(),
+            canonical_readback_verified: assessment.strict_verified,
+            canonical_receipt_ref: assessment.readback.receipt_ref.clone(),
+        };
+
+        if let Err(rejection) = store.submit_response(response, &now) {
+            let (native_ok, reanchor_ok, resume_status, resume_reason) =
+                native_resume_from_rejection(&rejection, store, &decision);
+            let diag = format!("Decision response rejected fail-closed: {rejection:?}");
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(LiveDecisionFailureKind::DecisionRejected {
+                    rejection: rejection.clone(),
+                }),
+                Some(rejection),
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        let updated_decision = store
+            .decisions
+            .get(&decision.decision_id)
+            .cloned()
+            .unwrap_or(decision);
+
+        if req.admit_resume {
+            let resume_req = ResumeVerificationRequest {
+                agent_repo_id: &resp_repo_id,
+                agent_task_id: &resp_task_id,
+                decision_id: &updated_decision.decision_id,
+                agent_subject_rev: &resp_subject_rev,
+                readback: &assessment.readback,
+                now: &now,
+            };
+            let verdict = store.admit_and_consume_resume(&resume_req);
+            if verdict.admissible {
+                let continuation = verdict.continuation.clone();
+                let diag = format!(
+                    "Recorded response and admitted single-use resume for '{}' on task '{}' (grants_decapod_authority=false; open checks retained)",
+                    updated_decision.decision_id, updated_decision.subject.task_id
+                );
+                return build_live_action_report(
+                    operation,
+                    true,
+                    "decision_recorded_and_resume_admitted",
+                    updated_decision.decision_id.clone(),
+                    updated_decision.decision_revision,
+                    updated_decision.subject.repo_id.clone(),
+                    updated_decision.subject.task_id.clone(),
+                    updated_decision.subject.subject_rev.clone(),
+                    base_expected_gen,
+                    req.handoff_summary,
+                    open_checks,
+                    open_assumptions,
+                    true,
+                    true,
+                    NativeResumePossibility::AdmissibleWithLiveCustody,
+                    "Response persisted under exclusive lock and single-use resume admitted against verified live custody; Decapod proof gates still govern completion.".to_string(),
+                    None,
+                    None,
+                    assessment,
+                    Some(verdict),
+                    continuation,
+                    diag,
+                    now.clone(),
+                );
+            }
+            let rejection = verdict.rejection.clone().unwrap_or(
+                DecisionResumeRejection::DecisionNotActionable {
+                    status: updated_decision.status,
+                },
+            );
+            let (native_ok, reanchor_ok, resume_status, resume_reason) =
+                native_resume_from_rejection(&rejection, store, &updated_decision);
+            let action_taken = if is_deny {
+                "decision_denied_recorded"
+            } else {
+                "decision_recorded"
+            };
+            let diag = format!(
+                "Response persisted ({action_taken}) but resume admission rejected fail-closed: {rejection:?}"
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                action_taken,
+                updated_decision.decision_id.clone(),
+                updated_decision.decision_revision,
+                updated_decision.subject.repo_id.clone(),
+                updated_decision.subject.task_id.clone(),
+                updated_decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(LiveDecisionFailureKind::DecisionRejected {
+                    rejection: rejection.clone(),
+                }),
+                Some(rejection),
+                assessment,
+                Some(verdict),
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        if is_deny {
+            let diag = format!(
+                "Recorded authorized human denial for '{}' under exclusive lock; resume blocked",
+                updated_decision.decision_id
+            );
+            return build_live_action_report(
+                operation,
+                true,
+                "decision_denied_recorded",
+                updated_decision.decision_id.clone(),
+                updated_decision.decision_revision,
+                updated_decision.subject.repo_id.clone(),
+                updated_decision.subject.task_id.clone(),
+                updated_decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                false,
+                false,
+                NativeResumePossibility::NotPossible,
+                "Decision was denied by an authorized human actor; native resume is blocked."
+                    .to_string(),
+                None,
+                None,
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        let diag = format!(
+            "Recorded authorized human response for '{}' under exclusive lock (grants_decapod_authority=false; open checks retained)",
+            updated_decision.decision_id
+        );
+        build_live_action_report(
+            operation,
+            true,
+            "decision_recorded",
+            updated_decision.decision_id.clone(),
+            updated_decision.decision_revision,
+            updated_decision.subject.repo_id.clone(),
+            updated_decision.subject.task_id.clone(),
+            updated_decision.subject.subject_rev.clone(),
+            base_expected_gen,
+            req.handoff_summary,
+            open_checks,
+            open_assumptions,
+            true,
+            true,
+            NativeResumePossibility::AdmissibleWithLiveCustody,
+            "Authorized response persisted under exclusive lock against verified live custody; native resume is admissible via `decisions resume` (without granting Decapod authority).".to_string(),
+            None,
+            None,
+            assessment,
+            None,
+            Some(updated_decision.continuation),
+            diag,
+            now.clone(),
+        )
+    });
+
+    match update_res {
+        Ok(report) => report,
+        Err(err) => {
+            let diag = format!("Durable decision store locked update failed: {err}");
+            build_live_action_report(
+                operation,
+                false,
+                "none",
+                req.decision_id.trim().to_string(),
+                req.decision_revision.unwrap_or(0),
+                req.repo_id.unwrap_or_default().to_string(),
+                req.task_id.unwrap_or_default().to_string(),
+                req.subject_rev.unwrap_or_default().to_string(),
+                base_expected_gen,
+                req.handoff_summary,
+                initial_checks,
+                initial_assumptions,
+                false,
+                false,
+                NativeResumePossibility::NotPossible,
+                "Locked decision store transaction failed; native resume is blocked.".to_string(),
+                Some(LiveDecisionFailureKind::StoreError {
+                    detail: err.to_string(),
+                }),
+                None,
+                empty_readback_assessment(
+                    req.repo_id.unwrap_or_default(),
+                    req.task_id.unwrap_or_default(),
+                    req.decision_id,
+                    base_expected_gen,
+                    diag.clone(),
+                ),
+                None,
+                None,
+                diag,
+                now,
+            )
+        }
+    }
+}
+
+/// Live CLI/TUI single-use resume admission path:
+/// - Serializes read-modify-write strictly through `DurableDecisionStore::update_locked`.
+/// - Executes `readback_decapod_task_binding_strict` + live task-generation check inside the lock.
+/// - Consumes single-use resume fencing atomically so a concurrent second consumer fails closed
+///   with `DuplicateOrReplayedResponse`.
+/// - NEVER grants Decapod authority or forges a `VERIFIED` state.
+pub fn admit_durable_decision_resume_live(
+    req: LiveDecisionResumeRequest<'_>,
+) -> LiveDecisionActionReport {
+    evaluate_resume_impl(req, true)
+}
+
+/// Strictly read-only resume admissibility check:
+/// - Uses ONLY `DurableDecisionStore::load_from_path` (NEVER acquires or creates `.lock`,
+///   NEVER mutates or rewrites `decisions_path`).
+/// - Executes `readback_decapod_task_binding_strict` + live task-generation check.
+pub fn check_durable_decision_resume_readonly(
+    req: LiveDecisionResumeRequest<'_>,
+) -> LiveDecisionActionReport {
+    evaluate_resume_impl(req, false)
+}
+
+fn evaluate_resume_impl(
+    req: LiveDecisionResumeRequest<'_>,
+    consume_under_lock: bool,
+) -> LiveDecisionActionReport {
+    let operation = if consume_under_lock {
+        "resume"
+    } else {
+        "resume_check"
+    };
+    let now = req.now.trim().to_string();
+    let base_expected_gen = req
+        .expected_task_generation
+        .or_else(|| req.handoff_summary.map(|h| h.lease_generation));
+    let (initial_checks, initial_assumptions) =
+        collect_retained_open_checks(req.handoff_summary, None, req.open_checks);
+
+    if !timestamp_is_plausible(&now) {
+        let diag = format!("Invalid RFC3339 timestamp '{now}'");
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            0,
+            req.repo_id.unwrap_or_default().to_string(),
+            req.task_id.unwrap_or_default().to_string(),
+            req.subject_rev.unwrap_or_default().to_string(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Cannot evaluate resume admissibility without a valid RFC3339 timestamp.".to_string(),
+            Some(LiveDecisionFailureKind::StoreError {
+                detail: diag.clone(),
+            }),
+            None,
+            empty_readback_assessment(
+                req.repo_id.unwrap_or_default(),
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    if let Some(handoff) = req.handoff_summary
+        && let Err(err) = handoff.validate()
+    {
+        let diag = format!("Reconstructed handoff summary failed validation: {err}");
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            0,
+            handoff.repo_id.clone(),
+            req.task_id.unwrap_or_default().to_string(),
+            handoff.commit_sha.clone(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Reconstructed handoff summary is invalid; native resume blocked.".to_string(),
+            Some(LiveDecisionFailureKind::InvalidHandoffSummary {
+                reason: err.to_string(),
+            }),
+            None,
+            empty_readback_assessment(
+                &handoff.repo_id,
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    if !req.decisions_path.is_file() {
+        let path_str = req.decisions_path.display().to_string();
+        let diag = format!(
+            "Durable decisions store '{}' does not exist; failing closed without creating store or lock",
+            path_str
+        );
+        return build_live_action_report(
+            operation,
+            false,
+            "none",
+            req.decision_id.trim().to_string(),
+            0,
+            req.repo_id.unwrap_or_default().to_string(),
+            req.task_id.unwrap_or_default().to_string(),
+            req.subject_rev.unwrap_or_default().to_string(),
+            base_expected_gen,
+            req.handoff_summary,
+            initial_checks,
+            initial_assumptions,
+            false,
+            false,
+            NativeResumePossibility::NotPossible,
+            "Durable decision store is absent; native resume cannot proceed.".to_string(),
+            Some(LiveDecisionFailureKind::DecisionStoreMissing { path: path_str }),
+            None,
+            empty_readback_assessment(
+                req.repo_id.unwrap_or_default(),
+                req.task_id.unwrap_or_default(),
+                req.decision_id,
+                base_expected_gen,
+                diag.clone(),
+            ),
+            None,
+            None,
+            diag,
+            now,
+        );
+    }
+
+    let decision_id = req.decision_id.trim().to_string();
+    let evaluate_store = |store: &mut DurableDecisionStore, mutate: bool| {
+        let Some(decision) = store.decisions.get(&decision_id).cloned() else {
+            let diag = format!(
+                "Decision '{decision_id}' not found in durable store '{}'",
+                req.decisions_path.display()
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision_id.clone(),
+                0,
+                req.repo_id.unwrap_or_default().to_string(),
+                req.task_id.unwrap_or_default().to_string(),
+                req.subject_rev.unwrap_or_default().to_string(),
+                base_expected_gen,
+                req.handoff_summary,
+                initial_checks.clone(),
+                initial_assumptions.clone(),
+                false,
+                false,
+                NativeResumePossibility::NotPossible,
+                format!("Decision '{decision_id}' does not exist; native resume is not possible."),
+                Some(LiveDecisionFailureKind::DecisionNotFound {
+                    decision_id: decision_id.clone(),
+                }),
+                Some(DecisionResumeRejection::DecisionNotFound {
+                    decision_id: decision_id.clone(),
+                }),
+                empty_readback_assessment(
+                    req.repo_id.unwrap_or_default(),
+                    req.task_id.unwrap_or_default(),
+                    &decision_id,
+                    base_expected_gen,
+                    diag.clone(),
+                ),
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        };
+
+        let (open_checks, open_assumptions) =
+            collect_retained_open_checks(req.handoff_summary, Some(&decision), req.open_checks);
+
+        let caller_grant = req.grant_id.map(str::trim).filter(|s| !s.is_empty());
+        let effective_grant = caller_grant.or(decision.required_grant_id.as_deref());
+        let grant_mismatch = decision
+            .required_grant_id
+            .as_deref()
+            .zip(caller_grant)
+            .is_some_and(|(req_g, got_g)| req_g != got_g);
+        let grant_revoked = effective_grant.is_some_and(|g| store.revoked_grants.contains(g));
+        let effective_grant_active = req.grant_active && !grant_revoked && !grant_mismatch;
+
+        let assessment = assess_strict_decapod_task_readback(
+            req.repo_root,
+            &decision.subject.repo_id,
+            &decision.subject.task_id,
+            &decision.subject.subject_rev,
+            &decision.decision_id,
+            effective_grant,
+            effective_grant_active,
+            base_expected_gen,
+            req.decapod_bin,
+        );
+
+        // 1. Live canonical custody & generation readback MUST pass first.
+        if let Some((failure_kind, native_ok, reanchor_ok, resume_status, resume_reason, diag)) =
+            classify_strict_readback_failure(
+                &assessment,
+                &decision.subject.task_id,
+                &decision.subject.subject_rev,
+                effective_grant,
+            )
+        {
+            let rejection = match &failure_kind {
+                LiveDecisionFailureKind::GrantInactive { grant_id } => {
+                    Some(DecisionResumeRejection::RevokedGrant {
+                        grant_id: grant_id
+                            .clone()
+                            .unwrap_or_else(|| "inactive_grant".to_string()),
+                    })
+                }
+                LiveDecisionFailureKind::HeadDrifted {
+                    expected_rev,
+                    observed_rev,
+                } => Some(DecisionResumeRejection::SubjectRevisionMismatch {
+                    expected_rev: expected_rev.clone(),
+                    actual_rev: observed_rev.clone().unwrap_or_default(),
+                }),
+                _ => Some(DecisionResumeRejection::OfflineOrUnverifiedReadback {
+                    reason: diag.clone(),
+                }),
+            };
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(failure_kind),
+                rejection,
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 2. Reconstructed handoff provenance check against live decision subject.
+        if let Some(handoff) = req.handoff_summary
+            && let Some(mismatch) =
+                validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
+        {
+            let diag = format!(
+                "Reconstructed handoff summary '{}' provenance does not match live decision '{}'",
+                handoff.handoff_id, decision.decision_id
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                false,
+                true,
+                NativeResumePossibility::RequiresFreshReanchor,
+                "Reconstructed summary provenance diverged from live decision subject; fresh re-anchor is required.".to_string(),
+                Some(mismatch),
+                None,
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 3. Decision expiry check: reject with no action, retain open checks, report live custody.
+        if decision.is_expired_at(&now) {
+            let rejection = DecisionResumeRejection::Expired {
+                decision_id: decision.decision_id.clone(),
+                expires_at: decision.expires_at.clone(),
+                now: now.clone(),
+            };
+            let (native_ok, reanchor_ok, resume_status, resume_reason) =
+                native_resume_from_rejection(&rejection, store, &decision);
+            let diag = format!(
+                "Decision '{}' expired at {} (observed_at={}); resume rejected with no action",
+                decision.decision_id, decision.expires_at, now
+            );
+            return build_live_action_report(
+                operation,
+                false,
+                "none",
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                native_ok,
+                reanchor_ok,
+                resume_status,
+                resume_reason,
+                Some(LiveDecisionFailureKind::DecisionExpired {
+                    decision_id: decision.decision_id.clone(),
+                    expires_at: decision.expires_at.clone(),
+                    now: now.clone(),
+                }),
+                Some(rejection),
+                assessment,
+                None,
+                None,
+                diag,
+                now.clone(),
+            );
+        }
+
+        // 4. Verify & optionally consume single-use resume gate.
+        let agent_repo_id = req
+            .repo_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.repo_id);
+        let agent_task_id = req
+            .task_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.task_id);
+        let agent_subject_rev = req
+            .subject_rev
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&decision.subject.subject_rev);
+
+        let resume_req = ResumeVerificationRequest {
+            agent_repo_id,
+            agent_task_id,
+            decision_id: &decision.decision_id,
+            agent_subject_rev,
+            readback: &assessment.readback,
+            now: &now,
+        };
+        let verdict = if mutate {
+            store.admit_and_consume_resume(&resume_req)
+        } else {
+            store.verify_resume_admissibility(&resume_req)
+        };
+
+        if verdict.admissible {
+            let action_taken = if mutate {
+                "resume_admitted"
+            } else {
+                "check_only_no_mutation"
+            };
+            let continuation = verdict.continuation.clone();
+            let diag = if mutate {
+                format!(
+                    "Single-use resume admitted and consumed under exclusive lock for '{}' on task '{}' (grants_decapod_authority=false; open checks retained)",
+                    decision.decision_id, decision.subject.task_id
+                )
+            } else {
+                format!(
+                    "Read-only resume check passed for '{}' on task '{}' (no store mutation; grants_decapod_authority=false)",
+                    decision.decision_id, decision.subject.task_id
+                )
+            };
+            return build_live_action_report(
+                operation,
+                true,
+                action_taken,
+                decision.decision_id.clone(),
+                decision.decision_revision,
+                decision.subject.repo_id.clone(),
+                decision.subject.task_id.clone(),
+                decision.subject.subject_rev.clone(),
+                base_expected_gen,
+                req.handoff_summary,
+                open_checks,
+                open_assumptions,
+                true,
+                true,
+                NativeResumePossibility::AdmissibleWithLiveCustody,
+                if mutate {
+                    "Live custody verified and single-use resume consumed atomically; Decapod proof gates still govern completion.".to_string()
+                } else {
+                    "Live custody verified; native resume is admissible (read-only check took no mutation).".to_string()
+                },
+                None,
+                None,
+                assessment,
+                Some(verdict),
+                continuation,
+                diag,
+                now.clone(),
+            );
+        }
+
+        let rejection =
+            verdict
+                .rejection
+                .clone()
+                .unwrap_or(DecisionResumeRejection::DecisionNotActionable {
+                    status: decision.status,
+                });
+        let (native_ok, reanchor_ok, resume_status, resume_reason) =
+            native_resume_from_rejection(&rejection, store, &decision);
+        let diag = format!("Resume admission rejected fail-closed: {rejection:?}");
+        build_live_action_report(
+            operation,
+            false,
+            "none",
+            decision.decision_id.clone(),
+            decision.decision_revision,
+            decision.subject.repo_id.clone(),
+            decision.subject.task_id.clone(),
+            decision.subject.subject_rev.clone(),
+            base_expected_gen,
+            req.handoff_summary,
+            open_checks,
+            open_assumptions,
+            native_ok,
+            reanchor_ok,
+            resume_status,
+            resume_reason,
+            Some(LiveDecisionFailureKind::DecisionRejected {
+                rejection: rejection.clone(),
+            }),
+            Some(rejection),
+            assessment,
+            Some(verdict),
+            None,
+            diag,
+            now.clone(),
+        )
+    };
+
+    let result = if consume_under_lock {
+        DurableDecisionStore::update_locked(req.decisions_path, |store| evaluate_store(store, true))
+    } else {
+        DurableDecisionStore::load_from_path(req.decisions_path)
+            .map(|mut store| evaluate_store(&mut store, false))
+    };
+
+    match result {
+        Ok(report) => report,
+        Err(err) => {
+            let diag = format!("Durable decision store read/update failed: {err}");
+            build_live_action_report(
+                operation,
+                false,
+                "none",
+                req.decision_id.trim().to_string(),
+                0,
+                req.repo_id.unwrap_or_default().to_string(),
+                req.task_id.unwrap_or_default().to_string(),
+                req.subject_rev.unwrap_or_default().to_string(),
+                base_expected_gen,
+                req.handoff_summary,
+                initial_checks,
+                initial_assumptions,
+                false,
+                false,
+                NativeResumePossibility::NotPossible,
+                "Decision store could not be read/updated; native resume is blocked.".to_string(),
+                Some(LiveDecisionFailureKind::StoreError {
+                    detail: err.to_string(),
+                }),
+                None,
+                empty_readback_assessment(
+                    req.repo_id.unwrap_or_default(),
+                    req.task_id.unwrap_or_default(),
+                    req.decision_id,
+                    base_expected_gen,
+                    diag.clone(),
+                ),
+                None,
+                None,
+                diag,
+                now,
+            )
+        }
+    }
+}
+
+/// Renders a calm, plain-text (zero ANSI escape) Atelier terminal report for a
+/// `LiveDecisionActionReport` suitable for CLI stdout/stderr or TUI inspection.
+pub fn render_live_decision_action_report(report: &LiveDecisionActionReport) -> String {
+    let verdict_badge = if report.admitted {
+        "[ADMITTED]"
+    } else {
+        "[REJECTED:FAIL_CLOSED]"
+    };
+    let head_display = report.observed_head_rev.as_deref().unwrap_or("unavailable");
+    let expected_gen = report
+        .expected_task_generation
+        .map(|g| g.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let observed_gen = report
+        .observed_task_generation
+        .map(|g| g.to_string())
+        .unwrap_or_else(|| "-".to_string());
+    let task_status = report
+        .readback
+        .observed_task_status
+        .as_deref()
+        .unwrap_or("unknown");
+
+    let mut lines = vec![
+        format!(
+            "Decision Action {} {} | op={} | action_taken={}",
+            verdict_badge,
+            report.native_resume_status.text_badge(),
+            sanitize_line(&report.operation),
+            sanitize_line(&report.action_taken),
+        ),
+        format!(
+            "  Subject: decision={} (r{}) · repo={} · task={} [status={}]",
+            sanitize_line(&report.decision_id),
+            report.decision_revision,
+            sanitize_line(&report.repo_id),
+            sanitize_line(&report.task_id),
+            sanitize_line(task_status),
+        ),
+        format!(
+            "  Custody Readback: expected_rev={} · observed_head={} · gen={}/{} · strict_verified={}",
+            sanitize_line(&report.expected_subject_rev),
+            sanitize_line(head_display),
+            expected_gen,
+            observed_gen,
+            report.readback.strict_verified,
+        ),
+        format!(
+            "  Context Source: {}{} [reconstructed_grants_authority={} · transfers_lease={}]",
+            sanitize_line(&report.context_source),
+            report
+                .handoff_id
+                .as_deref()
+                .map(|id| format!(" ({})", sanitize_line(id)))
+                .unwrap_or_default(),
+            report.reconstructed_context_grants_authority,
+            report.reconstructed_context_transfers_lease,
+        ),
+        format!(
+            "  Native Resume: possible={} · fresh_reanchor_possible={} · status={} — {}",
+            report.native_resume_possible,
+            report.fresh_reanchor_possible,
+            report.native_resume_status.as_str(),
+            sanitize_digest_text(&report.native_resume_reason),
+        ),
+        format!("  Diagnostic: {}", sanitize_digest_text(&report.diagnostic)),
+    ];
+
+    if let Some(ref cont) = report.continuation {
+        lines.push(format!(
+            "  Continuation: {} — {}",
+            sanitize_line(&cont.admissible_action),
+            sanitize_digest_text(&cont.next_step_summary),
+        ));
+    }
+
+    lines.push(format!(
+        "  Open Checks Retained ({}, retained={}):",
+        report.open_checks.len(),
+        report.open_checks_retained
+    ));
+    if report.open_checks.is_empty() {
+        lines.push("    (none)".to_string());
+    } else {
+        for check in &report.open_checks {
+            lines.push(format!("    - {}", sanitize_digest_text(check)));
+        }
+    }
+
+    if !report.open_assumptions.is_empty() {
+        lines.push(format!(
+            "  Open Assumptions ({}):",
+            report.open_assumptions.len()
+        ));
+        for assump in &report.open_assumptions {
+            lines.push(format!("    - {}", sanitize_digest_text(assump)));
+        }
+    }
+
+    lines.push(format!(
+        "  Authority Boundary: [AUTH:NONE] grants_decapod_authority={} · forges_verified_state={} · observed_at={}",
+        report.grants_decapod_authority,
+        report.forges_verified_state,
+        sanitize_line(&report.observed_at),
+    ));
+
+    lines.join("\n")
 }
 
 // ============================================================================

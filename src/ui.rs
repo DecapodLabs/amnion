@@ -2754,6 +2754,100 @@ fn build_inbox_tab(app: &App, palette: &Palette) -> Vec<Line<'static>> {
         }
     }
 
+    if !app.outstanding_decisions.is_empty() || app.last_decision_action.is_some() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("Durable Human Decisions ", palette.heading()),
+            Span::styled(
+                format!("({}) ", app.outstanding_decisions.len()),
+                palette.secondary(),
+            ),
+            Span::styled("[AUTH:NONE]", palette.muted()),
+        ]));
+        lines.push(Line::from(Span::styled(
+            "Keys [MODE:GOV]: 'D' respond/resume via update_locked + strict Decapod/Git readback",
+            palette.muted(),
+        )));
+        if app.outstanding_decisions.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  (no outstanding durable decisions)",
+                palette.muted(),
+            )));
+        } else {
+            for (idx, dec) in app.outstanding_decisions.iter().enumerate() {
+                let marker = if idx == app.selected_durable_decision {
+                    "▎"
+                } else {
+                    " "
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{marker} [DEC:HUMAN] "), palette.attention()),
+                    Span::styled(
+                        format!(
+                            "{} (r{}) repo={} task={} rev={} exp={}",
+                            sanitize(&dec.decision_id),
+                            dec.decision_revision,
+                            sanitize(&dec.subject.repo_id),
+                            sanitize(&dec.subject.task_id),
+                            sanitize(&dec.subject.subject_rev.chars().take(12).collect::<String>()),
+                            sanitize(&dec.expires_at),
+                        ),
+                        palette.primary(),
+                    ),
+                ]));
+                lines.push(Line::from(Span::styled(
+                    format!("    Question: {}", sanitize(&dec.question)),
+                    palette.secondary(),
+                )));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "    Consequence: {} | Next: {}",
+                        sanitize(&dec.consequence),
+                        sanitize(&dec.continuation.admissible_action),
+                    ),
+                    palette.muted(),
+                )));
+            }
+        }
+        if let Some(ref report) = app.last_decision_action {
+            let status_style = if report.admitted {
+                palette.calm()
+            } else {
+                palette.danger()
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  Last Decision Action: ", palette.label()),
+                Span::styled(
+                    format!(
+                        "{} {} action={}",
+                        if report.admitted {
+                            "[ADMITTED]"
+                        } else {
+                            "[REJECTED]"
+                        },
+                        report.native_resume_status.text_badge(),
+                        sanitize(&report.action_taken),
+                    ),
+                    status_style,
+                ),
+            ]));
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "    Native resume: possible={} · open_checks_retained={} ({}) · grants_decapod_authority={}",
+                    report.native_resume_possible,
+                    report.open_checks_retained,
+                    report.open_checks.len(),
+                    report.grants_decapod_authority,
+                ),
+                palette.secondary(),
+            )));
+            lines.push(Line::from(Span::styled(
+                format!("    Diagnostic: {}", sanitize(&report.diagnostic)),
+                palette.muted(),
+            )));
+        }
+    }
+
     lines
 }
 
@@ -3993,6 +4087,37 @@ fn draw_modal(frame: &mut Frame<'_>, app: &App, palette: &Palette, area: Rect) {
                 Line::from("Enter: confirm resume   Esc: cancel"),
             ],
         ),
+        InputMode::RespondDurableDecision {
+            decision_id,
+            task_id,
+            subject_rev,
+            action_index,
+            rationale,
+        } => {
+            let choice = match action_index {
+                0 => "APPROVE + ADMIT RESUME",
+                1 => "APPROVE ONLY",
+                2 => "ADMIT RESUME ONLY",
+                _ => "DENY",
+            };
+            (
+                " Durable Human Decision [MODE:GOV · update_locked + strict readback] ",
+                vec![
+                    Line::from(format!(
+                        "Decision: {}   Task: {}   Rev: {}",
+                        sanitize(decision_id),
+                        sanitize(task_id),
+                        sanitize(&subject_rev.chars().take(12).collect::<String>()),
+                    )),
+                    Line::from(format!("Action: [{choice}]   (Left/Right/Tab to switch)")),
+                    Line::from(format!("Rationale: {}_", sanitize(rationale))),
+                    Line::from(
+                        "Boundary: readback_decapod_task_binding_strict · grants_decapod_authority=false · forges_verified_state=false",
+                    ),
+                    Line::from("Enter: execute locked update   Esc: cancel"),
+                ],
+            )
+        }
         InputMode::Normal => return,
     };
 

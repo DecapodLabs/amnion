@@ -12,7 +12,8 @@ use amnion::events::{
     RevisionAnchor, SelectionContext, SelectionEntityKind, SourceFreshness, now_iso8601,
 };
 use amnion::fleet::{
-    FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, demo_fleet_portfolio,
+    FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, HandoffEnvelopeV2,
+    demo_fleet_portfolio,
 };
 use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
 use amnion::projection::{AttentionInbox, InquisitionProjection, IntentProjection, Reducer};
@@ -23,8 +24,11 @@ use amnion::ticket_intake::{
     adapter_for_provider,
 };
 use amnion::unattended_intake::{
-    DURABLE_HUMAN_DECISION_SCHEMA_V1, DurableDecisionStore, ReturnToWorkDigest,
-    demo_durable_decision_store, pinned_cursor_from_projections, render_terminal_digest,
+    DURABLE_HUMAN_DECISION_SCHEMA_V1, DurableDecisionStore, HumanDecisionResponseKind,
+    LiveDecisionRespondRequest, LiveDecisionResumeRequest, ReturnToWorkDigest,
+    admit_durable_decision_resume_live, check_durable_decision_resume_readonly,
+    demo_durable_decision_store, pinned_cursor_from_projections,
+    render_live_decision_action_report, render_terminal_digest, respond_to_durable_decision_live,
 };
 use amnion::warroom::{
     GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, demo_group_scorecard,
@@ -122,6 +126,10 @@ struct Cli {
     #[arg(long, global = true)]
     decapod_bin: Option<PathBuf>,
 
+    /// Optional path to a durable asynchronous human decisions JSON snapshot
+    #[arg(long, global = true)]
+    decisions_file: Option<PathBuf>,
+
     /// Use deterministic local fixture scenarios instead of live Pincher/Decapod sources
     #[arg(long, global = true)]
     fixture: bool,
@@ -177,18 +185,114 @@ enum Commands {
         /// Pinned observation cursor identifier
         #[arg(long)]
         cursor: Option<String>,
-        /// Optional path to a durable asynchronous human decisions JSON snapshot
-        #[arg(long)]
-        decisions_file: Option<PathBuf>,
     },
-    /// Retrieve durable outstanding human-only decisions surviving absent UI/session
+    /// Retrieve, respond to, or admit resume for durable human-only decisions
     Decisions {
-        /// Optional path to a durable asynchronous human decisions JSON snapshot
+        /// Optional repository filter (used when listing outstanding decisions)
         #[arg(long)]
-        decisions_file: Option<PathBuf>,
+        repo_id: Option<String>,
+        #[command(subcommand)]
+        action: Option<DecisionCommand>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum DecisionCommand {
+    /// List durable outstanding human-only decisions (strictly read-only; never mutates or locks store)
+    List {
         /// Optional repository filter
         #[arg(long)]
         repo_id: Option<String>,
+    },
+    /// Respond to a durable human decision via `DurableDecisionStore::update_locked` + strict Decapod/Git readback
+    Respond {
+        /// Target durable decision identifier
+        #[arg(long)]
+        decision_id: String,
+        /// Optional idempotency response identifier (auto-generated if omitted)
+        #[arg(long)]
+        response_id: Option<String>,
+        /// Optional decision revision pin (defaults to current stored revision)
+        #[arg(long)]
+        decision_revision: Option<u32>,
+        /// Authorized actor principal (defaults to AMNION_ACTOR / human:$USER)
+        #[arg(long)]
+        actor: Option<String>,
+        /// Response kind: approve, deny, or revise_scope
+        #[arg(long, default_value = "approve")]
+        kind: String,
+        /// Revised scope string (required when --kind revise_scope)
+        #[arg(long)]
+        revised_scope: Option<String>,
+        /// Concise rationale (secret-checked fail-closed)
+        #[arg(long, default_value = "Recorded via Amnion CLI")]
+        rationale: String,
+        /// Optional custody grant identifier
+        #[arg(long)]
+        grant_id: Option<String>,
+        /// Explicitly mark the required custody grant inactive (fail-closed)
+        #[arg(long)]
+        grant_inactive: bool,
+        /// Optional repository identifier override (verified against decision subject)
+        #[arg(long)]
+        repo_id: Option<String>,
+        /// Optional Decapod task identifier override (verified against decision subject)
+        #[arg(long)]
+        task_id: Option<String>,
+        /// Optional Git subject revision override (verified against live HEAD & decision subject)
+        #[arg(long)]
+        subject_rev: Option<String>,
+        /// Optional expected live Decapod task generation/revision pin
+        #[arg(long)]
+        expected_generation: Option<u64>,
+        /// Optional reconstructed `#67` handoff summary JSON (`amnion.handoff-summary.v2`)
+        #[arg(long)]
+        handoff_file: Option<PathBuf>,
+        /// Explicit open check obligations retained on both admission and rejection (repeatable)
+        #[arg(long)]
+        open_check: Vec<String>,
+        /// Optional RFC3339 evaluation timestamp (defaults to current UTC time)
+        #[arg(long)]
+        now: Option<String>,
+        /// Atomically admit and consume single-use resume inside the same locked update
+        #[arg(long)]
+        admit_resume: bool,
+    },
+    /// Admit and consume a single-use resume via `DurableDecisionStore::update_locked` + strict Decapod/Git readback
+    Resume {
+        /// Target durable decision identifier
+        #[arg(long)]
+        decision_id: String,
+        /// Optional repository identifier override (verified against decision subject)
+        #[arg(long)]
+        repo_id: Option<String>,
+        /// Optional Decapod task identifier override (verified against decision subject)
+        #[arg(long)]
+        task_id: Option<String>,
+        /// Optional Git subject revision override (verified against live HEAD & decision subject)
+        #[arg(long)]
+        subject_rev: Option<String>,
+        /// Optional custody grant identifier
+        #[arg(long)]
+        grant_id: Option<String>,
+        /// Explicitly mark the required custody grant inactive (fail-closed)
+        #[arg(long)]
+        grant_inactive: bool,
+        /// Optional expected live Decapod task generation/revision pin
+        #[arg(long)]
+        expected_generation: Option<u64>,
+        /// Optional reconstructed `#67` handoff summary JSON (`amnion.handoff-summary.v2`)
+        #[arg(long)]
+        handoff_file: Option<PathBuf>,
+        /// Explicit open check obligations retained on both admission and rejection (repeatable)
+        #[arg(long)]
+        open_check: Vec<String>,
+        /// Optional RFC3339 evaluation timestamp (defaults to current UTC time)
+        #[arg(long)]
+        now: Option<String>,
+        /// Perform read-only admissibility check via `load_from_path` without locking or mutating store
+        #[arg(long)]
+        check_only: bool,
     },
 }
 
@@ -635,14 +739,23 @@ fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
             return run_warroom_command(cli, &repo, *capture_postmortem);
         }
         Some(Commands::Scorecard) => return run_scorecard_command(cli, &repo),
-        Some(Commands::Digest {
-            cursor,
-            decisions_file,
-        }) => return run_digest_command(cli, &repo, cursor.as_deref(), decisions_file.as_deref()),
-        Some(Commands::Decisions {
-            decisions_file,
-            repo_id,
-        }) => return run_decisions_command(cli, decisions_file.as_deref(), repo_id.as_deref()),
+        Some(Commands::Digest { cursor }) => {
+            return run_digest_command(
+                cli,
+                &repo,
+                cursor.as_deref(),
+                cli.decisions_file.as_deref(),
+            );
+        }
+        Some(Commands::Decisions { repo_id, action }) => {
+            return run_decisions_command(
+                cli,
+                &repo,
+                cli.decisions_file.as_deref(),
+                repo_id.as_deref(),
+                action.as_ref(),
+            );
+        }
         None => {}
     }
 
@@ -660,6 +773,14 @@ fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
             app.set_warroom(Some(demo_warroom_state(&demo_inq)));
             app.set_repo_scorecard(Some(demo_repo_scorecard()));
             app.set_group_scorecard(Some(demo_group_scorecard()));
+            if cli.decisions_file.is_some() {
+                app.set_durable_decisions_path(cli.decisions_file.clone());
+            } else {
+                app.set_outstanding_decisions(
+                    demo_durable_decision_store()
+                        .retrieve_outstanding(None, "2026-12-24T18:10:00Z"),
+                );
+            }
             app.set_source_metadata(
                 "fixture/replay",
                 SourceFreshness::Fresh,
@@ -673,6 +794,7 @@ fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
             let repo_id = canonical_repo_id(&repo);
             app.set_default_repo_id(repo_id.clone());
             app.set_decapod_config(detect_repo_backend(&repo), cli.decapod_bin.clone());
+            app.set_durable_decisions_path(cli.decisions_file.clone());
             app.set_inquisition_override(runtime.latest_inquisition.clone());
             if let Ok(Some(fleet)) = load_fleet_portfolio(cli, &repo) {
                 let group_sc = GroupScorecardRollup::evaluate_group_live(
@@ -1570,6 +1692,7 @@ fn run_tui<B: ratatui::backend::Backend>(
                 runtime.pincher_freshness.clone(),
                 runtime.decapod_freshness.clone(),
             );
+            app.reload_durable_decisions_readonly();
             last_refresh = Instant::now();
         }
     }
@@ -1867,7 +1990,125 @@ fn run_digest_command(
     Ok(())
 }
 
-fn run_decisions_command(
+fn default_cli_actor() -> String {
+    std::env::var("AMNION_ACTOR")
+        .or_else(|_| std::env::var("USER"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.contains(':') {
+                s
+            } else {
+                format!("human:{s}")
+            }
+        })
+        .unwrap_or_else(|| "human:operator".to_string())
+}
+
+fn parse_decision_response_kind(
+    kind: &str,
+    revised_scope: Option<&str>,
+) -> Result<HumanDecisionResponseKind, Box<dyn std::error::Error>> {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "approve" => Ok(HumanDecisionResponseKind::Approve),
+        "deny" => Ok(HumanDecisionResponseKind::Deny),
+        "revise_scope" | "revise-scope" => {
+            let scope = revised_scope
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("missing --revised-scope <scope> for --kind revise_scope")?;
+            Ok(HumanDecisionResponseKind::ReviseScope {
+                revised_scope: scope.to_string(),
+            })
+        }
+        other => Err(format!(
+            "unknown decision response kind '{other}'; expected approve, deny, or revise_scope"
+        )
+        .into()),
+    }
+}
+
+fn load_handoff_summary_opt(
+    cli: &Cli,
+    path: Option<&Path>,
+    operation: &str,
+    decision_id: &str,
+    now: &str,
+) -> Result<Option<HandoffEnvelopeV2>, Box<dyn std::error::Error>> {
+    let Some(p) = path else {
+        return Ok(None);
+    };
+    let res = fs::read_to_string(p)
+        .map_err(|err| {
+            format!(
+                "failed to read reconstructed handoff summary '{}': {err}",
+                p.display()
+            )
+        })
+        .and_then(|raw| {
+            HandoffEnvelopeV2::parse_and_validate(&raw).map_err(|err| {
+                format!(
+                    "reconstructed handoff summary '{}' failed validation: {err}",
+                    p.display()
+                )
+            })
+        });
+    match res {
+        Ok(env) => Ok(Some(env)),
+        Err(reason) => {
+            if cli.json {
+                let payload = serde_json::json!({
+                    "schema_version": amnion::unattended_intake::LIVE_DECISION_ACTION_SCHEMA_V1,
+                    "operation": operation,
+                    "admitted": false,
+                    "action_taken": "none",
+                    "decision_id": decision_id,
+                    "context_source": "reconstructed_handoff_summary",
+                    "reconstructed_context_grants_authority": false,
+                    "reconstructed_context_transfers_lease": false,
+                    "grants_decapod_authority": false,
+                    "forges_verified_state": false,
+                    "open_checks_retained": true,
+                    "open_checks": [],
+                    "native_resume_possible": false,
+                    "fresh_reanchor_possible": false,
+                    "native_resume_status": "not_possible",
+                    "native_resume_reason": "Reconstructed handoff summary failed validation; native resume is blocked.",
+                    "failure_kind": {
+                        "kind": "invalid_handoff_summary",
+                        "reason": reason,
+                    },
+                    "diagnostic": reason,
+                    "observed_at": now,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Err(Box::new(ReportedJsonError));
+            }
+            Err(reason.into())
+        }
+    }
+}
+
+fn emit_live_decision_action_report(
+    cli: &Cli,
+    report: &amnion::unattended_intake::LiveDecisionActionReport,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if cli.json {
+        println!("{}", serde_json::to_string_pretty(report)?);
+    } else if report.admitted {
+        println!("{}", render_live_decision_action_report(report));
+    } else {
+        eprintln!("{}", render_live_decision_action_report(report));
+    }
+    if report.admitted {
+        Ok(())
+    } else {
+        Err(Box::new(ReportedJsonError))
+    }
+}
+
+fn run_decisions_list(
     cli: &Cli,
     decisions_file: Option<&Path>,
     repo_id: Option<&str>,
@@ -1920,6 +2161,132 @@ fn run_decisions_command(
     Ok(())
 }
 
+fn run_decisions_command(
+    cli: &Cli,
+    repo: &Path,
+    decisions_file: Option<&Path>,
+    repo_id: Option<&str>,
+    action: Option<&DecisionCommand>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    match action {
+        None => run_decisions_list(cli, decisions_file, repo_id),
+        Some(DecisionCommand::List { repo_id: list_repo }) => {
+            run_decisions_list(cli, decisions_file, list_repo.as_deref().or(repo_id))
+        }
+        Some(DecisionCommand::Respond {
+            decision_id,
+            response_id,
+            decision_revision,
+            actor,
+            kind,
+            revised_scope,
+            rationale,
+            grant_id,
+            grant_inactive,
+            repo_id: resp_repo,
+            task_id,
+            subject_rev,
+            expected_generation,
+            handoff_file,
+            open_check,
+            now,
+            admit_resume,
+        }) => {
+            let path = decisions_file.ok_or(
+                "missing --decisions-file <path> required for locked durable decision response",
+            )?;
+            let parsed_kind = parse_decision_response_kind(kind, revised_scope.as_deref())?;
+            let now_str = now.clone().unwrap_or_else(now_iso8601);
+            let op_name = if *admit_resume {
+                "respond_and_resume"
+            } else {
+                "respond"
+            };
+            let handoff = load_handoff_summary_opt(
+                cli,
+                handoff_file.as_deref(),
+                op_name,
+                decision_id,
+                &now_str,
+            )?;
+            let actor_str = actor.clone().unwrap_or_else(default_cli_actor);
+            let report = respond_to_durable_decision_live(LiveDecisionRespondRequest {
+                decisions_path: path,
+                repo_root: repo,
+                decapod_bin: cli.decapod_bin.as_deref(),
+                decision_id,
+                response_id: response_id.as_deref(),
+                decision_revision: *decision_revision,
+                repo_id: resp_repo.as_deref().or(repo_id),
+                task_id: task_id.as_deref(),
+                subject_rev: subject_rev.as_deref(),
+                actor: &actor_str,
+                grant_id: grant_id.as_deref(),
+                grant_active: !*grant_inactive,
+                kind: parsed_kind,
+                rationale,
+                expected_task_generation: *expected_generation,
+                handoff_summary: handoff.as_ref(),
+                open_checks: open_check,
+                now: &now_str,
+                admit_resume: *admit_resume,
+            });
+            emit_live_decision_action_report(cli, &report)
+        }
+        Some(DecisionCommand::Resume {
+            decision_id,
+            repo_id: resume_repo,
+            task_id,
+            subject_rev,
+            grant_id,
+            grant_inactive,
+            expected_generation,
+            handoff_file,
+            open_check,
+            now,
+            check_only,
+        }) => {
+            let path = decisions_file.ok_or(
+                "missing --decisions-file <path> required for durable decision resume admission",
+            )?;
+            let now_str = now.clone().unwrap_or_else(now_iso8601);
+            let op_name = if *check_only {
+                "resume_check"
+            } else {
+                "resume"
+            };
+            let handoff = load_handoff_summary_opt(
+                cli,
+                handoff_file.as_deref(),
+                op_name,
+                decision_id,
+                &now_str,
+            )?;
+            let req = LiveDecisionResumeRequest {
+                decisions_path: path,
+                repo_root: repo,
+                decapod_bin: cli.decapod_bin.as_deref(),
+                decision_id,
+                repo_id: resume_repo.as_deref().or(repo_id),
+                task_id: task_id.as_deref(),
+                subject_rev: subject_rev.as_deref(),
+                grant_id: grant_id.as_deref(),
+                grant_active: !*grant_inactive,
+                expected_task_generation: *expected_generation,
+                handoff_summary: handoff.as_ref(),
+                open_checks: open_check,
+                now: &now_str,
+            };
+            let report = if *check_only {
+                check_durable_decision_resume_readonly(req)
+            } else {
+                admit_durable_decision_resume_live(req)
+            };
+            emit_live_decision_action_report(cli, &report)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1927,6 +2294,7 @@ mod tests {
 
     #[test]
     fn cli_help_uses_molecular_styles_and_renders_calm_plain_text_without_ansi() {
+        Cli::command().debug_assert();
         let mut cmd = Cli::command();
         cmd.build();
         let help = cmd.render_long_help().to_string();
@@ -1939,5 +2307,6 @@ mod tests {
         assert!(help.contains("Authority Boundary:"));
         assert!(help.contains("--monochrome"));
         assert!(help.contains("NO_COLOR"));
+        assert!(help.contains("--decisions-file"));
     }
 }

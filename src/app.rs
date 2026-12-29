@@ -20,6 +20,11 @@ use crate::projection::{
     Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, InquisitionProjection,
     IntentProjection, Reducer, SdlcSignalItem,
 };
+use crate::unattended_intake::{
+    DurableDecisionStore, DurableHumanDecision, HumanDecisionResponseKind,
+    LiveDecisionActionReport, LiveDecisionRespondRequest, LiveDecisionResumeRequest,
+    admit_durable_decision_resume_live, respond_to_durable_decision_live,
+};
 use crate::warroom::{
     GroupScorecardRollup, IncidentWarRoomState, RepoScorecardV1, confirm_rollback_admission,
 };
@@ -225,6 +230,13 @@ pub enum InputMode {
         run_id: String,
         buffer: String,
     },
+    RespondDurableDecision {
+        decision_id: String,
+        task_id: String,
+        subject_rev: String,
+        action_index: usize,
+        rationale: String,
+    },
 }
 
 /// Strictly ephemeral UI presentation preferences persisted separately from
@@ -310,6 +322,10 @@ pub struct App {
     pub warroom: Option<IncidentWarRoomState>,
     pub repo_scorecard: Option<RepoScorecardV1>,
     pub group_scorecard: Option<GroupScorecardRollup>,
+    pub durable_decisions_path: Option<PathBuf>,
+    pub outstanding_decisions: Vec<DurableHumanDecision>,
+    pub selected_durable_decision: usize,
+    pub last_decision_action: Option<LiveDecisionActionReport>,
     pub status_notice: Option<String>,
     pub should_quit: bool,
 }
@@ -382,9 +398,46 @@ impl App {
             warroom: None,
             repo_scorecard: None,
             group_scorecard: None,
+            durable_decisions_path: None,
+            outstanding_decisions: Vec::new(),
+            selected_durable_decision: 0,
+            last_decision_action: None,
             status_notice: None,
             should_quit: false,
         }
+    }
+
+    /// Configures an optional durable human decisions file path and loads
+    /// outstanding decisions strictly read-only (never creates files or locks).
+    pub fn set_durable_decisions_path(&mut self, path: Option<PathBuf>) {
+        self.durable_decisions_path = path;
+        self.reload_durable_decisions_readonly();
+    }
+
+    /// Reloads outstanding durable decisions strictly via read-only
+    /// `DurableDecisionStore::load_from_path`. Never creates or mutates files.
+    pub fn reload_durable_decisions_readonly(&mut self) {
+        let Some(ref path) = self.durable_decisions_path else {
+            return;
+        };
+        if !path.is_file() {
+            self.outstanding_decisions.clear();
+            self.selected_durable_decision = 0;
+            return;
+        }
+        if let Ok(store) = DurableDecisionStore::load_from_path(path) {
+            self.outstanding_decisions = store.retrieve_outstanding(None, &now_iso8601());
+            if self.outstanding_decisions.is_empty() {
+                self.selected_durable_decision = 0;
+            } else if self.selected_durable_decision >= self.outstanding_decisions.len() {
+                self.selected_durable_decision = self.outstanding_decisions.len() - 1;
+            }
+        }
+    }
+
+    pub fn set_outstanding_decisions(&mut self, decisions: Vec<DurableHumanDecision>) {
+        self.outstanding_decisions = decisions;
+        self.selected_durable_decision = 0;
     }
 
     pub fn set_fleet_portfolio(&mut self, fleet: Option<FleetPortfolioProjection>) {
@@ -1337,6 +1390,33 @@ impl App {
                     }
                 }
             }
+            KeyCode::Char('D') if self.active_tab == DetailTab::Inbox => {
+                if self.guard_mutating_key("durable_decision_respond") {
+                    if self.durable_decisions_path.is_none() {
+                        self.status_notice = Some(
+                            "No --decisions-file configured; pass --decisions-file <path> to respond or admit resume"
+                                .to_string(),
+                        );
+                    } else if let Some(dec) = self
+                        .outstanding_decisions
+                        .get(self.selected_durable_decision)
+                        .or_else(|| self.outstanding_decisions.first())
+                        .cloned()
+                    {
+                        self.input_mode = InputMode::RespondDurableDecision {
+                            decision_id: dec.decision_id,
+                            task_id: dec.subject.task_id,
+                            subject_rev: dec.subject.subject_rev,
+                            action_index: 0,
+                            rationale: String::new(),
+                        };
+                    } else {
+                        self.status_notice = Some(
+                            "No outstanding durable human decision loaded in Inbox".to_string(),
+                        );
+                    }
+                }
+            }
             KeyCode::Char('B') if self.active_tab == DetailTab::WarRoom => {
                 if self.guard_mutating_key("rollback_admit") {
                     if let Some(prompt) = self
@@ -1716,11 +1796,18 @@ impl App {
                 InputMode::ConfirmReviewDisposition { active_field, .. } => {
                     *active_field = (*active_field + 1) % 2;
                 }
+                InputMode::RespondDurableDecision { action_index, .. } => {
+                    *action_index = (*action_index + 1) % 4;
+                }
                 _ => {}
             },
             KeyCode::BackTab => {
                 if let InputMode::AuthorTodo { active_field, .. } = &mut self.input_mode {
                     *active_field = (*active_field + 2) % 3;
+                } else if let InputMode::RespondDurableDecision { action_index, .. } =
+                    &mut self.input_mode
+                {
+                    *action_index = (*action_index + 3) % 4;
                 }
             }
             KeyCode::Left => {
@@ -1741,6 +1828,10 @@ impl App {
                     &mut self.input_mode
                 {
                     *approve = !*approve;
+                } else if let InputMode::RespondDurableDecision { action_index, .. } =
+                    &mut self.input_mode
+                {
+                    *action_index = (*action_index + 3) % 4;
                 }
             }
             KeyCode::Right => {
@@ -1760,6 +1851,10 @@ impl App {
                     &mut self.input_mode
                 {
                     *approve = !*approve;
+                } else if let InputMode::RespondDurableDecision { action_index, .. } =
+                    &mut self.input_mode
+                {
+                    *action_index = (*action_index + 1) % 4;
                 }
             }
             KeyCode::Enter => {
@@ -2117,6 +2212,84 @@ impl App {
                         );
                         receipt
                     }
+                    InputMode::RespondDurableDecision {
+                        decision_id,
+                        action_index,
+                        rationale,
+                        ..
+                    } => {
+                        let Some(path) = self.durable_decisions_path.clone() else {
+                            self.status_notice = Some(
+                                "No --decisions-file configured for locked decision response"
+                                    .to_string(),
+                            );
+                            return;
+                        };
+                        let now = now_iso8601();
+                        let report = match action_index {
+                            0 | 1 | 3 => {
+                                let kind = if action_index == 3 {
+                                    HumanDecisionResponseKind::Deny
+                                } else {
+                                    HumanDecisionResponseKind::Approve
+                                };
+                                respond_to_durable_decision_live(LiveDecisionRespondRequest {
+                                    decisions_path: &path,
+                                    repo_root: repo,
+                                    decapod_bin: self.decapod_bin.as_deref(),
+                                    decision_id: &decision_id,
+                                    response_id: None,
+                                    decision_revision: None,
+                                    repo_id: None,
+                                    task_id: None,
+                                    subject_rev: None,
+                                    actor: &self.actor,
+                                    grant_id: None,
+                                    grant_active: true,
+                                    kind,
+                                    rationale: if rationale.trim().is_empty() {
+                                        "Recorded via Amnion TUI"
+                                    } else {
+                                        rationale.trim()
+                                    },
+                                    expected_task_generation: None,
+                                    handoff_summary: None,
+                                    open_checks: &[],
+                                    now: &now,
+                                    admit_resume: action_index == 0,
+                                })
+                            }
+                            _ => admit_durable_decision_resume_live(LiveDecisionResumeRequest {
+                                decisions_path: &path,
+                                repo_root: repo,
+                                decapod_bin: self.decapod_bin.as_deref(),
+                                decision_id: &decision_id,
+                                repo_id: None,
+                                task_id: None,
+                                subject_rev: None,
+                                grant_id: None,
+                                grant_active: true,
+                                expected_task_generation: None,
+                                handoff_summary: None,
+                                open_checks: &[],
+                                now: &now,
+                            }),
+                        };
+                        self.status_notice = Some(format!(
+                            "{} {} ({}) — {}",
+                            if report.admitted {
+                                "[ADMITTED]"
+                            } else {
+                                "[REJECTED]"
+                            },
+                            report.native_resume_status.text_badge(),
+                            report.action_taken,
+                            report.diagnostic,
+                        ));
+                        self.last_decision_action = Some(report);
+                        self.reload_durable_decisions_readonly();
+                        return;
+                    }
                     InputMode::Normal => return,
                 };
                 self.record_receipt(receipt);
@@ -2171,6 +2344,9 @@ impl App {
                 },
                 InputMode::ConfirmHandoff { comment, .. } => {
                     comment.pop();
+                }
+                InputMode::RespondDurableDecision { rationale, .. } => {
+                    rationale.pop();
                 }
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
@@ -2234,6 +2410,9 @@ impl App {
                 },
                 InputMode::ConfirmHandoff { comment, .. } => {
                     comment.push(ch);
+                }
+                InputMode::RespondDurableDecision { rationale, .. } => {
+                    rationale.push(ch);
                 }
                 InputMode::ConfirmCancel { .. }
                 | InputMode::ConfirmPause { .. }
