@@ -952,6 +952,24 @@ pub struct DecapodTodoList {
     pub root: Option<String>,
 }
 
+/// Live Decapod todo entry pairing the canonical `DecapodTodoRecord` with its
+/// optional generation / revision counter observed from `decapod todo list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecapodTodoLiveEntry {
+    pub record: DecapodTodoRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_generation: Option<u64>,
+}
+
+/// Result of listing live Decapod todos with observed task generation metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecapodTodoLiveList {
+    pub backend: DecapodBackendPosture,
+    pub items: Vec<DecapodTodoLiveEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DecapodTodoError {
@@ -1197,6 +1215,22 @@ pub fn list_decapod_todos_with_status(
     status: Option<&str>,
     decapod_bin: Option<&Path>,
 ) -> Result<DecapodTodoList, DecapodTodoError> {
+    let live = list_decapod_todos_live(repo_root, status, decapod_bin)?;
+    Ok(DecapodTodoList {
+        backend: live.backend,
+        items: live.items.into_iter().map(|entry| entry.record).collect(),
+        root: live.root,
+    })
+}
+
+/// Lists live Decapod todos in `repo_root` together with their observed
+/// task generation / revision counter (`lease_generation`, `task_generation`,
+/// `generation`, or `revision`). Strictly read-only (`decapod todo list`).
+pub fn list_decapod_todos_live(
+    repo_root: &Path,
+    status: Option<&str>,
+    decapod_bin: Option<&Path>,
+) -> Result<DecapodTodoLiveList, DecapodTodoError> {
     let args = build_todo_list_args(status)?;
     let backend = detect_repo_backend(repo_root);
     let bin = resolve_decapod_bin(decapod_bin);
@@ -1262,15 +1296,40 @@ pub fn list_decapod_todos_with_status(
         let record: DecapodTodoRecord = serde_json::from_value(entry.clone()).map_err(|err| {
             DecapodTodoError::InvalidOutput(format!("failed to parse todo item: {err}"))
         })?;
-        items.push(record);
+        let task_generation = extract_todo_generation(entry);
+        items.push(DecapodTodoLiveEntry {
+            record,
+            task_generation,
+        });
     }
 
     let root = raw.get("root").and_then(Value::as_str).map(str::to_owned);
-    Ok(DecapodTodoList {
+    Ok(DecapodTodoLiveList {
         backend,
         items,
         root,
     })
+}
+
+fn extract_todo_generation(entry: &Value) -> Option<u64> {
+    let candidates = [
+        entry.get("lease_generation"),
+        entry.get("task_generation"),
+        entry.get("generation"),
+        entry.get("revision"),
+        entry.pointer("/lease/generation"),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if let Some(n) = candidate.as_u64() {
+            return Some(n);
+        }
+        if let Some(s) = candidate.as_str()
+            && let Ok(n) = s.trim().parse::<u64>()
+        {
+            return Some(n);
+        }
+    }
+    None
 }
 
 fn classify_command_failure(

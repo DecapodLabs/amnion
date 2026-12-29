@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "f2c58f2c1777a051ab0cee92f0ea94b166fb7443",
+    "accepted_commit": "c16c81d5ad62801959b3a134fa39019fd035c77b",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -25,6 +25,11 @@
         "statement": "Amnion qualifies scheduled/polled signals through canonical intake with stable cross-transport logical operation identity, separately authorized evidence-backed writeback, durable asynchronous human decisions with fail-closed fresh-agent resume admissibility and real local Decapod readback, and opt-in pinned-cursor return-to-work evidence digests via library and CLI.",
         "status": "open"
       },
+      "claim:context": {
+        "falsifier": "A generated packet marks an unobserved yield or stale proof as verified, or a foreign decision appears in the pinned digest.",
+        "statement": "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
+        "status": "open"
+      },
       "claim:release-v0-4-0-specs-and-validate": {
         "falsifier": "decapod validate reports fail_count > 0 or publication_ready != true.",
         "proof_refs": [
@@ -36,61 +41,34 @@
     }
   },
   "change": {
-    "id": "change_01MAX0Q5XKX86RXSS4HSGZRPX6",
-    "base_commit": "f2c58f2c1777a051ab0cee92f0ea94b166fb7443",
+    "id": "change_01MB0768N2BRYVHGF3Q87X9MFS",
+    "base_commit": "c16c81d5ad62801959b3a134fa39019fd035c77b",
     "target_base": "origin/main"
   },
   "claims": {
-    "context": {
-      "statement": "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
-      "falsifier": "A generated packet marks an unobserved yield or stale proof as verified, or a foreign decision appears in the pinned digest.",
-      "status": "open"
+    "claim_amnion_61_locked_strict_resume": {
+      "statement": "Live amnion CLI and TUI decision-response and resume-admission paths mutate exclusively via DurableDecisionStore::update_locked, gate on readback_decapod_task_binding_strict plus live task-generation/expiry/HEAD/terminal-status/grant checks, retain open checks and report native_resume_possible on rejection, keep read-only commands strictly non-mutating, and never self-authorize Decapod transitions or forge VERIFIED state.",
+      "falsifier": "Any live CLI/TUI mutation calling save_to_path, concurrent resume admitting >1 consumer, changed task generation or expired decision mutating store/clearing open checks/omitting native_resume_possible, read-only command mutating bytes/mtime/creating .lock, or Decapod receiving non-read-only commands fails tests/live_decision_resume_cli_61.rs.",
+      "status": "supported",
+      "proof_refs": [
+        "tests/decision_store_continuity_49.rs",
+        "tests/live_decision_resume_cli_61.rs",
+        "tests/scheduled_signal_decisions_49.rs"
+      ]
     }
   },
   "checkpoints": [
     {
-      "id": "handoff-1",
-      "summary": "fix(handoff): separate reconstructed context from lease and proof authority",
-      "input_digest": "sha256:1376573d0629b8c01b37c081d3bb2ca436dad9da12d017510a1501b7d597811b",
+      "id": "chk_amnion_61_live_resume",
+      "summary": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61) with strict generation/expiry/HEAD/terminal-status diagnostics, #67 reconstructed-vs-live custody separation, living spec updates, and live-CLI + negative-control integration tests.",
+      "input_digest": "sha256:dbe3865d09530d44033ddcfcf6f89826e4833692a3eaf6b963bcabc25de6eabd",
       "proof_refs": [
-        "tests/fleet_portfolio_28.rs"
-      ]
-    },
-    {
-      "id": "review-2",
-      "summary": "fix(handoff): keep renewal evidence scoped to the current task and review the release inventory",
-      "input_digest": "sha256:398f71b2a8cab638aebe54a8ddc22f10772686469618b0897f2298953461efd5",
-      "proof_refs": [
-        "tests/fleet_portfolio_28.rs"
-      ]
-    },
-    {
-      "id": "spec-review-3",
-      "summary": "Review the current handoff contracts and retained authority boundaries against implementation and configuration",
-      "input_digest": "sha256:0d8a223b5e29b18a8a45a44ff0094ff905e23789596f7caf232e64ee74cde7d2",
-      "proof_refs": [
-        ".decapod/managed/specs/INTERFACES.md"
-      ]
-    },
-    {
-      "id": "handoff-boundary-4",
-      "summary": "Keep decisions read-only and withhold unbound context and publication claims",
-      "input_digest": "sha256:231de1eb87dcab32b578ffc66cbc3fc29d3f4432179de3490d4b161b366416ea",
-      "proof_refs": [
-        "tests/decision_store_continuity_49.rs"
-      ]
-    },
-    {
-      "id": "handoff-boundary-5",
-      "summary": "Require the receipt HEAD and expected delivery bindings",
-      "input_digest": "sha256:34beb520e699164f23fab470e9057b8182abc8b6d2441417a93057b842c6f413",
-      "proof_refs": [
-        "tests/scheduled_signal_decisions_49.rs"
+        "tests/live_decision_resume_cli_61.rs"
       ]
     }
   ],
   "intents": {
-    "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6": {
+    "intent:change_01MB0768N2BRYVHGF3Q87X9MFS": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -100,14 +78,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+      "id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Preserve bounded evidence and unresolved scope across agent handoff",
-      "refined_intent": "Preserve bounded evidence and unresolved scope across agent handoff",
+      "raw_intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
+      "refined_intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -120,7 +98,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Preserve evidence scope and distinguish reconstructed handoffs from custody transfer",
+      "intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -130,218 +108,145 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "The fleet projection uses current receipt reconciliation and the existing task binding. The digest queries the decision store at its pinned repository.",
-          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
-          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
-          "spec_material_hash": "42eb4da4277038ee4aad3b3752173632bc5a31ba86daed290c088547eaee6800"
+          "reason": "Documented live CLI/TUI DurableDecisionStore::update_locked + readback_decapod_task_binding_strict wiring (#61), list_decapod_todos_live task generation readback, reconstructed #67 summary vs live custody separation, and v0.206.2 / v0.5.5 surface update.",
+          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
+          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
+          "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "The fleet summary no longer claims the Decapod wire schema. It explicitly reconstructs context and rejects conflicting scope, authority claims and malformed revision coordinates.",
-          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
-          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
-          "spec_material_hash": "540b342efe106a1235c2b3429020b3f30a508f230f9ff41a133a913a197a3a5a"
+          "reason": "Documented amnion.decision_action.v1, global --decisions-file, amnion decisions {list,respond,resume} CLI contract, TUI InputMode::RespondDurableDecision, NativeResumePossibility, and LiveDecisionFailureKind (#61).",
+          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
+          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
+          "spec_material_hash": "af599cd90352a71070a42469b8182e50526fe60fa1a29e71fdc1d129c094f4ad"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "The source review reconciles existing v0.5.4 Cargo manifests only. No proof commands, environments, packaging, network use or deployment procedures changed.",
-          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
-          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
-          "spec_material_hash": "c86e114cfbe5957837412b8ac92c755f2e47ceae10e5dad5e377d14d1f4d995e"
+          "reason": "Documented live locked decision response & single-use resume operations, read-only digest/decisions/check-only posture, and v0.5.5 / v0.206.2 reviewed_sources_digest reconciliation.",
+          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
+          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
+          "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "The strict live readback now fails closed if HEAD is missing or abbreviated. Snapshot reads are free of filesystem writes. The delivery predicate requires a supplied current HEAD and matching receipt coordinates.",
-          "reviewed_code_fingerprint": "d1dc824a5186bf57b8be7fc8620fbe5e4b5806d2cd71daf0ca735cf7b98127ca",
-          "reviewed_diff_fingerprint": "de2ef0da30c2dbcd5085f8a99330977f686fabd8c0fe5c5c71fe1f3042208baf",
-          "spec_material_hash": "2a980f41450fe4cb506ff8e1e269cecdacdc4b5cf891c867ea1aa468d5fd10b1"
+          "reason": "Documented exclusive OS-locked update_locked mutation (zero save_to_path in live CLI/TUI), read-only load_from_path immutability, fail-closed HEAD/generation/expiry/terminal-status/grant/forged-handoff rejection, and non-authority-forging negative controls (#61).",
+          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
+          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
+          "spec_material_hash": "0dbb818f4692ee7c6e1e7cc21edad7996f8911c6f6cc20a367a8e5e083f6ee0f"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Preserve bounded evidence and unresolved scope across agent handoff",
+      "title": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
       "todo_ids": [
-        "code_01max0h2a302bx57"
+        "cicd_01mb06ye9mh7ptbc"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798419875Z"
+      "updated_at": "1798528138Z"
     },
     "trajectory": {
       "active_boundaries": [
-        "Current claimed task and isolated work branch",
-        "Read-only projection. No grant or publication."
+        "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:f45ea2d1be5305e6b98ebb457892bb4f58761ab8faeeb434f18ac081e563c4ef",
+      "artifact_hash": "sha256:172df5ca2e707537abdfe5b5465cfb2c4ed86ba541e9858c720d28910b5e2919",
       "checks": [
         {
-          "name": "git-diff",
+          "name": "cargo_clippy",
           "status": "passed"
         },
         {
-          "name": "specs-refresh",
+          "name": "cargo_fmt",
+          "status": "passed"
+        },
+        {
+          "name": "decision_store_continuity_49",
+          "status": "passed"
+        },
+        {
+          "name": "live_decision_resume_cli_61",
+          "status": "passed"
+        },
+        {
+          "name": "scheduled_signal_decisions_49",
           "status": "passed"
         }
       ],
-      "current_phase": "intent",
+      "current_phase": "validation",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
+            "detail": "trajectory:branch_01MB0769C4Z412GG3R5YB1VTW7",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
             "kind": "trajectory_step_recorded",
             "sequence": 4
-          },
-          {
-            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
-            "event_id": "event:5",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
-            "kind": "trajectory_step_recorded",
-            "sequence": 5
-          },
-          {
-            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
-            "event_id": "event:6",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
-            "kind": "trajectory_step_recorded",
-            "sequence": 6
-          },
-          {
-            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
-            "event_id": "event:7",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
-            "kind": "trajectory_step_recorded",
-            "sequence": 7
-          },
-          {
-            "detail": "trajectory:branch_01MAX0Q69JYVQFH4Y0BTM037GP",
-            "event_id": "event:8",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
-            "kind": "trajectory_step_recorded",
-            "sequence": 8
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 8,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MAX0Q69JYVQFH4Y0BTM037GP": {
+          "branch_01MB0769C4Z412GG3R5YB1VTW7": {
             "evidence_only": true,
-            "id": "branch_01MAX0Q69JYVQFH4Y0BTM037GP",
-            "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+            "id": "branch_01MB0769C4Z412GG3R5YB1VTW7",
+            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
             "steps": [
               {
-                "action": "trajectory.record",
+                "action": "validation",
+                "command": "cargo fmt --check",
                 "custody_event_id": "event:4",
                 "observations": [
+                  "src/main.rs",
+                  "src/unattended_intake.rs",
+                  "src/decapod_todo.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/actions.rs",
+                  "src/lib.rs",
                   "src/fleet.rs",
-                  "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository."
+                  ".decapod/config.toml",
+                  "src/decapod_todo.rs",
+                  "src/unattended_intake.rs",
+                  "src/actions.rs",
+                  "src/lib.rs",
+                  "src/app.rs",
+                  "src/ui.rs",
+                  "src/main.rs",
+                  "tests/live_decision_resume_cli_61.rs",
+                  ".decapod/config.toml",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/managed/specs/SECURITY.md",
+                  "5/5 tests in tests/live_decision_resume_cli_61.rs passed (6-way concurrent CLI resume lock fencing, #67 summary + task-generation change and decision expiry fail-closed with NO action and retained open checks, HEAD drift + 4 terminal statuses + inactive grant + forged handoff, read-only digest/decisions/check-only immutability, TUI [MODE:GOV] locked modal + strict monochrome); cargo fmt --check and cargo clippy --all-targets --all-features -- -D warnings passed with zero warnings; zero save_to_path callers in src/main.rs and src/app.rs."
                 ],
-                "proof_refs": [],
+                "proof_refs": [
+                  "cargo_fmt",
+                  "cargo_clippy",
+                  "live_decision_resume_cli_61",
+                  "decision_store_continuity_49",
+                  "scheduled_signal_decisions_49"
+                ],
                 "scope": [
                   "root"
                 ],
                 "sequence": 4,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "command": "git diff --check",
-                "custody_event_id": "event:5",
-                "observations": [
-                  "src/fleet.rs",
-                  "tests/fleet_portfolio_28.rs",
-                  "src/fleet.rs",
-                  "tests/fleet_portfolio_28.rs",
-                  "Projection generation previously asserted lease yield and swept observations into verified evidence. Tests distinguish stale, revoked and current references, mixed repositories and reconstructed summaries."
-                ],
-                "proof_refs": [
-                  "git-diff",
-                  "specs-refresh"
-                ],
-                "scope": [
-                  "root",
-                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
-                ],
-                "sequence": 5,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "command": "decapod action write",
-                "custody_event_id": "event:6",
-                "observations": [
-                  "src/fleet.rs",
-                  "tests/fleet_portfolio_28.rs",
-                  ".decapod/config.toml",
-                  "src/fleet.rs",
-                  "tests/fleet_portfolio_28.rs",
-                  "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
-                ],
-                "proof_refs": [
-                  "git-diff",
-                  "specs-refresh"
-                ],
-                "scope": [
-                  "root",
-                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
-                ],
-                "sequence": 6,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:7",
-                "observations": [
-                  "src/unattended_intake.rs",
-                  "tests/decision_store_continuity_49.rs",
-                  "src/fleet.rs",
-                  "tests/fleet_portfolio_28.rs",
-                  "tests/scheduled_signal_decisions_49.rs",
-                  "Incompatible coordinates produce an explicit coverage gap with zero foreign context. Negative readback cases cover missing or short HEAD and conflicting publication scope."
-                ],
-                "proof_refs": [
-                  "git-diff"
-                ],
-                "scope": [
-                  "root",
-                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
-                ],
-                "sequence": 7,
-                "validation_findings": []
-              },
-              {
-                "action": "trajectory.record",
-                "custody_event_id": "event:8",
-                "observations": [
-                  "src/projection.rs",
-                  "tests/scheduled_signal_decisions_49.rs",
-                  "Negative receipt tests require expected bindings and agreement between observed HEAD, receipt HEAD and candidate."
-                ],
-                "proof_refs": [
-                  "git-diff"
-                ],
-                "scope": [
-                  "root",
-                  "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs"
-                ],
-                "sequence": 8,
                 "validation_findings": []
               }
             ]
@@ -349,44 +254,51 @@
         }
       },
       "declared_commands": [
-        "decapod action write",
-        "decapod rpc --op specs.refresh",
-        "git diff --check"
+        "cargo clippy --all-targets --all-features -- -D warnings",
+        "cargo fmt --check",
+        "cargo test --test live_decision_resume_cli_61 --test decision_store_continuity_49 --test scheduled_signal_decisions_49"
       ],
       "destination": "pull request",
       "evidence": [
-        "Incompatible coordinates produce an explicit coverage gap with zero foreign context. Negative readback cases cover missing or short HEAD and conflicting publication scope.",
-        "Negative receipt tests require expected bindings and agreement between observed HEAD, receipt HEAD and candidate.",
-        "Projection generation previously asserted lease yield and swept observations into verified evidence. Tests distinguish stale, revoked and current references, mixed repositories and reconstructed summaries.",
-        "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
-        "The base release changed Cargo.toml and Cargo.lock after the previous source review. Recomputed every inventory digest and confirmed identical command digest and workflow coverage before reconciling reviewed_sources_digest."
+        "5/5 tests in tests/live_decision_resume_cli_61.rs passed (6-way concurrent CLI resume lock fencing, #67 summary + task-generation change and decision expiry fail-closed with NO action and retained open checks, HEAD drift + 4 terminal statuses + inactive grant + forged handoff, read-only digest/decisions/check-only immutability, TUI [MODE:GOV] locked modal + strict monochrome); cargo fmt --check and cargo clippy --all-targets --all-features -- -D warnings passed with zero warnings; zero save_to_path callers in src/main.rs and src/app.rs."
       ],
       "inspected_files": [
+        ".decapod/config.toml",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_todo.rs",
         "src/fleet.rs",
-        "tests/fleet_portfolio_28.rs"
+        "src/lib.rs",
+        "src/main.rs",
+        "src/ui.rs",
+        "src/unattended_intake.rs"
       ],
-      "intent_id": "intent:change_01MAX0Q5XKX86RXSS4HSGZRPX6",
+      "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
       "modified_files": [
         ".decapod/config.toml",
-        "src/fleet.rs",
-        "src/projection.rs",
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/SECURITY.md",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_todo.rs",
+        "src/lib.rs",
+        "src/main.rs",
+        "src/ui.rs",
         "src/unattended_intake.rs",
-        "tests/decision_store_continuity_49.rs",
-        "tests/fleet_portfolio_28.rs",
-        "tests/scheduled_signal_decisions_49.rs"
+        "tests/live_decision_resume_cli_61.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
-        "root",
-        "src/fleet.rs, src/ui.rs, src/unattended_intake.rs, tests, living specs",
-        "src/projection.rs"
+        "root"
       ],
-      "run_id": "branch_01MAX0Q69JYVQFH4Y0BTM037GP",
+      "run_id": "branch_01MB0769C4Z412GG3R5YB1VTW7",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "code_01max0h2a302bx57",
+      "task_id": "cicd_01mb06ye9mh7ptbc",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
