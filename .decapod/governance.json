@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "e3bd9fe7e47d6d5b9e50c5340324f0b37ee3bf2b",
+    "accepted_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -41,24 +41,19 @@
     }
   },
   "change": {
-    "id": "change_01MB0CWEEJXGZ2787AM9E3CFTH",
-    "base_commit": "e3bd9fe7e47d6d5b9e50c5340324f0b37ee3bf2b",
+    "id": "change_01MB0H25JDVVZVTBNXVCWKEWZH",
+    "base_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
     "target_base": "origin/main"
   },
   "checkpoints": [
     {
-      "id": "cp-right-to-leave-docs-67",
-      "summary": "Document The right to leave cross-session handoff in README.md and docs/right-to-leave-handoff.md with living spec updates (#67)",
-      "input_digest": "sha256:fa753b42e6c9705552954770cef633c3292d9dc9ab996fe5584c34d631719d11"
-    },
-    {
-      "id": "cp-right-to-leave-docs-67-final",
-      "summary": "Approve plan and clarify agent-operated Decapod kernel boundary in README.md and docs/right-to-leave-handoff.md (#67)",
-      "input_digest": "sha256:d70cc01d1a997ae0ba3290fa6f3079b87e8b191bbacbfd8dfa0a4e7ee576256f"
+      "id": "lease-fixture",
+      "summary": "Require independent revision and generation counters in the decision fixture and limit calls to read-only queries",
+      "input_digest": "sha256:c72de98568f42b33f3ca98008713a5707f650439732122a02359c7aa16ee84cb"
     }
   ],
   "intents": {
-    "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH": {
+    "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -68,14 +63,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
+      "id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Document The right to leave handoff in README and user guide (#67)",
-      "refined_intent": "Document The right to leave handoff in README and user guide (#67)",
+      "raw_intent": "Separate lease generations and task revisions in decision fixtures",
+      "refined_intent": "Separate lease generations and task revisions in decision fixtures",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -88,65 +83,206 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Document The right to leave handoff in README and user guide (#67)",
+      "intent": "Qualify decision fixtures with independent lease and task counters and an exact read-only query allowlist. Verify both test versions against unchanged accepted production code.",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
+      "reflection": {
+        "custody_digest": "sha256:c6fe538605788acf0346aaac681b125120e74026980da286a2a3dc6f264c081e",
+        "receipts": [
+          {
+            "evidence": [],
+            "input_digest": "sha256:8d12fb2376749621e9288b1cd8e295bbafb151ef90b7ad56b0a4a2bc8bb9be78",
+            "outcome": {
+              "challenge": null,
+              "completion_proven": false,
+              "context_digest": "sha256:e89c9848a91503ed740acdca5d17427e8507d334821f187c2c634023a5a355f8",
+              "disposition": "proceed",
+              "execution_blocked": false,
+              "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
+              "progress": "initial",
+              "reason": "no_outstanding_reflective_gap",
+              "remaining_rounds": 2,
+              "round": 1,
+              "schema_version": "decapod.reflection.v1",
+              "terminal": false,
+              "token": "sha256:052f18a7edf5948511b4a63a55107f702955d2eea1224d613674adae2afde2dd"
+            },
+            "pending_ids": [],
+            "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "resolved_ids": [],
+            "submission_id": "lease-readback",
+            "touched_paths": [
+              ".decapod/managed/specs/interfaces.md",
+              "tests/live_decision_resume_cli_61.rs"
+            ]
+          },
+          {
+            "evidence": [],
+            "input_digest": "sha256:9cafd9b8d0f4c70bdb2e6c1f18dd925310a6c05d1336f75900eb10e597fffeb0",
+            "outcome": {
+              "challenge": null,
+              "completion_proven": false,
+              "context_digest": "sha256:961f7d5437f38acdb8d8f8069d99d403fcca89e8ad85fd29740a99d95924552c",
+              "disposition": "proceed",
+              "execution_blocked": false,
+              "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
+              "progress": "stagnant",
+              "reason": "no_outstanding_reflective_gap",
+              "remaining_rounds": 1,
+              "round": 2,
+              "schema_version": "decapod.reflection.v1",
+              "terminal": false,
+              "token": "sha256:85189481be258ba633b360862bfdd43a25f7d5d7836522f6ffb86007faec56fc"
+            },
+            "pending_ids": [],
+            "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "resolved_ids": [],
+            "submission_id": "lease-fixture-final",
+            "touched_paths": [
+              ".decapod/managed/specs/interfaces.md",
+              "tests/live_decision_resume_cli_61.rs"
+            ]
+          }
+        ],
+        "task_id": "bugs_01mb0gzn086j16w7"
+      },
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Decision admission still uses live readback through the existing Decapod CLI adapter inside the decision store lock.",
+          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
+          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Document the independent counters in decision fixtures and the exact permitted read-only queries.",
+          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
+          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "spec_material_hash": "a77574a9a3588850b21f317894a2738dc8ccd2934986329e7b6d1af9f2622b6d"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "The configured read-only Decapod CLI path and the existing validation commands remain the operational prerequisites.",
+          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
+          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "No new grant, claim, transfer or publication rights. The fixture rejects any command outside the read-only query allowlist.",
+          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
+          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "spec_material_hash": "0dbb818f4692ee7c6e1e7cc21edad7996f8911c6f6cc20a367a8e5e083f6ee0f"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Document The right to leave handoff in README and user guide (#67)",
+      "title": "Separate lease generations and task revisions in decision fixtures",
       "todo_ids": [
-        "docs_01mb0cpgj46v1w0y"
+        "bugs_01mb0gzn086j16w7"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798531671Z"
+      "updated_at": "1798535633Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:e77b4e870119644280827b93ea3d6e85f15f23b0fb577ed979d6f0f580c358e7",
-      "checks": [],
+      "artifact_hash": "sha256:e94b3aa18756360ee264d0ba2eacd019dacbea0315f25d6bd5b183708b21ce98",
+      "checks": [
+        {
+          "name": "independent-counter-review",
+          "status": "passed"
+        }
+      ],
       "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
+            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
+            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
             "kind": "refined",
             "sequence": 3
+          },
+          {
+            "detail": "trajectory:branch_01MB0H25V7NM4YHAJTGHK37WAX",
+            "event_id": "event:4",
+            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "kind": "trajectory_step_recorded",
+            "sequence": 4
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 3,
+        "next_sequence": 4,
         "schema_version": "1.1.0",
-        "trajectories": {}
+        "trajectories": {
+          "branch_01MB0H25V7NM4YHAJTGHK37WAX": {
+            "evidence_only": true,
+            "id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
+            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "steps": [
+              {
+                "action": "trajectory.record",
+                "custody_event_id": "event:4",
+                "observations": [
+                  "src/unattended_intake.rs",
+                  "src/decapod_todo.rs",
+                  "tests/live_decision_resume_cli_61.rs",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
+                ],
+                "proof_refs": [
+                  "independent-counter-review"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 4,
+                "validation_findings": []
+              }
+            ]
+          }
+        }
       },
       "declared_commands": [],
       "destination": "pull request",
-      "evidence": [],
-      "inspected_files": [],
-      "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
-      "modified_files": [],
+      "evidence": [
+        "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
+      ],
+      "inspected_files": [
+        "src/decapod_todo.rs",
+        "src/unattended_intake.rs"
+      ],
+      "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+      "modified_files": [
+        ".decapod/managed/specs/INTERFACES.md",
+        "tests/live_decision_resume_cli_61.rs"
+      ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB0CWEZ88BDNX35WTSA96WAV",
+      "run_id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "docs_01mb0cpgj46v1w0y",
+      "task_id": "bugs_01mb0gzn086j16w7",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

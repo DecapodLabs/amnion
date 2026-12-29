@@ -108,8 +108,8 @@ fn reset_git_hard(repo: &Path, rev: &str) {
 
 /// Writes a sealed-PATH-safe POSIX sh fake `decapod` executable that:
 /// - Appends every invocation argv to `log_path`
-/// - Reads live task status from `status_file` and live task revision/generation from `gen_file`
-/// - Only serves read-only `todo list` (any mutating decapod command fails loudly!)
+/// - Reads live task status from `status_file` and live lease generation from `gen_file`
+/// - Only serves read-only `todo list` and `todo claim-status` (any mutating decapod command fails loudly!)
 fn write_dynamic_fake_decapod(
     dir: &Path,
     name: &str,
@@ -123,10 +123,15 @@ fn write_dynamic_fake_decapod(
         r#"#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "{log}"
-if [ "${{1:-}}" = "todo" ] && [ "${{2:-}}" = "list" ]; then
+if [ "$*" = "todo list --format json --headless" ]; then
   read -r STATUS < "{status}"
   read -r GEN < "{gen}"
-  printf '{{"cmd":"todo.list","status":"ok","root":".decapod/data","items":[{{"id":"{task_id}","title":"Live governed task","status":"%s","priority":"high","description":"Active task","tags":"runtime","scope":"src/","ref":"issue#61","owner":"agent-1","revision":%s}}]}}\n' "$STATUS" "$GEN"
+  printf '{{"cmd":"todo.list","status":"ok","root":".decapod/data","items":[{{"id":"{task_id}","title":"Live governed task","status":"%s","priority":"high","description":"Active task","tags":"runtime","scope":"src/","ref":"issue#61","assigned_to":"agent-1","revision":17,"lease_generation":%s}}]}}\n' "$STATUS" "$GEN"
+  exit 0
+elif [ "$*" = "todo claim-status --id {task_id} --format json --headless" ]; then
+  read -r GEN < "{gen}"
+  read -r STATUS < "{status}"
+  printf '{{"cmd":"todo.claim-status","status":"ok","source":"state","id":"{task_id}","claim_status":{{"task_status":"%s","assigned_to":"agent-1","lease_authority":"local_single_host","lease_expires_at":"4102444800Z","lease_generation":%s}}}}\n' "$STATUS" "$GEN"
   exit 0
 fi
 printf '{{"error":"unexpected non-read-only decapod call: %s"}}\n' "$*" >&2
@@ -437,14 +442,18 @@ fn live_cli_respond_and_concurrent_resume_enforces_exclusive_lock_and_single_con
         "all 5 remaining concurrent CLI consumers must fail closed as replayed"
     );
 
-    // 4. Reload intact JSON store & assert negative control: Decapod received ONLY read-only `todo list`!
+    // 4. Reload intact JSON store & assert negative control: only allow exact read-only queries.
     let reloaded = DurableDecisionStore::load_from_path(&store_path).expect("reload intact");
     assert!(reloaded.consumed_resumes.contains("resp-live-61"));
     let decapod_log = fs::read_to_string(&log_file).expect("read decapod log");
     assert!(!decapod_log.trim().is_empty());
     for line in decapod_log.lines() {
         assert!(
-            line.starts_with("todo list "),
+            matches!(
+                line,
+                "todo list --format json --headless"
+                    | "todo claim-status --id todo_live_61 --format json --headless"
+            ),
             "Amnion decision consumption must NEVER invoke mutating Decapod transitions; saw: {line}"
         );
     }
