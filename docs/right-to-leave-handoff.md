@@ -1,6 +1,6 @@
 # The Right to Leave: Cross-Session Handoff Guide
 
-Amnion implements [The right to leave](https://decapodlabs.ai/#right-to-leave): you can replace your AI provider mid-task — or leave Decapod Labs itself — without losing your engineering knowledge, governance state, or audit history. Everything authoritative stays in Git and Decapod; an agent session is replaceable.
+Amnion implements [The right to leave](https://decapodlabs.ai/#right-to-leave): you can replace your AI provider mid-task — or leave Decapod Labs itself — without losing your engineering knowledge, governance state, or audit history. Everything authoritative stays in Git and Decapod; an agent session is replaceable. Decapod is strictly an agent-operated governance kernel under the hood — humans supervise, inspect handoffs, and record decisions through `amnion` without ever typing `decapod` CLI commands.
 
 This guide documents the two-agent handoff behavior implemented in Amnion (`v0.5.5`) using `HandoffEnvelopeV2` (`amnion.handoff-summary.v2`) and `amnion decisions resume`.
 
@@ -88,4 +88,4 @@ Reading a handoff summary grants **no permission to act and no write authority**
 - `grants_readiness` is always `false`.
 - `narrowed_delegation_paths` is never populated by a reconstructed summary to grant file edit rights.
 - Mismatched task, revision, lease generation, or recipient fails closed.
-- Before modifying any repository file or running a governed mutation, the second agent must acquire its own Decapod session, claim the task lease, and satisfy live Decapod authorization gates.
+- Before modifying any repository file or running a governed mutation, the second agent must autonomously acquire its own Decapod session, claim the task lease, and satisfy live Decapod authorization gates (humans never run `decapod` CLI commands manually; they interact through `amnion`).

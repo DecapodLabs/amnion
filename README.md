@@ -71,7 +71,7 @@ What the next agent recovers from the summary:
 
 Important boundaries:
 - **Reconstructed context vs. native resume:** A reconstructed handoff summary (`reconstructed_handoff_summary`) is read-only orientation; it is labeled separately from native resume (`NativeResumePossibility`: `admissible_with_live_custody`, `possible_after_fresh_decision`, `requires_fresh_reanchor`, `not_possible`). It never asserts lease yield (`lease_yielded: false`), native session continuity, or verified proof from a receipt alone (`grants_readiness: false`).
-- **No permission to act:** Reading a handoff summary grants **no permission to act and no write authority** (`reconstructed_context_grants_authority: false`, `reconstructed_context_transfers_lease: false`). Any mutation requires fresh Decapod task custody and independent authorization.
+- **No permission to act:** Reading a handoff summary grants **no permission to act and no write authority** (`reconstructed_context_grants_authority: false`, `reconstructed_context_transfers_lease: false`). Any mutation requires the next agent to acquire fresh Decapod task custody and independent authorization autonomously under the hood — humans supervise and respond through `amnion`, never by typing `decapod` CLI commands directly.
 
 See the full walkthrough in [`docs/right-to-leave-handoff.md`](docs/right-to-leave-handoff.md).
 
