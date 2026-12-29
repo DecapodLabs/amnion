@@ -1,6 +1,6 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.204.2-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.206.0-dc2626)](https://github.com/DecapodLabs/decapod)
 
 **A calm terminal UI for supervising Decapod-governed coding agent work.**
 
@@ -48,7 +48,34 @@ amnion --scan ./workspace-repos
 amnion --repo . --json
 ```
 
-## CLI & Development Reference (`v0.5.3`)
+### The right to leave: Cross-Session Handoff
+
+Amnion implements [The right to leave](https://decapodlabs.ai/#right-to-leave): you can fire your AI provider mid-task — or leave Decapod Labs altogether — without losing committed work, governance state, or audit history.
+
+When a first agent session ends, Amnion reconstructs a bounded, zero-transcript handoff summary (`amnion.handoff-summary.v2` via `HandoffEnvelopeV2`) from reconciled repository and Decapod observations so a fresh second agent can inspect what happened before taking over:
+
+```bash
+# Inspect reconstructed handoff context + strict read-only admissibility without locking or mutating state
+amnion --repo . --decisions-file decisions.json decisions resume \
+  --decision-id dec-1 \
+  --handoff-file handoff.json \
+  --check-only \
+  --open-check "cargo test" \
+  --json
+```
+
+What the next agent recovers from the summary:
+- **Task, originating intent, and selected revision:** `intent_anchor`, `repo_id`, `commit_sha`, `branch`, and `lease_generation` (mismatched repo, commit, branch, task, or recipient is rejected fail-closed).
+- **Permitted decision & evidence refs:** `verified_evidence_refs` (only fresh, authoritative Decapod validation receipts matching observed `HEAD` and candidate), plus `open_assumptions`, `rejected_hypotheses`, and `active_counterexamples`.
+- **Pending/failed check, missing evidence, and next check:** `unresolved_obligations` and explicit `--open-check` obligations are retained on both admission and rejection so the next agent sees what still must run.
+
+Important boundaries:
+- **Reconstructed context vs. native resume:** A reconstructed handoff summary (`reconstructed_handoff_summary`) is read-only orientation; it is labeled separately from native resume (`NativeResumePossibility`: `admissible_with_live_custody`, `possible_after_fresh_decision`, `requires_fresh_reanchor`, `not_possible`). It never asserts lease yield (`lease_yielded: false`), native session continuity, or verified proof from a receipt alone (`grants_readiness: false`).
+- **No permission to act:** Reading a handoff summary grants **no permission to act and no write authority** (`reconstructed_context_grants_authority: false`, `reconstructed_context_transfers_lease: false`). Any mutation requires the next agent to acquire fresh Decapod task custody and independent authorization autonomously under the hood — humans supervise and respond through `amnion`, never by typing `decapod` CLI commands directly.
+
+See the full walkthrough in [`docs/right-to-leave-handoff.md`](docs/right-to-leave-handoff.md).
+
+## CLI & Development Reference (`v0.5.5`)
 
 When running from a local source checkout, replace `amnion` with `cargo run --`:
 

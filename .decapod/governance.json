@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "c16c81d5ad62801959b3a134fa39019fd035c77b",
+    "accepted_commit": "e3bd9fe7e47d6d5b9e50c5340324f0b37ee3bf2b",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -41,34 +41,24 @@
     }
   },
   "change": {
-    "id": "change_01MB0768N2BRYVHGF3Q87X9MFS",
-    "base_commit": "c16c81d5ad62801959b3a134fa39019fd035c77b",
+    "id": "change_01MB0CWEEJXGZ2787AM9E3CFTH",
+    "base_commit": "e3bd9fe7e47d6d5b9e50c5340324f0b37ee3bf2b",
     "target_base": "origin/main"
-  },
-  "claims": {
-    "claim_amnion_61_locked_strict_resume": {
-      "statement": "Live amnion CLI and TUI decision-response and resume-admission paths mutate exclusively via DurableDecisionStore::update_locked, gate on readback_decapod_task_binding_strict plus live task-generation/expiry/HEAD/terminal-status/grant checks, retain open checks and report native_resume_possible on rejection, keep read-only commands strictly non-mutating, and never self-authorize Decapod transitions or forge VERIFIED state.",
-      "falsifier": "Any live CLI/TUI mutation calling save_to_path, concurrent resume admitting >1 consumer, changed task generation or expired decision mutating store/clearing open checks/omitting native_resume_possible, read-only command mutating bytes/mtime/creating .lock, or Decapod receiving non-read-only commands fails tests/live_decision_resume_cli_61.rs.",
-      "status": "supported",
-      "proof_refs": [
-        "tests/decision_store_continuity_49.rs",
-        "tests/live_decision_resume_cli_61.rs",
-        "tests/scheduled_signal_decisions_49.rs"
-      ]
-    }
   },
   "checkpoints": [
     {
-      "id": "chk_amnion_61_live_resume",
-      "summary": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61) with strict generation/expiry/HEAD/terminal-status diagnostics, #67 reconstructed-vs-live custody separation, living spec updates, and live-CLI + negative-control integration tests.",
-      "input_digest": "sha256:dbe3865d09530d44033ddcfcf6f89826e4833692a3eaf6b963bcabc25de6eabd",
-      "proof_refs": [
-        "tests/live_decision_resume_cli_61.rs"
-      ]
+      "id": "cp-right-to-leave-docs-67",
+      "summary": "Document The right to leave cross-session handoff in README.md and docs/right-to-leave-handoff.md with living spec updates (#67)",
+      "input_digest": "sha256:fa753b42e6c9705552954770cef633c3292d9dc9ab996fe5584c34d631719d11"
+    },
+    {
+      "id": "cp-right-to-leave-docs-67-final",
+      "summary": "Approve plan and clarify agent-operated Decapod kernel boundary in README.md and docs/right-to-leave-handoff.md (#67)",
+      "input_digest": "sha256:d70cc01d1a997ae0ba3290fa6f3079b87e8b191bbacbfd8dfa0a4e7ee576256f"
     }
   ],
   "intents": {
-    "intent:change_01MB0768N2BRYVHGF3Q87X9MFS": {
+    "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -78,14 +68,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
+      "id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
-      "refined_intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
+      "raw_intent": "Document The right to leave handoff in README and user guide (#67)",
+      "refined_intent": "Document The right to leave handoff in README and user guide (#67)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -98,207 +88,65 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
+      "intent": "Document The right to leave handoff in README and user guide (#67)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Documented live CLI/TUI DurableDecisionStore::update_locked + readback_decapod_task_binding_strict wiring (#61), list_decapod_todos_live task generation readback, reconstructed #67 summary vs live custody separation, and v0.206.2 / v0.5.5 surface update.",
-          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
-          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
-          "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented amnion.decision_action.v1, global --decisions-file, amnion decisions {list,respond,resume} CLI contract, TUI InputMode::RespondDurableDecision, NativeResumePossibility, and LiveDecisionFailureKind (#61).",
-          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
-          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
-          "spec_material_hash": "af599cd90352a71070a42469b8182e50526fe60fa1a29e71fdc1d129c094f4ad"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Documented live locked decision response & single-use resume operations, read-only digest/decisions/check-only posture, and v0.5.5 / v0.206.2 reviewed_sources_digest reconciliation.",
-          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
-          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
-          "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented exclusive OS-locked update_locked mutation (zero save_to_path in live CLI/TUI), read-only load_from_path immutability, fail-closed HEAD/generation/expiry/terminal-status/grant/forged-handoff rejection, and non-authority-forging negative controls (#61).",
-          "reviewed_code_fingerprint": "a37a95cff0ceb05824d7805258d7c0a6f6271d6a9a6040cdc8858810a59e90f3",
-          "reviewed_diff_fingerprint": "50eec76ed4ceaac652c597c6ff63dff4de8eb39c79aaf0c74246f653f190ff89",
-          "spec_material_hash": "0dbb818f4692ee7c6e1e7cc21edad7996f8911c6f6cc20a367a8e5e083f6ee0f"
-        }
-      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Wire DurableDecisionStore::update_locked and readback_decapod_task_binding_strict into live CLI/TUI decision-response and resume paths (#61)",
+      "title": "Document The right to leave handoff in README and user guide (#67)",
       "todo_ids": [
-        "cicd_01mb06ye9mh7ptbc"
+        "docs_01mb0cpgj46v1w0y"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798528138Z"
+      "updated_at": "1798531671Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:172df5ca2e707537abdfe5b5465cfb2c4ed86ba541e9858c720d28910b5e2919",
-      "checks": [
-        {
-          "name": "cargo_clippy",
-          "status": "passed"
-        },
-        {
-          "name": "cargo_fmt",
-          "status": "passed"
-        },
-        {
-          "name": "decision_store_continuity_49",
-          "status": "passed"
-        },
-        {
-          "name": "live_decision_resume_cli_61",
-          "status": "passed"
-        },
-        {
-          "name": "scheduled_signal_decisions_49",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "validation",
+      "artifact_hash": "sha256:e77b4e870119644280827b93ea3d6e85f15f23b0fb577ed979d6f0f580c358e7",
+      "checks": [],
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
+            "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
+            "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
             "kind": "refined",
             "sequence": 3
-          },
-          {
-            "detail": "trajectory:branch_01MB0769C4Z412GG3R5YB1VTW7",
-            "event_id": "event:4",
-            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
-            "kind": "trajectory_step_recorded",
-            "sequence": 4
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 4,
+        "next_sequence": 3,
         "schema_version": "1.1.0",
-        "trajectories": {
-          "branch_01MB0769C4Z412GG3R5YB1VTW7": {
-            "evidence_only": true,
-            "id": "branch_01MB0769C4Z412GG3R5YB1VTW7",
-            "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
-            "steps": [
-              {
-                "action": "validation",
-                "command": "cargo fmt --check",
-                "custody_event_id": "event:4",
-                "observations": [
-                  "src/main.rs",
-                  "src/unattended_intake.rs",
-                  "src/decapod_todo.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/actions.rs",
-                  "src/lib.rs",
-                  "src/fleet.rs",
-                  ".decapod/config.toml",
-                  "src/decapod_todo.rs",
-                  "src/unattended_intake.rs",
-                  "src/actions.rs",
-                  "src/lib.rs",
-                  "src/app.rs",
-                  "src/ui.rs",
-                  "src/main.rs",
-                  "tests/live_decision_resume_cli_61.rs",
-                  ".decapod/config.toml",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/OPERATIONS.md",
-                  ".decapod/managed/specs/SECURITY.md",
-                  "5/5 tests in tests/live_decision_resume_cli_61.rs passed (6-way concurrent CLI resume lock fencing, #67 summary + task-generation change and decision expiry fail-closed with NO action and retained open checks, HEAD drift + 4 terminal statuses + inactive grant + forged handoff, read-only digest/decisions/check-only immutability, TUI [MODE:GOV] locked modal + strict monochrome); cargo fmt --check and cargo clippy --all-targets --all-features -- -D warnings passed with zero warnings; zero save_to_path callers in src/main.rs and src/app.rs."
-                ],
-                "proof_refs": [
-                  "cargo_fmt",
-                  "cargo_clippy",
-                  "live_decision_resume_cli_61",
-                  "decision_store_continuity_49",
-                  "scheduled_signal_decisions_49"
-                ],
-                "scope": [
-                  "root"
-                ],
-                "sequence": 4,
-                "validation_findings": []
-              }
-            ]
-          }
-        }
+        "trajectories": {}
       },
-      "declared_commands": [
-        "cargo clippy --all-targets --all-features -- -D warnings",
-        "cargo fmt --check",
-        "cargo test --test live_decision_resume_cli_61 --test decision_store_continuity_49 --test scheduled_signal_decisions_49"
-      ],
+      "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "5/5 tests in tests/live_decision_resume_cli_61.rs passed (6-way concurrent CLI resume lock fencing, #67 summary + task-generation change and decision expiry fail-closed with NO action and retained open checks, HEAD drift + 4 terminal statuses + inactive grant + forged handoff, read-only digest/decisions/check-only immutability, TUI [MODE:GOV] locked modal + strict monochrome); cargo fmt --check and cargo clippy --all-targets --all-features -- -D warnings passed with zero warnings; zero save_to_path callers in src/main.rs and src/app.rs."
-      ],
-      "inspected_files": [
-        ".decapod/config.toml",
-        "src/actions.rs",
-        "src/app.rs",
-        "src/decapod_todo.rs",
-        "src/fleet.rs",
-        "src/lib.rs",
-        "src/main.rs",
-        "src/ui.rs",
-        "src/unattended_intake.rs"
-      ],
-      "intent_id": "intent:change_01MB0768N2BRYVHGF3Q87X9MFS",
-      "modified_files": [
-        ".decapod/config.toml",
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTERFACES.md",
-        ".decapod/managed/specs/OPERATIONS.md",
-        ".decapod/managed/specs/SECURITY.md",
-        "src/actions.rs",
-        "src/app.rs",
-        "src/decapod_todo.rs",
-        "src/lib.rs",
-        "src/main.rs",
-        "src/ui.rs",
-        "src/unattended_intake.rs",
-        "tests/live_decision_resume_cli_61.rs"
-      ],
+      "evidence": [],
+      "inspected_files": [],
+      "intent_id": "intent:change_01MB0CWEEJXGZ2787AM9E3CFTH",
+      "modified_files": [],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
       ],
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB0769C4Z412GG3R5YB1VTW7",
+      "run_id": "branch_01MB0CWEZ88BDNX35WTSA96WAV",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "cicd_01mb06ye9mh7ptbc",
+      "task_id": "docs_01mb0cpgj46v1w0y",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
