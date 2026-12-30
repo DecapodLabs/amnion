@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1](https://github.com/DecapodLabs/amnion/compare/v0.6.0...v0.6.1) - 2026-12-30
+
+### Other
+
+- Distinguish discovery failures and require active lease evidence (#76, #67)
+- Separate decision lease fixtures from task revisions
+- clarify agent-operated Decapod boundary and approve plan ([#67](https://github.com/DecapodLabs/amnion/pull/67))
+- document The right to leave cross-session handoff ([#67](https://github.com/DecapodLabs/amnion/pull/67))
+
 ## [0.6.0](https://github.com/DecapodLabs/amnion/compare/v0.5.5...v0.6.0) - 2026-12-29
 
 ### Added
