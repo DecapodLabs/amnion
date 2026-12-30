@@ -2832,14 +2832,17 @@ impl DurableDecisionStore {
         F: FnOnce(&mut Self) -> T,
     {
         let _lock = open_decision_store_lock(path)?;
-        let mut store = match fs::read_to_string(path) {
-            Ok(raw) => Self::from_json_snapshot(&raw)?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::new(),
+        let original = match fs::read_to_string(path) {
+            Ok(raw) => Some(Self::from_json_snapshot(&raw)?),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
             Err(err) => return Err(UnattendedIntakeError::Io(err.to_string())),
         };
+        let mut store = original.clone().unwrap_or_else(Self::new);
         let outcome = mutate(&mut store);
-        let json = store.to_json_snapshot()?;
-        write_json_atomic_locked(path, &json)?;
+        // A refused operation must not replace or reformat an unchanged snapshot.
+        if original.as_ref() != Some(&store) {
+            write_json_atomic_locked(path, &store.to_json_snapshot()?)?;
+        }
         Ok(outcome)
     }
 
@@ -4783,6 +4786,15 @@ fn validate_handoff_against_decision(
     decision: &DurableHumanDecision,
     caller_expected_generation: Option<u64>,
 ) -> Option<LiveDecisionFailureKind> {
+    // The responding human and the current lease holder cannot establish
+    // who received a reconstructed summary. Addressed packets are display-only.
+    if handoff.to_principal.is_some() {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "to_principal".to_string(),
+            handoff_value: "addressed".to_string(),
+            decision_value: "recipient unverified".to_string(),
+        });
+    }
     if normalize_repo_slug(&handoff.repo_id) != normalize_repo_slug(&decision.subject.repo_id) {
         return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
             field: "repo_id".to_string(),
@@ -4801,13 +4813,11 @@ fn validate_handoff_against_decision(
             decision_value: decision.subject.subject_rev.clone(),
         });
     }
-    if !handoff.intent_anchor.trim().is_empty()
-        && handoff.intent_anchor.trim() != "intent:unknown"
-        && handoff.intent_anchor.trim() != decision.subject.intent_id.trim()
-    {
+    let intent = handoff.intent_anchor.trim();
+    if matches!(intent, "" | "intent:unknown") || intent != decision.subject.intent_id.trim() {
         return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
             field: "intent_anchor".to_string(),
-            handoff_value: handoff.intent_anchor.clone(),
+            handoff_value: "unverified".to_string(),
             decision_value: decision.subject.intent_id.clone(),
         });
     }
@@ -4988,7 +4998,7 @@ fn build_live_action_report(
         expected_task_generation,
         observed_task_generation,
         context_source,
-        handoff_id: handoff.map(|h| h.handoff_id.clone()),
+        handoff_id: handoff.filter(|_| admitted).map(|h| h.handoff_id.clone()),
         reconstructed_context_grants_authority: false,
         reconstructed_context_transfers_lease: false,
         grants_decapod_authority: false,
@@ -5031,7 +5041,7 @@ pub fn respond_to_durable_decision_live(
         .expected_task_generation
         .or_else(|| req.handoff_summary.map(|h| h.lease_generation));
     let (initial_checks, initial_assumptions) =
-        collect_retained_open_checks(req.handoff_summary, None, req.open_checks);
+        collect_retained_open_checks(None, None, req.open_checks);
 
     if !timestamp_is_plausible(&now) {
         let diag = format!("Invalid RFC3339 timestamp '{now}'");
@@ -5192,8 +5202,14 @@ pub fn respond_to_durable_decision_live(
             );
         };
 
-        let (open_checks, open_assumptions) =
-            collect_retained_open_checks(req.handoff_summary, Some(&decision), req.open_checks);
+        let mismatch = req.handoff_summary.and_then(|handoff| {
+            validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
+        });
+        let (open_checks, open_assumptions) = collect_retained_open_checks(
+            req.handoff_summary.filter(|_| mismatch.is_none()),
+            Some(&decision),
+            req.open_checks,
+        );
 
         let caller_grant = req.grant_id.map(str::trim).filter(|s| !s.is_empty());
         let effective_grant = caller_grant.or(decision.required_grant_id.as_deref());
@@ -5273,13 +5289,10 @@ pub fn respond_to_durable_decision_live(
         }
 
         // 2. Reconstructed handoff provenance check against the live pinned decision subject.
-        if let Some(handoff) = req.handoff_summary
-            && let Some(mismatch) =
-                validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
-        {
+        if let Some(mismatch) = mismatch {
             let diag = format!(
-                "Reconstructed handoff summary '{}' provenance does not match live decision '{}'",
-                handoff.handoff_id, decision.decision_id
+                "Cannot verify reconstructed handoff for live decision '{}'",
+                decision.decision_id
             );
             return build_live_action_report(
                 operation,
@@ -5672,7 +5685,7 @@ fn evaluate_resume_impl(
         .expected_task_generation
         .or_else(|| req.handoff_summary.map(|h| h.lease_generation));
     let (initial_checks, initial_assumptions) =
-        collect_retained_open_checks(req.handoff_summary, None, req.open_checks);
+        collect_retained_open_checks(None, None, req.open_checks);
 
     if !timestamp_is_plausible(&now) {
         let diag = format!("Invalid RFC3339 timestamp '{now}'");
@@ -5833,8 +5846,14 @@ fn evaluate_resume_impl(
             );
         };
 
-        let (open_checks, open_assumptions) =
-            collect_retained_open_checks(req.handoff_summary, Some(&decision), req.open_checks);
+        let mismatch = req.handoff_summary.and_then(|handoff| {
+            validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
+        });
+        let (open_checks, open_assumptions) = collect_retained_open_checks(
+            req.handoff_summary.filter(|_| mismatch.is_none()),
+            Some(&decision),
+            req.open_checks,
+        );
 
         let caller_grant = req.grant_id.map(str::trim).filter(|s| !s.is_empty());
         let effective_grant = caller_grant.or(decision.required_grant_id.as_deref());
@@ -5914,13 +5933,10 @@ fn evaluate_resume_impl(
         }
 
         // 2. Reconstructed handoff provenance check against live decision subject.
-        if let Some(handoff) = req.handoff_summary
-            && let Some(mismatch) =
-                validate_handoff_against_decision(handoff, &decision, req.expected_task_generation)
-        {
+        if let Some(mismatch) = mismatch {
             let diag = format!(
-                "Reconstructed handoff summary '{}' provenance does not match live decision '{}'",
-                handoff.handoff_id, decision.decision_id
+                "Cannot verify reconstructed handoff for live decision '{}'",
+                decision.decision_id
             );
             return build_live_action_report(
                 operation,
