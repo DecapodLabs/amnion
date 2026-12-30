@@ -1316,3 +1316,121 @@ fn tui_inbox_modal_wires_update_locked_strict_readback_and_strict_monochrome() {
         DurableHumanDecisionStatus::RespondedApproved
     );
 }
+
+#[test]
+fn unbound_summaries_neither_admit_nor_disclose_or_replace_the_store() {
+    let temp = tempdir().unwrap();
+    let dir = temp.path();
+    let (repo, head) = init_temp_git_repo(dir, "repo_binding");
+    let status = dir.join("status");
+    let generation = dir.join("generation");
+    fs::write(&status, "in_progress\n").unwrap();
+    fs::write(&generation, "1\n").unwrap();
+    let bin = write_dynamic_fake_decapod(
+        dir,
+        "binding",
+        "task67",
+        &status,
+        &generation,
+        &dir.join("calls"),
+    );
+    let seed = dir.join("seed.json");
+    let summary = dir.join("summary.json");
+    seed_decision_store(
+        &seed,
+        "d67",
+        "repo:fixture",
+        "task67",
+        "intent:67",
+        &head,
+        "2099-01-01T00:00:00Z",
+        None,
+    );
+    write_valid_handoff_summary(
+        &summary,
+        "repo:fixture",
+        &head,
+        "intent:67",
+        1,
+        &["foreign-obligation"],
+    );
+    let packet: Value = serde_json::from_slice(&fs::read(&summary).unwrap()).unwrap();
+    let invoke = |store: &Path, op: &str, flags: &[&str]| {
+        Command::new(amnion_bin())
+            .arg("--repo")
+            .arg(&repo)
+            .arg("--decapod-bin")
+            .arg(&bin)
+            .arg("--decisions-file")
+            .arg(store)
+            .args([
+                "--json",
+                "decisions",
+                op,
+                "--decision-id",
+                "d67",
+                "--handoff-file",
+            ])
+            .arg(&summary)
+            .args([
+                "--open-check",
+                "local-check",
+                "--now",
+                "2026-12-29T06:00:00Z",
+            ])
+            .args(flags)
+            .output()
+            .unwrap()
+    };
+    let original = fs::read(&seed).unwrap();
+    let actor = ["--actor", "human:alice"];
+    assert!(invoke(&seed, "respond", &actor).status.success());
+    let approved = fs::read(&seed).unwrap();
+    for (field, value) in [
+        ("to_principal", "human:alice"),
+        ("to_principal", "agent-1"),
+        ("intent_anchor", "intent:unknown"),
+        ("intent_anchor", "foreign-intent"),
+    ] {
+        let mut foreign = packet.clone();
+        foreign[field] = value.into();
+        foreign["handoff_id"] = "foreign-packet".into();
+        foreign["open_assumptions"] = serde_json::json!(["foreign-assumption"]);
+        let encoded = foreign.to_string();
+        HandoffEnvelopeV2::parse_and_validate(&encoded).expect("display still permitted");
+        fs::write(&summary, encoded).unwrap();
+        for (op, flags, content) in [
+            ("resume", &["--check-only"][..], &approved),
+            ("resume", &[][..], &approved),
+            ("respond", &actor[..], &original),
+            (
+                "respond",
+                &["--actor", "human:alice", "--admit-resume"][..],
+                &original,
+            ),
+        ] {
+            let store = dir.join(format!("{field}-{value}-{op}-{}.json", flags.len()));
+            let compact = serde_json::from_slice::<Value>(content)
+                .unwrap()
+                .to_string();
+            fs::write(&store, &compact).unwrap();
+            let out = invoke(&store, op, flags);
+            assert!(!out.status.success());
+            let raw = String::from_utf8(out.stdout).unwrap();
+            let report: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                report["failure_kind"]["kind"],
+                "handoff_provenance_mismatch"
+            );
+            assert_eq!(report["failure_kind"]["field"], field);
+            assert_eq!(report["action_taken"], "none");
+            assert_eq!(report["admitted"], false);
+            assert_eq!(report["open_checks"], serde_json::json!(["local-check"]));
+            assert!(!raw.contains("foreign-"));
+            assert_eq!(fs::read_to_string(&store).unwrap(), compact);
+            if flags.contains(&"--check-only") {
+                assert!(!store.with_extension("json.lock").exists());
+            }
+        }
+    }
+}
