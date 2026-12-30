@@ -953,7 +953,7 @@ pub struct DecapodTodoList {
 }
 
 /// Live Decapod todo entry pairing the canonical `DecapodTodoRecord` with its
-/// optional generation / revision counter observed from `decapod todo list`.
+/// optional lease generation observed from `decapod todo list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecapodTodoLiveEntry {
     pub record: DecapodTodoRecord,
@@ -1224,8 +1224,7 @@ pub fn list_decapod_todos_with_status(
 }
 
 /// Lists live Decapod todos in `repo_root` together with their observed
-/// task generation / revision counter (`lease_generation`, `task_generation`,
-/// `generation`, or `revision`). Strictly read-only (`decapod todo list`).
+/// lease generation, where available. A task revision tracks unrelated edits.
 pub fn list_decapod_todos_live(
     repo_root: &Path,
     status: Option<&str>,
@@ -1312,24 +1311,64 @@ pub fn list_decapod_todos_live(
 }
 
 fn extract_todo_generation(entry: &Value) -> Option<u64> {
-    let candidates = [
-        entry.get("lease_generation"),
-        entry.get("task_generation"),
-        entry.get("generation"),
-        entry.get("revision"),
-        entry.pointer("/lease/generation"),
-    ];
-    for candidate in candidates.into_iter().flatten() {
-        if let Some(n) = candidate.as_u64() {
-            return Some(n);
-        }
-        if let Some(s) = candidate.as_str()
-            && let Ok(n) = s.trim().parse::<u64>()
-        {
-            return Some(n);
-        }
+    let value = entry
+        .get("lease_generation")
+        .or_else(|| entry.pointer("/lease/generation"))?;
+    value
+        .as_u64()
+        .or_else(|| value.as_str()?.trim().parse().ok())
+        .filter(|n| *n > 0)
+}
+
+/// A released task can retain its old generation. Require the live claim itself.
+pub(crate) fn active_lease_generation(
+    repo_root: &Path,
+    task_id: &str,
+    decapod_bin: Option<&Path>,
+) -> Option<u64> {
+    let output = Command::new(resolve_decapod_bin(decapod_bin))
+        .current_dir(repo_root)
+        .env("DECAPOD_CLAIM_AUTORUN", "0")
+        .args([
+            "todo",
+            "claim-status",
+            "--id",
+            task_id,
+            "--format",
+            "json",
+            "--headless",
+        ])
+        .output()
+        .ok()?;
+    let raw: Value = serde_json::from_slice(&output.stdout).ok()?;
+    let claim = raw.get("claim_status")?;
+    if !output.status.success()
+        || raw["cmd"] != "todo.claim-status"
+        || raw["source"] != "state"
+        || raw["status"] != "ok"
+        || raw["id"] != task_id
+        || claim["task_status"] != "in_progress"
+        || claim["assigned_to"].as_str()?.trim().is_empty()
+        || !matches!(
+            claim["lease_authority"].as_str()?,
+            "local_single_host" | "remote_cas_authoritative"
+        )
+    {
+        return None;
     }
-    None
+    let expiry = claim["lease_expires_at"]
+        .as_str()?
+        .strip_suffix('Z')?
+        .parse::<u64>()
+        .ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    if expiry <= now {
+        return None;
+    }
+    extract_todo_generation(claim)
 }
 
 fn classify_command_failure(

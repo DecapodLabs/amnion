@@ -242,7 +242,7 @@ enum DecisionCommand {
         /// Optional Git subject revision override (verified against live HEAD & decision subject)
         #[arg(long)]
         subject_rev: Option<String>,
-        /// Optional expected live Decapod task generation/revision pin
+        /// Optional expected live Decapod lease generation pin
         #[arg(long)]
         expected_generation: Option<u64>,
         /// Optional reconstructed `#67` handoff summary JSON (`amnion.handoff-summary.v2`)
@@ -278,7 +278,7 @@ enum DecisionCommand {
         /// Explicitly mark the required custody grant inactive (fail-closed)
         #[arg(long)]
         grant_inactive: bool,
-        /// Optional expected live Decapod task generation/revision pin
+        /// Optional expected live Decapod lease generation pin
         #[arg(long)]
         expected_generation: Option<u64>,
         /// Optional reconstructed `#67` handoff summary JSON (`amnion.handoff-summary.v2`)

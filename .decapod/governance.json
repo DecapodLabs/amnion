@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
+    "accepted_commit": "c3e8ddceb30cab623d432f9aaa9c81b9ca9fdba0",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -41,19 +41,19 @@
     }
   },
   "change": {
-    "id": "change_01MB0H25JDVVZVTBNXVCWKEWZH",
-    "base_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
+    "id": "change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
+    "base_commit": "c3e8ddceb30cab623d432f9aaa9c81b9ca9fdba0",
     "target_base": "origin/main"
   },
   "checkpoints": [
     {
-      "id": "lease-fixture",
-      "summary": "Require independent revision and generation counters in the decision fixture and limit calls to read-only queries",
-      "input_digest": "sha256:c72de98568f42b33f3ca98008713a5707f650439732122a02359c7aa16ee84cb"
+      "id": "lease-evidence",
+      "summary": "Review the v0.6.0 package inventory and verify generation pins against active lease claims",
+      "input_digest": "sha256:7f438a6018c3c024bfe5a60fdb777460ba091d6d8411c1e2af2194e3e8f220ec"
     }
   ],
   "intents": {
-    "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH": {
+    "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -63,14 +63,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+      "id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Separate lease generations and task revisions in decision fixtures",
-      "refined_intent": "Separate lease generations and task revisions in decision fixtures",
+      "raw_intent": "Implement active lease evidence and reconcile accepted release inventory (#67)\n\nHuman-directed fresh workstream after bounded review on cicd_01mb0k2senzds6dc. Bind release source inventory, then require active leases and distinct counters before first specification review.",
+      "refined_intent": "Implement active lease evidence and reconcile accepted release inventory (#67)\n\nHuman-directed fresh workstream after bounded review on cicd_01mb0k2senzds6dc. Bind release source inventory, then require active leases and distinct counters before first specification review.",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -83,21 +83,21 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Qualify decision fixtures with independent lease and task counters and an exact read-only query allowlist. Verify both test versions against unchanged accepted production code.",
+      "intent": "Reconcile v0.6.0 package inventory after version-only release changes. Read active lease status when checking generation pins, with coverage for changed task revisions and released claims.",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "reflection": {
-        "custody_digest": "sha256:c6fe538605788acf0346aaac681b125120e74026980da286a2a3dc6f264c081e",
+        "custody_digest": "sha256:62b9ece98b55e452ca331292c03c2e07a5b7d852555ac229d64d71e84d4f4fe1",
         "receipts": [
           {
             "evidence": [],
-            "input_digest": "sha256:8d12fb2376749621e9288b1cd8e295bbafb151ef90b7ad56b0a4a2bc8bb9be78",
+            "input_digest": "sha256:632c35d8ce9fdb1db6b962001e1f1bee4557ce80f341c3d91ab3136876416ff5",
             "outcome": {
               "challenge": null,
               "completion_proven": false,
-              "context_digest": "sha256:e89c9848a91503ed740acdca5d17427e8507d334821f187c2c634023a5a355f8",
+              "context_digest": "sha256:1350ca3d5bf3e3ea1c727663502e67a68e1898470dcd9aabcab5832e5d7ab569",
               "disposition": "proceed",
               "execution_blocked": false,
               "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
@@ -107,24 +107,28 @@
               "round": 1,
               "schema_version": "decapod.reflection.v1",
               "terminal": false,
-              "token": "sha256:052f18a7edf5948511b4a63a55107f702955d2eea1224d613674adae2afde2dd"
+              "token": "sha256:b65d678ffd12a3aaa80155a802e8612124949b91dcdce3ef5d03f572005a673d"
             },
             "pending_ids": [],
             "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
             "resolved_ids": [],
-            "submission_id": "lease-readback",
+            "submission_id": "lease-first",
             "touched_paths": [
+              ".decapod/config.toml",
               ".decapod/managed/specs/interfaces.md",
+              "src/decapod_todo.rs",
+              "src/main.rs",
+              "src/unattended_intake.rs",
               "tests/live_decision_resume_cli_61.rs"
             ]
           },
           {
             "evidence": [],
-            "input_digest": "sha256:9cafd9b8d0f4c70bdb2e6c1f18dd925310a6c05d1336f75900eb10e597fffeb0",
+            "input_digest": "sha256:61a0fec360cdbee8ba21aca192e2798faee9b32d8a3ac7f9c94d766f9b8d3c66",
             "outcome": {
               "challenge": null,
               "completion_proven": false,
-              "context_digest": "sha256:961f7d5437f38acdb8d8f8069d99d403fcca89e8ad85fd29740a99d95924552c",
+              "context_digest": "sha256:58dc53bd5402452f660197e73e8b910c2905e612308ba5697a46bf66fd8c8b40",
               "disposition": "proceed",
               "execution_blocked": false,
               "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
@@ -134,19 +138,23 @@
               "round": 2,
               "schema_version": "decapod.reflection.v1",
               "terminal": false,
-              "token": "sha256:85189481be258ba633b360862bfdd43a25f7d5d7836522f6ffb86007faec56fc"
+              "token": "sha256:160e1d9a7a4a811dbf3a38b8e2d8a5c6ecc0d6c50e1bfcd18804780c8a6e6edb"
             },
             "pending_ids": [],
             "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
             "resolved_ids": [],
-            "submission_id": "lease-fixture-final",
+            "submission_id": "lease-reviewed",
             "touched_paths": [
+              ".decapod/config.toml",
               ".decapod/managed/specs/interfaces.md",
+              "src/decapod_todo.rs",
+              "src/main.rs",
+              "src/unattended_intake.rs",
               "tests/live_decision_resume_cli_61.rs"
             ]
           }
         ],
-        "task_id": "bugs_01mb0gzn086j16w7"
+        "task_id": "feat_01mb2akd6vc05e7e"
       },
       "schema_version": "1.1.0",
       "spec_reviews": [
@@ -154,53 +162,61 @@
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Decision admission still uses live readback through the existing Decapod CLI adapter inside the decision store lock.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "reviewed_code_fingerprint": "659c5e68706bf87d7f822e40d8b1366e3dec9a29748d9befa3fadadf49d3ceb8",
+          "reviewed_diff_fingerprint": "24fae96cfada80a8495e91c538b3c486edad611edec8263696f47c084be8ffc4",
           "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Document the independent counters in decision fixtures and the exact permitted read-only queries.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
-          "spec_material_hash": "a77574a9a3588850b21f317894a2738dc8ccd2934986329e7b6d1af9f2622b6d"
+          "reason": "Document the targeted read-only claim query, the independent lease counter and terminal status handling.",
+          "reviewed_code_fingerprint": "659c5e68706bf87d7f822e40d8b1366e3dec9a29748d9befa3fadadf49d3ceb8",
+          "reviewed_diff_fingerprint": "24fae96cfada80a8495e91c538b3c486edad611edec8263696f47c084be8ffc4",
+          "spec_material_hash": "d46f5f779e55507c2b9e9f2e4c399a70d1ebf2627d964057a0e35b4714abce70"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "The configured read-only Decapod CLI path and the existing validation commands remain the operational prerequisites.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "reviewed_code_fingerprint": "659c5e68706bf87d7f822e40d8b1366e3dec9a29748d9befa3fadadf49d3ceb8",
+          "reviewed_diff_fingerprint": "24fae96cfada80a8495e91c538b3c486edad611edec8263696f47c084be8ffc4",
           "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "No new grant, claim, transfer or publication rights. The fixture rejects any command outside the read-only query allowlist.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "reason": "No new grant, claim, transfer or publication rights. Require an assigned authoritative live claim for generation pins.",
+          "reviewed_code_fingerprint": "659c5e68706bf87d7f822e40d8b1366e3dec9a29748d9befa3fadadf49d3ceb8",
+          "reviewed_diff_fingerprint": "24fae96cfada80a8495e91c538b3c486edad611edec8263696f47c084be8ffc4",
           "spec_material_hash": "0dbb818f4692ee7c6e1e7cc21edad7996f8911c6f6cc20a367a8e5e083f6ee0f"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Separate lease generations and task revisions in decision fixtures",
+      "title": "Require active lease evidence for pinned decisions (#67)",
       "todo_ids": [
-        "bugs_01mb0gzn086j16w7"
+        "feat_01mb2akd6vc05e7e"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798535633Z"
+      "updated_at": "1798596228Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:e94b3aa18756360ee264d0ba2eacd019dacbea0315f25d6bd5b183708b21ce98",
+      "artifact_hash": "sha256:dbb03d29fbe4fafc94839294caf3eb5abfcc2eeb76e40eb27c1f205f7fc6ecf9",
       "checks": [
         {
-          "name": "independent-counter-review",
+          "name": "release-version-only",
+          "status": "passed"
+        },
+        {
+          "name": "reviewed-implementation-parity",
+          "status": "passed"
+        },
+        {
+          "name": "staged-diff",
           "status": "passed"
         }
       ],
@@ -209,20 +225,20 @@
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MB0H25V7NM4YHAJTGHK37WAX",
+            "detail": "trajectory:branch_01MB2AN876ABJYSK5WM13B9MNH",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -231,23 +247,32 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MB0H25V7NM4YHAJTGHK37WAX": {
+          "branch_01MB2AN876ABJYSK5WM13B9MNH": {
             "evidence_only": true,
-            "id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "id": "branch_01MB2AN876ABJYSK5WM13B9MNH",
+            "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
             "steps": [
               {
                 "action": "trajectory.record",
+                "command": "git diff 9769a69 HEAD -- Cargo.toml Cargo.lock",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/unattended_intake.rs",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  ".decapod/config.toml",
                   "src/decapod_todo.rs",
-                  "tests/live_decision_resume_cli_61.rs",
+                  "src/unattended_intake.rs",
+                  ".decapod/config.toml",
                   ".decapod/managed/specs/INTERFACES.md",
-                  "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
+                  "src/decapod_todo.rs",
+                  "src/main.rs",
+                  "src/unattended_intake.rs",
+                  "tests/live_decision_resume_cli_61.rs"
                 ],
                 "proof_refs": [
-                  "independent-counter-review"
+                  "release-version-only",
+                  "staged-diff",
+                  "reviewed-implementation-parity"
                 ],
                 "scope": [
                   "root"
@@ -259,18 +284,26 @@
           }
         }
       },
-      "declared_commands": [],
-      "destination": "pull request",
-      "evidence": [
-        "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
+      "declared_commands": [
+        "git diff --cached --check",
+        "git diff 9769a69 HEAD -- Cargo.toml Cargo.lock"
       ],
+      "destination": "pull request",
+      "evidence": [],
       "inspected_files": [
+        ".decapod/config.toml",
+        "Cargo.lock",
+        "Cargo.toml",
         "src/decapod_todo.rs",
         "src/unattended_intake.rs"
       ],
-      "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+      "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
       "modified_files": [
+        ".decapod/config.toml",
         ".decapod/managed/specs/INTERFACES.md",
+        "src/decapod_todo.rs",
+        "src/main.rs",
+        "src/unattended_intake.rs",
         "tests/live_decision_resume_cli_61.rs"
       ],
       "next_transitions": [
@@ -279,10 +312,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
+      "run_id": "branch_01MB2AN876ABJYSK5WM13B9MNH",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01mb0gzn086j16w7",
+      "task_id": "feat_01mb2akd6vc05e7e",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

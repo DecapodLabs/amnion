@@ -33,7 +33,9 @@
 //!   source excerpts, per-worker chatter, or unsolicited channel activation.
 
 use crate::attention_routing::contains_instruction_injection;
-use crate::decapod_todo::{list_decapod_todos, list_decapod_todos_live};
+use crate::decapod_todo::{
+    DecapodTodoError, DecapodTodoLiveList, active_lease_generation, list_decapod_todos_live,
+};
 use crate::events::{
     ObservationCoverageStatus, ObservationPublicationDisposition, ProviderErrorDisposition,
     SourceFreshness, contains_sensitive_material, is_forbidden_private_telemetry_key, now_iso8601,
@@ -2479,7 +2481,7 @@ fn observe_git_head(repo_root: &Path) -> Option<String> {
 fn is_terminal_todo_status(status: &str) -> bool {
     matches!(
         status.trim().to_ascii_lowercase().as_str(),
-        "done" | "closed" | "cancelled" | "canceled" | "archived"
+        "done" | "completed" | "closed" | "cancelled" | "canceled" | "archived"
     )
 }
 
@@ -2568,7 +2570,7 @@ pub fn readback_decapod_task_binding(
         decision_id,
         grant_id,
         grant_active,
-        decapod_bin,
+        &list_decapod_todos_live(repo_root, None, decapod_bin),
         false,
     )
 }
@@ -2576,7 +2578,7 @@ pub fn readback_decapod_task_binding(
 /// Strict canonical readback performing real local `decapod` CLI task readback plus
 /// exact live Git `rev-parse HEAD` verification (required even if Git is unavailable) and
 /// non-terminal task status gating. Never echoes a drifted caller-supplied revision when
-/// live Git HEAD differs; fails closed on terminal statuses (`done`/`closed`/`cancelled`/`archived`),
+/// live Git HEAD differs; fails closed on terminal statuses (`done`/`completed`/`closed`/`cancelled`/`archived`),
 /// inactive grants, or observed Git HEAD drift.
 #[allow(clippy::too_many_arguments)]
 pub fn readback_decapod_task_binding_strict(
@@ -2597,7 +2599,7 @@ pub fn readback_decapod_task_binding_strict(
         decision_id,
         grant_id,
         grant_active,
-        decapod_bin,
+        &list_decapod_todos_live(repo_root, None, decapod_bin),
         true,
     )
 }
@@ -2611,7 +2613,7 @@ fn readback_decapod_task_binding_impl(
     decision_id: &str,
     grant_id: Option<&str>,
     grant_active: bool,
-    decapod_bin: Option<&Path>,
+    live: &Result<DecapodTodoLiveList, DecapodTodoError>,
     strict_git_and_status: bool,
 ) -> CanonicalDecapodReadback {
     let expected_rev = expected_subject_rev.trim().to_string();
@@ -2624,17 +2626,18 @@ fn readback_decapod_task_binding_impl(
         .map(|g| g.trim().to_string())
         .filter(|g| !g.is_empty());
 
-    match list_decapod_todos(repo_root, decapod_bin) {
+    match live {
         Ok(list) => {
             if let Some(found) = list
                 .items
-                .into_iter()
+                .iter()
+                .map(|entry| &entry.record)
                 .find(|t| t.id.trim() == task_id.trim())
             {
                 if expected_rev.is_empty() {
                     return CanonicalDecapodReadback {
                         repo_id: expected_repo_id.trim().to_string(),
-                        task_id: found.id,
+                        task_id: found.id.clone(),
                         subject_rev: effective_rev,
                         decision_id: decision_id.trim().to_string(),
                         grant_id: normalized_grant,
@@ -4506,8 +4509,7 @@ fn collect_retained_open_checks(
 }
 
 /// Performs live strict canonical Decapod + Git HEAD + task-generation readback by
-/// invoking `readback_decapod_task_binding_strict` and read-only `decapod todo list`
-/// metadata inspection. Never mutates Decapod or Git state.
+/// using one task listing and a targeted claim-status read for a pinned lease. Never mutates Decapod or Git state.
 #[allow(clippy::too_many_arguments)]
 pub fn assess_strict_decapod_task_readback(
     repo_root: &Path,
@@ -4520,7 +4522,8 @@ pub fn assess_strict_decapod_task_readback(
     expected_task_generation: Option<u64>,
     decapod_bin: Option<&Path>,
 ) -> StrictTaskReadbackAssessment {
-    let readback = readback_decapod_task_binding_strict(
+    let live = list_decapod_todos_live(repo_root, None, decapod_bin);
+    let readback = readback_decapod_task_binding_impl(
         repo_root,
         expected_repo_id,
         task_id,
@@ -4528,7 +4531,8 @@ pub fn assess_strict_decapod_task_readback(
         decision_id,
         grant_id,
         grant_active,
-        decapod_bin,
+        &live,
+        true,
     );
 
     let observed_head_rev = if readback.subject_rev.trim().is_empty() {
@@ -4543,19 +4547,21 @@ pub fn assess_strict_decapod_task_readback(
             .is_none_or(|obs| !obs.eq_ignore_ascii_case(expected_rev));
 
     let (readback_offline, task_missing, observed_task_status, observed_task_generation) =
-        match list_decapod_todos_live(repo_root, None, decapod_bin) {
+        match live {
             Ok(live_list) => {
                 if let Some(found) = live_list
                     .items
                     .into_iter()
                     .find(|entry| entry.record.id.trim() == task_id.trim())
                 {
-                    (
-                        false,
-                        false,
-                        Some(found.record.status),
-                        found.task_generation,
-                    )
+                    let generation = if expected_task_generation.is_none() {
+                        found.task_generation
+                    } else if found.record.status == "in_progress" {
+                        active_lease_generation(repo_root, task_id.trim(), decapod_bin)
+                    } else {
+                        None
+                    };
+                    (false, false, Some(found.record.status), generation)
                 } else {
                     (false, true, None, None)
                 }
@@ -4709,7 +4715,7 @@ fn classify_strict_readback_failure(
     if assessment.generation_unverifiable {
         let expected_generation = assessment.expected_task_generation.unwrap_or(0);
         let diag = format!(
-            "Live Decapod todo readback for task '{task_id}' omitted task generation/revision; cannot verify expected generation {expected_generation}"
+            "Live Decapod todo readback for task '{task_id}' has no verifiable active lease for expected generation {expected_generation}"
         );
         return Some((
             LiveDecisionFailureKind::TaskGenerationUnverifiable {
