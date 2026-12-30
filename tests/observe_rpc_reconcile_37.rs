@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::app::{App, DetailTab, InputMode};
 use amnion::decapod_enrichment::{
     DecapodCapabilitySet, DecapodEnrichmentAdapter, DecapodEnrichmentConfig,
@@ -21,19 +24,9 @@ use ratatui::backend::TestBackend;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use tempfile::tempdir;
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
 
 fn render_screen(app: &App, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
@@ -382,6 +375,10 @@ esac
 
     // Verify unadvertised operations were NEVER invoked on the binary.
     let invocations = fs::read_to_string(&log_file).expect("read log");
+    assert_eq!(
+        invocations.lines().next(),
+        Some("capabilities --format json")
+    );
     for forbidden in [
         "observe.sdlc",
         "observe.verification_envelopes",
@@ -461,6 +458,97 @@ esac
     );
     assert_eq!(inq.sdlc.cbom_blockers.len(), 1);
     assert_eq!(inq.sdlc.cbom_blockers[0].algorithm, "SHA-1");
+}
+
+#[test]
+fn failed_discovery_never_probes_or_exposes_provider_output() {
+    for (reply, diagnostic) in [
+        (None, "launch failed"),
+        (Some("echo private_marker >&2; exit 7"), "exit status: 7"),
+        (Some("echo private_marker"), "invalid response"),
+        (Some("exit 0"), "invalid response"),
+        (
+            Some("echo '{\"capabilities\":[\"inquisition.impact\",null]}'"),
+            "invalid response",
+        ),
+        (
+            Some("echo 'unknown_op: private_marker' >&2; exit 1"),
+            "exit status: 1",
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let log = dir.path().join("calls");
+        let bin = match reply {
+            Some(body) => write_executable(
+                dir.path(),
+                "private_marker",
+                &format!("#!/bin/sh\necho \"$*\" >> calls\n{body}\n"),
+            ),
+            None => dir.path().join("private_marker"),
+        };
+        let projection = DecapodEnrichmentAdapter::new(
+            DecapodEnrichmentConfig::for_repo(dir.path()).with_decapod_bin(bin),
+        )
+        .enrich_inquisition(None);
+        if reply.is_some() {
+            assert_eq!(
+                fs::read_to_string(log).unwrap(),
+                "capabilities --format json\n"
+            );
+        }
+        assert_eq!(projection.unavailable_capability_count(), 10);
+        assert!(matches!(
+            projection.impact.status,
+            InquisitionCapabilityState::CapabilityUnavailable { ref operation, ref reason }
+                if operation == "inquisition.impact" && reason.contains("capabilities") && reason.contains(diagnostic)
+        ));
+        assert!(matches!(
+            projection.overall_freshness,
+            amnion::events::SourceFreshness::Unavailable { .. }
+        ));
+        assert!(!projection.grants_current_readiness);
+        assert!(
+            !serde_json::to_string(&projection)
+                .unwrap()
+                .contains("private_marker")
+        );
+    }
+}
+
+#[test]
+fn only_explicitly_unsupported_discovery_enables_legacy_probes() {
+    for (reply, legacy) in [
+        ("echo '{\"capabilities\":[]}'", false),
+        (
+            "echo \"error: unrecognized subcommand 'capabilities'\" >&2; exit 2",
+            true,
+        ),
+    ] {
+        let dir = tempdir().unwrap();
+        let bin = write_executable(
+            dir.path(),
+            "fake-decapod",
+            &format!(
+                "#!/bin/sh\necho \"$*\" >> calls\nif [ \"$1\" = capabilities ]; then {reply}; else exit 1; fi\n"
+            ),
+        );
+        let projection = DecapodEnrichmentAdapter::new(
+            DecapodEnrichmentConfig::for_repo(dir.path()).with_decapod_bin(bin),
+        )
+        .enrich_inquisition(None);
+        let log = fs::read_to_string(dir.path().join("calls")).unwrap();
+        let mut calls = log.lines();
+        assert_eq!(calls.next(), Some("capabilities --format json"));
+        if legacy {
+            assert_eq!(calls.next(), Some("rpc --op inquisition.impact"));
+            assert!(calls.any(|call| call == "rpc --op observe.telemetry"));
+        } else {
+            assert_eq!(calls.next(), None);
+            assert!(projection.sdlc.compliance_status.is_not_advertised());
+        }
+        assert!(!projection.impact.status.is_available());
+        assert!(!projection.grants_current_readiness);
+    }
 }
 
 #[test]

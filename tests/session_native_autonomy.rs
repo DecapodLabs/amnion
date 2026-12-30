@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::actions::{
     ActionCorrelation, ActionRouter, ContextualRequest, GuardedActionRouter, PincherActionRouter,
     ReceiptState,
@@ -21,7 +24,6 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -104,7 +106,6 @@ fn write_mock_decapod_script(
     observe_timeline_json: &str,
     state_resolve_json: &str,
 ) -> std::path::PathBuf {
-    let script_path = dir.join("mock-decapod.sh");
     let script = format!(
         "#!/bin/sh\n\
          case \"$*\" in\n\
@@ -117,11 +118,7 @@ fn write_mock_decapod_script(
         shell_single_quote(observe_timeline_json),
         shell_single_quote(state_resolve_json),
     );
-    fs::write(&script_path, script).expect("write mock decapod");
-    let mut perms = fs::metadata(&script_path).expect("meta").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&script_path, perms).expect("chmod");
-    script_path
+    write_executable(dir, "mock-decapod.sh", &script)
 }
 
 #[test]

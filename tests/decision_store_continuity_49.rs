@@ -1,10 +1,13 @@
+mod common;
+use common::write_executable;
+
 use amnion::unattended_intake::{
     BlockageClassification, DecisionContinuation, DecisionResumeRejection, DecisionSubject,
     DurableDecisionStore, DurableHumanDecision, HumanDecisionResponse, HumanDecisionResponseKind,
     ResumeVerificationRequest, readback_decapod_task_binding_strict,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -19,19 +22,6 @@ fn locate_git_bin() -> &'static str {
         }
     }
     "git"
-}
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write executable");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&path).expect("stat").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod");
-    }
-    path
 }
 
 #[test]

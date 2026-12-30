@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::events::{
     ObservationCoverageStatus, ObservationPublicationDisposition, PINCHER_HOST_SCHEMA_V1,
     ProviderErrorDisposition, SourceEvent, SourceFreshness, SourceType,
@@ -26,19 +29,9 @@ use amnion::unattended_intake::{
 };
 use serde_json::{Value, json};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use tempfile::tempdir;
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
 
 fn locate_live_decapod() -> Option<PathBuf> {
     if let Some(env_bin) = std::env::var_os("DECAPOD_BIN") {

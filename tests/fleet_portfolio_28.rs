@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::actions::{ActionAckStatus, ActionCorrelation};
 use amnion::app::{App, DetailTab, InputMode};
 use amnion::decapod_enrichment::RpcOpOutcome;
@@ -17,7 +20,6 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use tempfile::tempdir;
 
@@ -509,7 +511,6 @@ fn per_repo_governed_todo_fan_out_produces_independent_action_receipt_acks_28() 
     fs::create_dir_all(repo_fail.join(".decapod")).unwrap();
 
     // Hermetic fake decapod script that succeeds in repo-ok and fails in repo-fail
-    let fake_bin = dir.path().join("fake-decapod");
     let script = r#"#!/bin/sh
 case "$PWD" in
   *repo-fail*)
@@ -522,10 +523,7 @@ case "$PWD" in
     ;;
 esac
 "#;
-    fs::write(&fake_bin, script).unwrap();
-    let mut perms = fs::metadata(&fake_bin).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&fake_bin, perms).unwrap();
+    let fake_bin = write_executable(dir.path(), "fake-decapod", script);
 
     let targets = vec![
         RepoFanOutTarget {

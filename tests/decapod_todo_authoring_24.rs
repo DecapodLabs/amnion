@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::actions::{ActionReceipt, ActionRouter, PincherActionRouter, ReceiptState};
 use amnion::app::{App, InputMode};
 use amnion::decapod_todo::{
@@ -11,20 +14,10 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
 
 fn write_config_toml(repo: &Path, backend: &str) {
     let decapod_dir = repo.join(".decapod");
