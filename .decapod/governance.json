@@ -50,6 +50,11 @@
       "id": "lease-evidence",
       "summary": "Review the v0.6.0 package inventory and verify generation pins against active lease claims",
       "input_digest": "sha256:7f438a6018c3c024bfe5a60fdb777460ba091d6d8411c1e2af2194e3e8f220ec"
+    },
+    {
+      "id": "lease-inventory",
+      "summary": "Review the v0.6.0 package inventory and verify generation pins against active lease claims",
+      "input_digest": "sha256:230178f983d4c99c0f40d994441c77ce717a7d75fbb337173ff551cd992e72e6"
     }
   ],
   "intents": {
@@ -152,6 +157,38 @@
               "src/unattended_intake.rs",
               "tests/live_decision_resume_cli_61.rs"
             ]
+          },
+          {
+            "evidence": [],
+            "input_digest": "sha256:a98bfa46469c6b4c904b23d4b3278ea6ba3b85302432a8f207790f28b3a010ca",
+            "outcome": {
+              "challenge": null,
+              "completion_proven": false,
+              "context_digest": "sha256:4f2ee885823fad763fa952fc2748b1de0d957b4327851ca0fc135779837a2c32",
+              "disposition": "proceed",
+              "execution_blocked": false,
+              "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
+              "progress": "stagnant",
+              "reason": "no_outstanding_reflective_gap",
+              "remaining_rounds": 0,
+              "round": 3,
+              "schema_version": "decapod.reflection.v1",
+              "terminal": false,
+              "token": "sha256:58f699d1beb3cca41cf0c5e04e429b0b88aebe7913619007a49aa279d2f56b83"
+            },
+            "pending_ids": [],
+            "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            "resolved_ids": [],
+            "submission_id": "lease-ops",
+            "touched_paths": [
+              ".decapod/config.toml",
+              ".decapod/managed/specs/interfaces.md",
+              ".decapod/managed/specs/operations.md",
+              "src/decapod_todo.rs",
+              "src/main.rs",
+              "src/unattended_intake.rs",
+              "tests/live_decision_resume_cli_61.rs"
+            ]
           }
         ],
         "task_id": "feat_01mb2akd6vc05e7e"
@@ -175,12 +212,12 @@
           "spec_material_hash": "d46f5f779e55507c2b9e9f2e4c399a70d1ebf2627d964057a0e35b4714abce70"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "The configured read-only Decapod CLI path and the existing validation commands remain the operational prerequisites.",
+          "reason": "Replace a stale duplicate digest with the release inventory review procedure, reviewed v0.6.0 change and unchanged proof obligations.",
           "reviewed_code_fingerprint": "659c5e68706bf87d7f822e40d8b1366e3dec9a29748d9befa3fadadf49d3ceb8",
           "reviewed_diff_fingerprint": "24fae96cfada80a8495e91c538b3c486edad611edec8263696f47c084be8ffc4",
-          "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
+          "spec_material_hash": "af414b3b447a09b12416ae184e9417480b8780199184fe3f0c70344c499cc63c"
         },
         {
           "disposition": "unchanged_with_reason",
@@ -199,14 +236,18 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798596228Z"
+      "updated_at": "1798596451Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:dbb03d29fbe4fafc94839294caf3eb5abfcc2eeb76e40eb27c1f205f7fc6ecf9",
+      "artifact_hash": "sha256:c4740aa8bf7ef0af377134e5b39b5ee3c9b5b4df01a2f7c0ba21f1a476ed8dc4",
       "checks": [
+        {
+          "name": "pre-operations-spec-materiality",
+          "status": "failed"
+        },
         {
           "name": "release-version-only",
           "status": "passed"
@@ -241,10 +282,17 @@
             "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
             "kind": "trajectory_step_recorded",
             "sequence": 4
+          },
+          {
+            "detail": "trajectory:branch_01MB2AN876ABJYSK5WM13B9MNH",
+            "event_id": "event:5",
+            "intent_id": "intent:change_01MB2AN7ZA5EYNQBJZWXW1H6RX",
+            "kind": "trajectory_step_recorded",
+            "sequence": 5
           }
         ],
         "knowledge_candidates": [],
-        "next_sequence": 4,
+        "next_sequence": 5,
         "schema_version": "1.1.0",
         "trajectories": {
           "branch_01MB2AN876ABJYSK5WM13B9MNH": {
@@ -279,6 +327,36 @@
                 ],
                 "sequence": 4,
                 "validation_findings": []
+              },
+              {
+                "action": "trajectory.record",
+                "command": "git diff 9769a69 HEAD -- Cargo.toml Cargo.lock",
+                "custody_event_id": "event:5",
+                "observations": [
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  ".decapod/config.toml",
+                  "src/decapod_todo.rs",
+                  "src/unattended_intake.rs",
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/config.toml",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  "src/decapod_todo.rs",
+                  "src/main.rs",
+                  "src/unattended_intake.rs",
+                  "tests/live_decision_resume_cli_61.rs"
+                ],
+                "proof_refs": [
+                  "release-version-only",
+                  "staged-diff",
+                  "reviewed-implementation-parity",
+                  "pre-operations-spec-materiality"
+                ],
+                "scope": [
+                  "root"
+                ],
+                "sequence": 5,
+                "validation_findings": []
               }
             ]
           }
@@ -301,6 +379,7 @@
       "modified_files": [
         ".decapod/config.toml",
         ".decapod/managed/specs/INTERFACES.md",
+        ".decapod/managed/specs/OPERATIONS.md",
         "src/decapod_todo.rs",
         "src/main.rs",
         "src/unattended_intake.rs",
