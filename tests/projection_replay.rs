@@ -1,3 +1,8 @@
+#[cfg(unix)]
+mod common;
+#[cfg(unix)]
+use common::write_executable;
+
 use amnion::actions::{ActionReceipt, ActionRouter, ReceiptState};
 use amnion::app::{App, DetailTab, UiPreferences};
 use amnion::decapod_enrichment::{
@@ -567,10 +572,8 @@ fn restart_and_recovery_replay_is_deterministic_and_preserves_ui_selection() {
 #[test]
 fn pincher_cli_adapter_and_action_router_work_end_to_end() {
     use amnion::actions::PincherActionRouter;
-    use std::os::unix::fs::PermissionsExt;
 
     let dir = tempdir().expect("tempdir");
-    let mock_bin = dir.path().join("mock-pincher");
     let script = r#"#!/bin/sh
 cmd="$1"
 shift
@@ -611,10 +614,7 @@ case "$cmd" in
     ;;
 esac
 "#;
-    fs::write(&mock_bin, script).expect("write script");
-    let mut perms = fs::metadata(&mock_bin).expect("meta").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&mock_bin, perms).expect("chmod");
+    let mock_bin = write_executable(dir.path(), "mock-pincher", script);
 
     let mut adapter = PincherSourceAdapter::new(
         PincherSourceConfig::for_repo(dir.path()).with_pincher_bin(&mock_bin),

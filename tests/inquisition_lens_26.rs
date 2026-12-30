@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::app::{App, DetailTab};
 use amnion::decapod_enrichment::{
     DecapodEnrichmentAdapter, DecapodEnrichmentConfig, InquisitionRpcInputs, RpcOpOutcome,
@@ -14,20 +17,8 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::{Value, json};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::tempdir;
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
 
 fn render_screen(app: &App, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);

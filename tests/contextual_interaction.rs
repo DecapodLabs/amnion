@@ -1,3 +1,8 @@
+#[cfg(unix)]
+mod common;
+#[cfg(unix)]
+use common::write_executable;
+
 use amnion::actions::{
     ActionAckStatus, ActionExecutor, ActionOperation, ActionReceipt, ActionReceiptAck,
     ActionRouter, ContextualRequest, GuardedActionRouter, PendingAckLifecycle,
@@ -395,20 +400,15 @@ fn read_only_mode_blocks_all_mutating_actions_and_routes_explain_safely() {
 #[test]
 fn pincher_cli_routes_read_only_explain_and_governed_change_with_selection_context() {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
 
     let dir = tempdir().expect("tempdir");
     let log_file = dir.path().join("invocations.log");
-    let mock_bin = dir.path().join("mock-pincher");
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncmd=\"$1\"\ncase \"$cmd\" in\n  explain)\n    printf '{{\"request_id\":\"req-exp-1\",\"message\":\"explanation ready\"}}'\n    ;;\n  run)\n    printf '{{\"request_id\":\"req-gov-1\",\"intent_id\":\"intent/fresh\",\"message\":\"fresh governed intent admitted\"}}'\n    ;;\n  *)\n    exit 2\n    ;;\nesac\n",
         log_file.display()
     );
-    fs::write(&mock_bin, script).expect("write mock pincher");
-    let mut perms = fs::metadata(&mock_bin).expect("meta").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&mock_bin, perms).expect("chmod");
+    let mock_bin = write_executable(dir.path(), "mock-pincher", &script);
 
     let sel = SelectionContext::new(
         "repo:amnion",

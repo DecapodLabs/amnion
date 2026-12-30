@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
+    "accepted_commit": "c3e8ddceb30cab623d432f9aaa9c81b9ca9fdba0",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -41,19 +41,19 @@
     }
   },
   "change": {
-    "id": "change_01MB0H25JDVVZVTBNXVCWKEWZH",
-    "base_commit": "9769a69032cdd968a19dd525b77d8eec32a6d7e3",
+    "id": "change_01MB2J29DV4C0C87DS9F9ZVV0W",
+    "base_commit": "c3e8ddceb30cab623d432f9aaa9c81b9ca9fdba0",
     "target_base": "origin/main"
   },
   "checkpoints": [
     {
-      "id": "lease-fixture",
-      "summary": "Require independent revision and generation counters in the decision fixture and limit calls to read-only queries",
-      "input_digest": "sha256:c72de98568f42b33f3ca98008713a5707f650439732122a02359c7aa16ee84cb"
+      "id": "discovery-proof",
+      "summary": "Isolate executable fixtures and verify evidence for capability discovery and active lease pins",
+      "input_digest": "sha256:f2fc3787e90f295fd85d05bc557b878badfc2c9577a6fb5b5a19eb6d64bb7058"
     }
   ],
   "intents": {
-    "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH": {
+    "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -63,14 +63,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+      "id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Separate lease generations and task revisions in decision fixtures",
-      "refined_intent": "Separate lease generations and task revisions in decision fixtures",
+      "raw_intent": "Distinguish failed discovery from explicit legacy support (#76)\n\nKeep negotiated RPC calls within the advertised set. Preserve the explicit unsupported-command compatibility path. Report failed launch, unsuccessful command and malformed capabilities without exposing provider output or probing unadvertised operations. Exercise the fixture invocation log and projected evidence.",
+      "refined_intent": "Distinguish failed discovery from explicit legacy support (#76)\n\nKeep negotiated RPC calls within the advertised set. Preserve the explicit unsupported-command compatibility path. Report failed launch, unsuccessful command and malformed capabilities without exposing provider output or probing unadvertised operations. Exercise the fixture invocation log and projected evidence.",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -83,21 +83,21 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Qualify decision fixtures with independent lease and task counters and an exact read-only query allowlist. Verify both test versions against unchanged accepted production code.",
+      "intent": "Require evidence for active lease pins and legacy capability fallback. Keep malformed discovery unavailable, isolate fixture writers from concurrent forks and reconcile the v0.6.0 inventory without changing proof commands.",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
       "reflection": {
-        "custody_digest": "sha256:c6fe538605788acf0346aaac681b125120e74026980da286a2a3dc6f264c081e",
+        "custody_digest": "sha256:fcbc30222f374f44bddad6385cf68a0a7aedab00887da4377580db442e0b381d",
         "receipts": [
           {
             "evidence": [],
-            "input_digest": "sha256:8d12fb2376749621e9288b1cd8e295bbafb151ef90b7ad56b0a4a2bc8bb9be78",
+            "input_digest": "sha256:0d39745287f6bbf17ad7e709b3e9e7fe5aa278dfdb0ce8596af51857292733e8",
             "outcome": {
               "challenge": null,
               "completion_proven": false,
-              "context_digest": "sha256:e89c9848a91503ed740acdca5d17427e8507d334821f187c2c634023a5a355f8",
+              "context_digest": "sha256:d1c26e459dabfa0f7349d15f5c06e52c4849fd9ac7e867410b9cf8a6da660714",
               "disposition": "proceed",
               "execution_blocked": false,
               "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
@@ -107,24 +107,46 @@
               "round": 1,
               "schema_version": "decapod.reflection.v1",
               "terminal": false,
-              "token": "sha256:052f18a7edf5948511b4a63a55107f702955d2eea1224d613674adae2afde2dd"
+              "token": "sha256:de12621daa7297c3654213aa1245a60ab9aac4217b2231dd91767d77660b9bc1"
             },
             "pending_ids": [],
             "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
             "resolved_ids": [],
-            "submission_id": "lease-readback",
+            "submission_id": "initial",
             "touched_paths": [
+              ".decapod/config.toml",
               ".decapod/managed/specs/interfaces.md",
-              "tests/live_decision_resume_cli_61.rs"
+              ".decapod/managed/specs/operations.md",
+              ".decapod/managed/specs/validation.md",
+              "src/decapod_enrichment.rs",
+              "src/decapod_todo.rs",
+              "src/main.rs",
+              "src/unattended_intake.rs",
+              "tests/common/mod.rs",
+              "tests/contextual_interaction.rs",
+              "tests/decapod_todo_authoring_24.rs",
+              "tests/decision_store_continuity_49.rs",
+              "tests/fleet_portfolio_28.rs",
+              "tests/inquisition_lens_26.rs",
+              "tests/intent_intake_conformance_34.rs",
+              "tests/live_decision_resume_cli_61.rs",
+              "tests/observe_rpc_reconcile_37.rs",
+              "tests/pr_review_workbench_29.rs",
+              "tests/projection_replay.rs",
+              "tests/scheduled_signal_decisions_49.rs",
+              "tests/sdlc_postmortem_todos_27.rs",
+              "tests/session_native_autonomy.rs",
+              "tests/thread_interaction_conformance_35.rs",
+              "tests/ticket_intake_31.rs"
             ]
           },
           {
             "evidence": [],
-            "input_digest": "sha256:9cafd9b8d0f4c70bdb2e6c1f18dd925310a6c05d1336f75900eb10e597fffeb0",
+            "input_digest": "sha256:6b32af6268db37c3adbb18cf8435aa11be10927502c1685349b1b315c366b33b",
             "outcome": {
               "challenge": null,
               "completion_proven": false,
-              "context_digest": "sha256:961f7d5437f38acdb8d8f8069d99d403fcca89e8ad85fd29740a99d95924552c",
+              "context_digest": "sha256:d122700e01d6de911b83a951eb5897c5ded183fa96ef56422e142b701f19895f",
               "disposition": "proceed",
               "execution_blocked": false,
               "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
@@ -134,73 +156,103 @@
               "round": 2,
               "schema_version": "decapod.reflection.v1",
               "terminal": false,
-              "token": "sha256:85189481be258ba633b360862bfdd43a25f7d5d7836522f6ffb86007faec56fc"
+              "token": "sha256:95dfe8a0bc4dc7b122b2bdd7faab2c031057e2929f4b1c96763c837238d2f2dd"
             },
             "pending_ids": [],
             "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
             "resolved_ids": [],
-            "submission_id": "lease-fixture-final",
+            "submission_id": "reviewed",
             "touched_paths": [
+              ".decapod/config.toml",
               ".decapod/managed/specs/interfaces.md",
-              "tests/live_decision_resume_cli_61.rs"
+              ".decapod/managed/specs/operations.md",
+              ".decapod/managed/specs/validation.md",
+              "src/decapod_enrichment.rs",
+              "src/decapod_todo.rs",
+              "src/main.rs",
+              "src/unattended_intake.rs",
+              "tests/common/mod.rs",
+              "tests/contextual_interaction.rs",
+              "tests/decapod_todo_authoring_24.rs",
+              "tests/decision_store_continuity_49.rs",
+              "tests/fleet_portfolio_28.rs",
+              "tests/inquisition_lens_26.rs",
+              "tests/intent_intake_conformance_34.rs",
+              "tests/live_decision_resume_cli_61.rs",
+              "tests/observe_rpc_reconcile_37.rs",
+              "tests/pr_review_workbench_29.rs",
+              "tests/projection_replay.rs",
+              "tests/scheduled_signal_decisions_49.rs",
+              "tests/sdlc_postmortem_todos_27.rs",
+              "tests/session_native_autonomy.rs",
+              "tests/thread_interaction_conformance_35.rs",
+              "tests/ticket_intake_31.rs"
             ]
           }
         ],
-        "task_id": "bugs_01mb0gzn086j16w7"
+        "task_id": "cicd_01mb2cyds25ba0n1"
       },
       "schema_version": "1.1.0",
       "spec_reviews": [
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Decision admission still uses live readback through the existing Decapod CLI adapter inside the decision store lock.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "reason": "The existing read-only CLI adapter and locked decision store remain the authority boundaries. Shared script creation is confined to integration tests.",
+          "reviewed_code_fingerprint": "c42efff11ac1345571f7d5deca8908185a1d26b5e24f152ea5a8bce2ebd193c7",
+          "reviewed_diff_fingerprint": "9c473856ffbdf3d590fcc8e2967622eaaf3f8b9a31fd800b1647a151d9748335",
           "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Document the independent counters in decision fixtures and the exact permitted read-only queries.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
-          "spec_material_hash": "a77574a9a3588850b21f317894a2738dc8ccd2934986329e7b6d1af9f2622b6d"
+          "reason": "Document active lease pins and distinguish unsupported discovery from invalid or missing capability evidence.",
+          "reviewed_code_fingerprint": "c42efff11ac1345571f7d5deca8908185a1d26b5e24f152ea5a8bce2ebd193c7",
+          "reviewed_diff_fingerprint": "9c473856ffbdf3d590fcc8e2967622eaaf3f8b9a31fd800b1647a151d9748335",
+          "spec_material_hash": "46a720ec99208e314fe64fd7d46d5ae4207685225b0e6edf774eab9e32574ff7"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "The configured read-only Decapod CLI path and the existing validation commands remain the operational prerequisites.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
-          "spec_material_hash": "9362669433f30f15239f8ac0a35f855412275fea48905ef0900685e60457937f"
+          "reason": "Specify the reviewed version-only v0.6.0 inventory and preserve accepted command obligations.",
+          "reviewed_code_fingerprint": "c42efff11ac1345571f7d5deca8908185a1d26b5e24f152ea5a8bce2ebd193c7",
+          "reviewed_diff_fingerprint": "9c473856ffbdf3d590fcc8e2967622eaaf3f8b9a31fd800b1647a151d9748335",
+          "spec_material_hash": "af414b3b447a09b12416ae184e9417480b8780199184fe3f0c70344c499cc63c"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "No new grant, claim, transfer or publication rights. The fixture rejects any command outside the read-only query allowlist.",
-          "reviewed_code_fingerprint": "ac9b89afbb562c61548f3a48863d15bda0d9d713655569735eaee487af715436",
-          "reviewed_diff_fingerprint": "1607175157e58797e2fe5dc5675a9db5206f791ce6663049f46809a75eca2e76",
+          "reason": "No new grant, transfer or mutation authority. Unavailable discovery exposes no provider response or path, and pinned readback requires current assigned leases.",
+          "reviewed_code_fingerprint": "c42efff11ac1345571f7d5deca8908185a1d26b5e24f152ea5a8bce2ebd193c7",
+          "reviewed_diff_fingerprint": "9c473856ffbdf3d590fcc8e2967622eaaf3f8b9a31fd800b1647a151d9748335",
           "spec_material_hash": "0dbb818f4692ee7c6e1e7cc21edad7996f8911c6f6cc20a367a8e5e083f6ee0f"
         }
       ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Separate lease generations and task revisions in decision fixtures",
+      "title": "Keep unavailable discovery and active lease evidence distinct (#76, #67)",
       "todo_ids": [
-        "bugs_01mb0gzn086j16w7"
+        "cicd_01mb2cyds25ba0n1"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798535633Z"
+      "updated_at": "1798603802Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:e94b3aa18756360ee264d0ba2eacd019dacbea0315f25d6bd5b183708b21ce98",
+      "artifact_hash": "sha256:cfda006f394efa374cbcec6200b21b02d15149795cf621b81de8a5c67ecbc395",
       "checks": [
         {
-          "name": "independent-counter-review",
+          "name": "active-lease-source-parity",
+          "status": "passed"
+        },
+        {
+          "name": "release-version-only",
+          "status": "passed"
+        },
+        {
+          "name": "staged-diff",
           "status": "passed"
         }
       ],
@@ -209,20 +261,20 @@
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MB0H25V7NM4YHAJTGHK37WAX",
+            "detail": "trajectory:branch_01MB2J29NKZ2B5EAKN3F6ZH7T2",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "intent_id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -231,23 +283,52 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MB0H25V7NM4YHAJTGHK37WAX": {
+          "branch_01MB2J29NKZ2B5EAKN3F6ZH7T2": {
             "evidence_only": true,
-            "id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
-            "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+            "id": "branch_01MB2J29NKZ2B5EAKN3F6ZH7T2",
+            "intent_id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
             "steps": [
               {
                 "action": "trajectory.record",
+                "command": "git diff 9769a69 HEAD -- Cargo.toml Cargo.lock",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/unattended_intake.rs",
+                  "Cargo.toml",
+                  "Cargo.lock",
+                  "tests/inquisition_lens_26.rs",
+                  "tests/observe_rpc_reconcile_37.rs",
+                  "src/decapod_enrichment.rs",
                   "src/decapod_todo.rs",
-                  "tests/live_decision_resume_cli_61.rs",
+                  "src/unattended_intake.rs",
+                  ".decapod/config.toml",
                   ".decapod/managed/specs/INTERFACES.md",
-                  "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
+                  ".decapod/managed/specs/OPERATIONS.md",
+                  ".decapod/managed/specs/VALIDATION.md",
+                  "src/decapod_enrichment.rs",
+                  "src/decapod_todo.rs",
+                  "src/main.rs",
+                  "src/unattended_intake.rs",
+                  "tests/common/mod.rs",
+                  "tests/contextual_interaction.rs",
+                  "tests/decapod_todo_authoring_24.rs",
+                  "tests/decision_store_continuity_49.rs",
+                  "tests/fleet_portfolio_28.rs",
+                  "tests/inquisition_lens_26.rs",
+                  "tests/intent_intake_conformance_34.rs",
+                  "tests/live_decision_resume_cli_61.rs",
+                  "tests/observe_rpc_reconcile_37.rs",
+                  "tests/pr_review_workbench_29.rs",
+                  "tests/projection_replay.rs",
+                  "tests/scheduled_signal_decisions_49.rs",
+                  "tests/sdlc_postmortem_todos_27.rs",
+                  "tests/session_native_autonomy.rs",
+                  "tests/thread_interaction_conformance_35.rs",
+                  "tests/ticket_intake_31.rs"
                 ],
                 "proof_refs": [
-                  "independent-counter-review"
+                  "release-version-only",
+                  "staged-diff",
+                  "active-lease-source-parity"
                 ],
                 "scope": [
                   "root"
@@ -259,19 +340,47 @@
           }
         }
       },
-      "declared_commands": [],
+      "declared_commands": [
+        "git diff --cached --check",
+        "git diff 9769a69 HEAD -- Cargo.toml Cargo.lock"
+      ],
       "destination": "pull request",
-      "evidence": [
-        "Two local Decapod releases showed revision 2 on generation 1 and revision 4 on generation 2. Keep production source unchanged and use an independent revision for every decision fixture."
-      ],
+      "evidence": [],
       "inspected_files": [
+        "Cargo.lock",
+        "Cargo.toml",
+        "src/decapod_enrichment.rs",
         "src/decapod_todo.rs",
-        "src/unattended_intake.rs"
+        "src/unattended_intake.rs",
+        "tests/inquisition_lens_26.rs",
+        "tests/observe_rpc_reconcile_37.rs"
       ],
-      "intent_id": "intent:change_01MB0H25JDVVZVTBNXVCWKEWZH",
+      "intent_id": "intent:change_01MB2J29DV4C0C87DS9F9ZVV0W",
       "modified_files": [
+        ".decapod/config.toml",
         ".decapod/managed/specs/INTERFACES.md",
-        "tests/live_decision_resume_cli_61.rs"
+        ".decapod/managed/specs/OPERATIONS.md",
+        ".decapod/managed/specs/VALIDATION.md",
+        "src/decapod_enrichment.rs",
+        "src/decapod_todo.rs",
+        "src/main.rs",
+        "src/unattended_intake.rs",
+        "tests/common/mod.rs",
+        "tests/contextual_interaction.rs",
+        "tests/decapod_todo_authoring_24.rs",
+        "tests/decision_store_continuity_49.rs",
+        "tests/fleet_portfolio_28.rs",
+        "tests/inquisition_lens_26.rs",
+        "tests/intent_intake_conformance_34.rs",
+        "tests/live_decision_resume_cli_61.rs",
+        "tests/observe_rpc_reconcile_37.rs",
+        "tests/pr_review_workbench_29.rs",
+        "tests/projection_replay.rs",
+        "tests/scheduled_signal_decisions_49.rs",
+        "tests/sdlc_postmortem_todos_27.rs",
+        "tests/session_native_autonomy.rs",
+        "tests/thread_interaction_conformance_35.rs",
+        "tests/ticket_intake_31.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -279,10 +388,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB0H25V7NM4YHAJTGHK37WAX",
+      "run_id": "branch_01MB2J29NKZ2B5EAKN3F6ZH7T2",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "bugs_01mb0gzn086j16w7",
+      "task_id": "cicd_01mb2cyds25ba0n1",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

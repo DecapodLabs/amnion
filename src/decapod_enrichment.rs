@@ -40,20 +40,17 @@ impl DecapodCapabilitySet {
 
     pub fn parse_json(raw: &str) -> Option<Self> {
         let val = parse_rpc_json(raw)?;
-        let caps = val.get("capabilities").and_then(Value::as_array)?;
+        if val["success"].as_bool() == Some(false) {
+            return None;
+        }
+        let caps = val.get("capabilities")?.as_array()?;
         let mut operations = BTreeSet::new();
         for item in caps {
-            if let Some(name) = item.get("name").and_then(Value::as_str) {
-                let trimmed = name.trim();
-                if !trimmed.is_empty() {
-                    operations.insert(trimmed.to_string());
-                }
-            } else if let Some(name) = item.as_str() {
-                let trimmed = name.trim();
-                if !trimmed.is_empty() {
-                    operations.insert(trimmed.to_string());
-                }
+            let name = item.get("name").unwrap_or(item).as_str()?.trim();
+            if name.is_empty() {
+                return None;
             }
+            operations.insert(name.to_owned());
         }
         let version = val
             .get("version")
@@ -88,20 +85,44 @@ fn apply_standard_tool_path(cmd: &mut Command) {
 
 /// Queries `decapod capabilities --format json` read-only to negotiate supported RPC operations (#37).
 pub fn query_decapod_capabilities(bin: &Path, repo: &Path) -> Option<DecapodCapabilitySet> {
+    discover_capabilities(bin, repo).ok().flatten()
+}
+
+// Only an explicit rejection of discovery permits the legacy read-only probes.
+fn discover_capabilities(bin: &Path, repo: &Path) -> Result<Option<DecapodCapabilitySet>, String> {
     let mut cmd = Command::new(bin);
     apply_standard_tool_path(&mut cmd);
     let output = cmd
         .current_dir(repo)
-        .arg("capabilities")
-        .arg("--format")
-        .arg("json")
+        .args(["capabilities", "--format", "json"])
         .output()
-        .ok()?;
+        .map_err(|err| format!("capabilities launch failed: {:?}", err.kind()))?;
     if !output.status.success() {
-        return None;
+        // Older RPC-only shims interpret argv[3] ("json") as the operation.
+        let legacy = serde_json::from_slice::<Value>(&output.stdout).is_ok_and(|v| {
+            v["success"].as_bool() == Some(false)
+                && v.pointer("/context_capsule/spec")
+                    .and_then(Value::as_str)
+                    .is_some_and(|spec| {
+                        let mut fields = spec.split(';').map(str::trim);
+                        matches!(fields.next(), Some("op=capabilities" | "op=json"))
+                            && fields.next() == Some("code=unknown_op")
+                            && fields.next() == Some("class=unsupported_no_recovery")
+                    })
+        });
+        let unknown = output.status.code() == Some(2)
+            && String::from_utf8_lossy(&output.stderr).lines().next()
+                == Some("error: unrecognized subcommand 'capabilities'");
+        if legacy || unknown {
+            return Ok(None);
+        }
+        return Err(format!("capabilities failed: {}", output.status));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    DecapodCapabilitySet::parse_json(&stdout)
+    std::str::from_utf8(&output.stdout)
+        .ok()
+        .and_then(DecapodCapabilitySet::parse_json)
+        .map(Some)
+        .ok_or_else(|| "capabilities returned an invalid response".to_string())
 }
 
 #[derive(Debug, Clone)]
@@ -319,13 +340,11 @@ impl DecapodEnrichmentAdapter {
         commit_anchor: Option<RevisionAnchor>,
     ) -> InquisitionProjection {
         let bin = self.config.effective_bin();
-        let capabilities = query_decapod_capabilities(&bin, &self.config.repo);
+        let capabilities = discover_capabilities(&bin, &self.config.repo);
         let resolved_anchor =
             resolve_git_head_anchor(&self.config.repo, commit_anchor.as_ref()).or(commit_anchor);
 
-        let inputs = if let Some(ref caps) = capabilities
-            && caps.negotiated
-        {
+        let inputs = if let Ok(Some(ref caps)) = capabilities {
             let version_label = caps.version.as_deref().unwrap_or("installed Decapod");
             let query_required = |op: &str| -> RpcOpOutcome {
                 if caps.supports(op) {
@@ -463,28 +482,22 @@ impl DecapodEnrichmentAdapter {
                 capabilities: Some(caps.clone()),
             }
         } else {
-            // Fallback for older Decapod binaries (or mocks) without `capabilities --format json`:
-            // probe directly and degrade truthfully with explicit CapabilityUnavailable states,
-            // while still supplying typed CommitCorrelationRef when a full commit SHA is available.
+            // A discovery failure leaves each surface unavailable without starting any RPC.
+            let probe = |op: &str, params: Option<&Value>| match &capabilities {
+                Err(reason) => RpcOpOutcome::capability_unavailable(op, reason),
+                Ok(_) => run_decapod_rpc_typed_with_params(&bin, &self.config.repo, op, params),
+            };
             let ra_params = resolved_anchor
                 .as_ref()
                 .filter(|a| is_full_hex_commit_sha(&a.commit_sha))
                 .map(build_resource_accounting_params);
             InquisitionRpcInputs {
-                impact: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.impact"),
-                coverage: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.coverage"),
-                root_cause: run_decapod_rpc_typed(
-                    &bin,
-                    &self.config.repo,
-                    "inquisition.root_cause",
-                ),
-                delivery_chain: run_decapod_rpc_typed(
-                    &bin,
-                    &self.config.repo,
-                    "inquisition.delivery_chain",
-                ),
-                handoff: run_decapod_rpc_typed(&bin, &self.config.repo, "inquisition.handoff"),
-                sdlc: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.sdlc"),
+                impact: probe("inquisition.impact", None),
+                coverage: probe("inquisition.coverage", None),
+                root_cause: probe("inquisition.root_cause", None),
+                delivery_chain: probe("inquisition.delivery_chain", None),
+                handoff: probe("inquisition.handoff", None),
+                sdlc: probe("observe.sdlc", None),
                 causal_graph: RpcOpOutcome::not_advertised(
                     "observe.causal_graph",
                     "capabilities not negotiated",
@@ -493,35 +506,18 @@ impl DecapodEnrichmentAdapter {
                     "observe.discover",
                     "capabilities not negotiated",
                 ),
-                supply_chain: run_decapod_rpc_typed(
-                    &bin,
-                    &self.config.repo,
-                    "observe.supply_chain",
-                ),
-                verification_envelopes: run_decapod_rpc_typed(
-                    &bin,
-                    &self.config.repo,
-                    "observe.verification_envelopes",
-                ),
-                resource_accounting: run_decapod_rpc_typed_with_params(
-                    &bin,
-                    &self.config.repo,
-                    "observe.resource_accounting",
-                    ra_params.as_ref(),
-                ),
-                compliance: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.compliance"),
+                supply_chain: probe("observe.supply_chain", None),
+                verification_envelopes: probe("observe.verification_envelopes", None),
+                resource_accounting: probe("observe.resource_accounting", ra_params.as_ref()),
+                compliance: probe("observe.compliance", None),
                 scorecard: RpcOpOutcome::not_advertised(
                     "observe.scorecard",
                     "capabilities not negotiated",
                 ),
-                supervisory: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.supervisory"),
-                telemetry: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.telemetry"),
-                validation_plan: run_decapod_rpc_typed(
-                    &bin,
-                    &self.config.repo,
-                    "observe.validation_plan",
-                ),
-                specs: run_decapod_rpc_typed(&bin, &self.config.repo, "observe.specs"),
+                supervisory: probe("observe.supervisory", None),
+                telemetry: probe("observe.telemetry", None),
+                validation_plan: probe("observe.validation_plan", None),
+                specs: probe("observe.specs", None),
                 commit_anchor: resolved_anchor,
                 capabilities: None,
             }

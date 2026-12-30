@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::actions::ReadOnlyActionRouter;
 use amnion::app::{App, DetailTab, InputMode};
 use amnion::events::RequestMode;
@@ -118,20 +121,33 @@ fn write_dynamic_fake_decapod(
     gen_file: &Path,
     log_path: &Path,
 ) -> PathBuf {
-    let path = dir.join(name);
     let body = format!(
         r#"#!/bin/sh
 set -eu
 printf '%s\n' "$*" >> "{log}"
 if [ "$*" = "todo list --format json --headless" ]; then
   read -r STATUS < "{status}"
-  read -r GEN < "{gen}"
-  printf '{{"cmd":"todo.list","status":"ok","root":".decapod/data","items":[{{"id":"{task_id}","title":"Live governed task","status":"%s","priority":"high","description":"Active task","tags":"runtime","scope":"src/","ref":"issue#61","assigned_to":"agent-1","revision":17,"lease_generation":%s}}]}}\n' "$STATUS" "$GEN"
+  printf '{{"cmd":"todo.list","status":"ok","root":".decapod/data","items":[{{"id":"{task_id}","title":"Live governed task","status":"%s","priority":"high","description":"Active task","tags":"runtime","scope":"src/","ref":"issue#61","assigned_to":"agent-1","revision":17}}]}}\n' "$STATUS"
   exit 0
 elif [ "$*" = "todo claim-status --id {task_id} --format json --headless" ]; then
   read -r GEN < "{gen}"
-  read -r STATUS < "{status}"
-  printf '{{"cmd":"todo.claim-status","status":"ok","source":"state","id":"{task_id}","claim_status":{{"task_status":"%s","assigned_to":"agent-1","lease_authority":"local_single_host","lease_expires_at":"4102444800Z","lease_generation":%s}}}}\n' "$STATUS" "$GEN"
+  HOLDER=agent-1
+  EXPIRY=4102444800Z
+  ID={task_id}
+  read -r STATE < "{status}"
+  AUTHORITY=local_single_host
+  SOURCE=state
+  case "$GEN" in
+    absent) exit 1 ;;
+    provisional) GEN=1; AUTHORITY=local_provisional_offline ;;
+    cached) GEN=1; SOURCE=cache ;;
+    released) GEN=1; HOLDER=""; STATE=open ;;
+    unassigned) GEN=1; HOLDER="" ;;
+    expired) GEN=1; EXPIRY=1Z ;;
+    foreign) GEN=1; ID=other ;;
+    completed) GEN=1; STATE=completed ;;
+  esac
+  printf '{{"cmd":"todo.claim-status","status":"ok","source":"%s","id":"%s","claim_status":{{"task_status":"%s","assigned_to":"%s","lease_authority":"%s","lease_expires_at":"%s","lease_generation":%s}}}}\n' "$SOURCE" "$ID" "$STATE" "$HOLDER" "$AUTHORITY" "$EXPIRY" "$GEN"
   exit 0
 fi
 printf '{{"error":"unexpected non-read-only decapod call: %s"}}\n' "$*" >&2
@@ -142,15 +158,7 @@ exit 99
         gen = gen_file.display(),
         task_id = task_id,
     );
-    fs::write(&path, body).expect("write fake decapod");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&path).expect("stat").permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).expect("chmod");
-    }
-    path
+    write_executable(dir, name, &body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -456,6 +464,63 @@ fn live_cli_respond_and_concurrent_resume_enforces_exclusive_lock_and_single_con
             ),
             "Amnion decision consumption must NEVER invoke mutating Decapod transitions; saw: {line}"
         );
+    }
+}
+
+#[test]
+fn pinned_readback_requires_a_current_claim_for_the_selected_task() {
+    let dir = tempdir().unwrap();
+    let (repo, head) = init_temp_git_repo(dir.path(), "repo_claim");
+    let status = dir.path().join("status");
+    let generation = dir.path().join("generation");
+    let log = dir.path().join("log");
+    let bin = write_dynamic_fake_decapod(
+        dir.path(),
+        "decapod",
+        "todo_claim",
+        &status,
+        &generation,
+        &log,
+    );
+    let assess = |state: &str, claim: &str, pin| {
+        fs::write(&status, format!("{state}\n")).unwrap();
+        fs::write(&generation, format!("{claim}\n")).unwrap();
+        amnion::unattended_intake::assess_strict_decapod_task_readback(
+            &repo,
+            "repo:local",
+            "todo_claim",
+            &head,
+            "decision",
+            None,
+            true,
+            Some(pin),
+            Some(&bin),
+        )
+    };
+    // The task revision is always 17, independent of its lease.
+    assert!(assess("in_progress", "1", 1).strict_verified);
+    assert!(assess("in_progress", "1", 17).generation_changed);
+    let missing = assess("in_progress", "absent", 17);
+    assert!(!missing.strict_verified && missing.generation_unverifiable);
+    assert_eq!(missing.observed_task_generation, None);
+    for (state, claim) in [
+        ("open", "1"),
+        ("in_progress", "released"),
+        ("in_progress", "unassigned"),
+        ("in_progress", "expired"),
+        ("in_progress", "provisional"),
+        ("in_progress", "cached"),
+        ("in_progress", "foreign"),
+        ("in_progress", "completed"),
+        ("in_progress", "null"),
+        ("in_progress", "0"),
+    ] {
+        let result = assess(state, claim, 1);
+        assert!(
+            !result.strict_verified && result.generation_unverifiable,
+            "{state}/{claim}"
+        );
+        assert_eq!(result.observed_task_generation, None);
     }
 }
 
@@ -769,9 +834,16 @@ fn live_cli_resume_fails_closed_on_head_drift_terminal_states_inactive_grant_and
         "requires_fresh_reanchor"
     );
 
-    // 2. Restore HEAD to head_1, test ALL 4 terminal Decapod todo statuses fail closed!
+    // 2. Restore HEAD to head_1, test terminal Decapod todo statuses fail closed.
     reset_git_hard(&repo, &head_1);
-    for terminal_status in ["done", "closed", "cancelled", "archived"] {
+    for terminal_status in [
+        "done",
+        "completed",
+        "closed",
+        "cancelled",
+        "canceled",
+        "archived",
+    ] {
         fs::write(&status_file, format!("{terminal_status}\n")).unwrap();
         let term_out = Command::new(amnion_bin())
             .args([

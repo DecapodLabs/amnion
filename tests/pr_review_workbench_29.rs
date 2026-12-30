@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::app::{App, DetailTab, InputMode};
 use amnion::decapod_enrichment::RpcOpOutcome;
 use amnion::events::RequestMode;
@@ -13,7 +16,6 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use tempfile::tempdir;
 
 fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
@@ -165,15 +167,11 @@ fn pre_merge_simulation_marks_offline_as_unobserved_and_detects_precondition_fai
 fn review_dispositions_are_mode_gov_gated_and_route_targeted_revisions_to_decapod_29() {
     let dir = tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join(".decapod")).unwrap();
-    let fake_bin = dir.path().join("fake-decapod");
-    fs::write(
-        &fake_bin,
+    let fake_bin = write_executable(
+        dir.path(),
+        "fake-decapod",
         "#!/bin/sh\necho '{\"status\":\"ok\",\"id\":\"todo_01REV29\"}'\n",
-    )
-    .unwrap();
-    let mut perms = fs::metadata(&fake_bin).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&fake_bin, perms).unwrap();
+    );
 
     let mut wb = demo_pr_workbench(&fixtures::demo_inquisition_projection());
 

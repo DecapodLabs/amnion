@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::events::contains_sensitive_material;
 use amnion::ticket_intake::{
     CanonicalIntentEnvelope, DecapodEvalSafetyGate, GitHubIssuesAdapter, GitLabIssuesAdapter,
@@ -9,19 +12,9 @@ use amnion::ticket_intake::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use tempfile::tempdir;
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
-}
 
 fn write_local_config(repo: &Path) {
     let decapod_dir = repo.join(".decapod");

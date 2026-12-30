@@ -1,3 +1,6 @@
+mod common;
+use common::write_executable;
+
 use amnion::actions::{ActionRouter, PincherActionRouter, ReceiptState};
 use amnion::app::{App, DetailTab, Verbosity};
 use amnion::decapod_todo::{
@@ -25,8 +28,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use tempfile::tempdir;
 
@@ -51,15 +53,6 @@ fn key(code: KeyCode) -> KeyEvent {
 
 fn synthetic_secret_token() -> String {
     ["ghp_", "synth9876543210fedcba99"].concat()
-}
-
-fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {
-    let path = dir.join(name);
-    fs::write(&path, body).expect("write script");
-    let mut perms = fs::metadata(&path).expect("metadata").permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).expect("chmod");
-    path
 }
 
 fn spawn_pincher_loopback_message_server() -> (String, thread::JoinHandle<()>) {
