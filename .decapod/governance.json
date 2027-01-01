@@ -71,6 +71,11 @@
       "proof_refs": [
         "tests/attention_recovery_and_intake_49.rs"
       ]
+    },
+    {
+      "id": "cp-amnion-49-spec-review",
+      "summary": "Record current-content-bound spec reviews for INTERFACES, ARCHITECTURE, SECURITY, and OPERATIONS",
+      "input_digest": "sha256:16fd56c8249e1529803620e617c28072aa771fc0b234784b751ed33dafe25652"
     }
   ],
   "intents": {
@@ -110,6 +115,40 @@
         "decapod validate"
       ],
       "schema_version": "1.1.0",
+      "spec_reviews": [
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/ARCHITECTURE.md",
+          "reason": "Updated ARCHITECTURE.md risk mitigations for #49 crash-safe correction persistence, access-checked previews, tracker plugin boundary, and additive ReturnToWorkDigest sections",
+          "reviewed_code_fingerprint": "2a28c66d71f4da9a7795e99386769126749ab54060ca30946b44cc2b7ebac950",
+          "reviewed_diff_fingerprint": "9bc29ccf59d828e396dc015d73a930ab672b935a0267e23a474efa5245342dca",
+          "spec_material_hash": "310f77199c18829d6bfd8bca12ac27f352053c93aa75a1c70bac0488fff8b3bf"
+        },
+        {
+          "disposition": "updated",
+          "path": ".decapod/managed/specs/INTERFACES.md",
+          "reason": "Updated INTERFACES.md for #49 durable correction lifecycle, AdditionalTrackerAdapter plugin contract, DurableDecisionStore history/revocation/read-only inspection, and optional additive ReturnToWorkDigest supervisory sections matching src/attention_routing.rs, src/unattended_intake.rs, and src/lib.rs",
+          "reviewed_code_fingerprint": "2a28c66d71f4da9a7795e99386769126749ab54060ca30946b44cc2b7ebac950",
+          "reviewed_diff_fingerprint": "9bc29ccf59d828e396dc015d73a930ab672b935a0267e23a474efa5245342dca",
+          "spec_material_hash": "ce5541c924fd8a0b1d46dd2bff71ec254c42659a4f630e4fb0d385948850e533"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/OPERATIONS.md",
+          "reason": "Verified OPERATIONS.md: Amnion remains a daemonless foreground Rust CLI/library with no new background services or deployment topology changes",
+          "reviewed_code_fingerprint": "2a28c66d71f4da9a7795e99386769126749ab54060ca30946b44cc2b7ebac950",
+          "reviewed_diff_fingerprint": "9bc29ccf59d828e396dc015d73a930ab672b935a0267e23a474efa5245342dca",
+          "spec_material_hash": "4c916a844256c4d1c3b56f1fed1b11b26ef537e44058b17c4acba01a03f8b52d"
+        },
+        {
+          "disposition": "unchanged_with_reason",
+          "path": ".decapod/managed/specs/SECURITY.md",
+          "reason": "Verified SECURITY.md: all new #49 persistence uses 0600 exclusive OS file locks without unsafe code, resolves canonical authorization before returning summaries, and preserves secret/marker scrubbing",
+          "reviewed_code_fingerprint": "2a28c66d71f4da9a7795e99386769126749ab54060ca30946b44cc2b7ebac950",
+          "reviewed_diff_fingerprint": "9bc29ccf59d828e396dc015d73a930ab672b935a0267e23a474efa5245342dca",
+          "spec_material_hash": "36a49be149f2ad64c55f6381ab04d535d78ee42fe0dcfb150d2ebeaf3900e11b"
+        }
+      ],
       "state": "APPROVED",
       "stop_conditions": [],
       "title": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)",
@@ -118,7 +157,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798775323Z"
+      "updated_at": "1798775889Z"
     },
     "trajectory": {
       "active_boundaries": [
