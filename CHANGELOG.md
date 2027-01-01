@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/DecapodLabs/amnion/compare/v0.6.2...v0.7.0) - 2027-01-01
+
+### Added
+
+- *(intake,attention)* qualify durable recovery, tracker plugin, coalescing, and additive digest ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+
+### Fixed
+
+- *(intake)* construct CanonicalIntentEnvelope directly for tracker plugin candidates ([#49](https://github.com/DecapodLabs/amnion/pull/49))
+
+### Other
+
+- *(intake,attention)* fix TicketProviderKind and BlockageClassification signatures in #49 tests
+- *(decapod)* refresh 0.208.0 entrypoints and reconcile reviewed_sources_digest
+- *(govern)* record #49 living spec reviews
+
 ## [0.6.2](https://github.com/DecapodLabs/amnion/compare/v0.6.1...v0.6.2) - 2026-12-30
 
 ### Other
