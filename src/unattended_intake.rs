@@ -825,6 +825,46 @@ pub struct LatestIntentRevision {
     pub observed_at: String,
 }
 
+/// Candidate envelope returned by a compiled `AdditionalTrackerAdapter` plugin (#49).
+///
+/// The plugin lives strictly outside the dispatcher and returns ONLY source identity,
+/// revision, stable operation key, original link, and untrusted ticket text. Amnion owns
+/// validation, deduplication, decisions, and continuation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrackerCandidateEnvelope {
+    pub source_identity: String,
+    pub external_uri: String,
+    pub original_link: String,
+    pub revision: String,
+    pub stable_operation_key: String,
+    pub title: String,
+    pub prompt_body: String,
+    pub actor: String,
+    pub observed_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_scope: Option<String>,
+}
+
+/// Plugin interface for compiled additional tracker adapters (#49).
+///
+/// Adapters return candidate envelopes only and remain strictly outside the dispatcher;
+/// they NEVER own validation, deduplication, governance decisions, or continuation.
+pub trait AdditionalTrackerAdapter: Send + Sync {
+    fn adapter_id(&self) -> &str;
+    fn provider_kind(&self) -> TicketProviderKind;
+    fn fetch_poll_candidates(
+        &self,
+        cursor: &str,
+        max_items: usize,
+    ) -> Result<Vec<TrackerCandidateEnvelope>, UnattendedIntakeError>;
+    fn normalize_webhook_candidate(
+        &self,
+        raw: &Value,
+    ) -> Result<TrackerCandidateEnvelope, UnattendedIntakeError>;
+}
+
 /// Coordinator tracking versioned source configs, cross-transport logical operation
 /// identity, meaningful revised intent lineage, and persisted cursors across restarts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -880,6 +920,169 @@ impl SignalIntakeCoordinator {
 
     pub fn source_config(&self, source_id: &str) -> Option<&VersionedSourceConfig> {
         self.sources.get(source_id)
+    }
+
+    /// Enables or disables a registered source/adapter (`intake_opt_in`).
+    /// Disabling a source causes all subsequent poll/webhook/scheduled signals for that
+    /// source to fail closed with `SignalMismatchKind::IntakeNotOptedIn` — zero new work,
+    /// zero new authority, and zero additional outstanding decisions (#49).
+    pub fn set_source_enabled(
+        &mut self,
+        source_id: &str,
+        enabled: bool,
+    ) -> Result<(), UnattendedIntakeError> {
+        let cfg = self
+            .sources
+            .get_mut(source_id)
+            .ok_or_else(|| UnattendedIntakeError::UnknownSource(source_id.to_string()))?;
+        cfg.intake_opt_in = enabled;
+        Ok(())
+    }
+
+    /// Converts and ingests a `TrackerCandidateEnvelope` emitted by an
+    /// `AdditionalTrackerAdapter` plugin through Amnion's canonical validation,
+    /// cross-transport deduplication, and revision tracking pipeline (#49).
+    pub fn ingest_tracker_candidate(
+        &mut self,
+        source_id: &str,
+        trigger_kind: SignalTriggerKind,
+        cursor: &str,
+        issuer: AuthenticatedIssuer,
+        candidate: &TrackerCandidateEnvelope,
+    ) -> SignalIntakeOutcome {
+        let Some(cfg) = self.sources.get(source_id).cloned() else {
+            return self.ingest_signal(
+                source_id,
+                &PolledSignalEnvelope {
+                    source_id: source_id.to_string(),
+                    provider: TicketProviderKind::Manual,
+                    trigger_kind,
+                    cursor: cursor.trim().to_string(),
+                    external_uri: candidate.external_uri.clone(),
+                    revision_or_digest: candidate.stable_operation_key.clone(),
+                    schedule_slot: None,
+                    intended_repo: String::new(),
+                    rule_version: String::new(),
+                    config_version: String::new(),
+                    observed_at: candidate.observed_at.clone(),
+                    authenticated_issuer: Some(issuer),
+                    untrusted_actor: candidate.actor.clone(),
+                    source_revision: candidate.source_revision.clone(),
+                    requested_scope: candidate.requested_scope.clone(),
+                    raw_payload: None,
+                    normalized_envelope: None,
+                    contains_blanket_auth_claim: false,
+                    grants_authority: false,
+                },
+            );
+        };
+
+        let mut canonical = CanonicalIntentEnvelope::new(
+            cfg.provider,
+            &candidate.external_uri,
+            &candidate.source_identity,
+            &candidate.title,
+            &candidate.prompt_body,
+            IntentSyncPolicy::IntakeOnly,
+        );
+        if !candidate.original_link.trim().is_empty() {
+            canonical.source_url = Some(candidate.original_link.trim().to_string());
+        }
+        if !candidate.actor.trim().is_empty() {
+            canonical.submitted_by_principal = candidate.actor.trim().to_string();
+        }
+        if let Some(ref rev) = candidate.source_revision
+            && !rev.trim().is_empty()
+        {
+            canonical.commit_hint = Some(rev.trim().to_string());
+        }
+        canonical.repo_hint = Some(cfg.intended_repo.clone());
+
+        let revision_key = if !candidate.stable_operation_key.trim().is_empty() {
+            candidate.stable_operation_key.trim().to_string()
+        } else {
+            candidate.revision.trim().to_string()
+        };
+
+        let envelope = PolledSignalEnvelope {
+            source_id: cfg.source_id.clone(),
+            provider: cfg.provider,
+            trigger_kind,
+            cursor: cursor.trim().to_string(),
+            external_uri: candidate.external_uri.clone(),
+            revision_or_digest: revision_key,
+            schedule_slot: None,
+            intended_repo: cfg.intended_repo.clone(),
+            rule_version: cfg.rule_version.clone(),
+            config_version: cfg.config_version.clone(),
+            observed_at: candidate.observed_at.clone(),
+            authenticated_issuer: Some(issuer),
+            untrusted_actor: candidate.actor.clone(),
+            source_revision: candidate.source_revision.clone(),
+            requested_scope: candidate.requested_scope.clone(),
+            raw_payload: None,
+            normalized_envelope: Some(canonical),
+            contains_blanket_auth_claim: false,
+            grants_authority: false,
+        };
+        self.ingest_signal(source_id, &envelope)
+    }
+
+    /// Runs a bounded poll against a compiled `AdditionalTrackerAdapter` plugin,
+    /// clamping `max_items` to `cfg.cadence.max_items_per_poll` and failing closed
+    /// without invoking the adapter when the source is disabled (#49).
+    pub fn poll_from_additional_adapter(
+        &mut self,
+        source_id: &str,
+        adapter: &dyn AdditionalTrackerAdapter,
+        cursor: &str,
+        max_items: usize,
+        issuer: AuthenticatedIssuer,
+    ) -> Result<Vec<SignalIntakeOutcome>, UnattendedIntakeError> {
+        let cfg = self
+            .sources
+            .get(source_id)
+            .cloned()
+            .ok_or_else(|| UnattendedIntakeError::UnknownSource(source_id.to_string()))?;
+        if !cfg.intake_opt_in {
+            return Ok(vec![self.ingest_signal(
+                source_id,
+                &PolledSignalEnvelope {
+                    source_id: cfg.source_id,
+                    provider: cfg.provider,
+                    trigger_kind: SignalTriggerKind::BoundedPoll,
+                    cursor: cursor.trim().to_string(),
+                    external_uri: format!("adapter:{}", adapter.adapter_id()),
+                    revision_or_digest: "disabled".to_string(),
+                    schedule_slot: None,
+                    intended_repo: cfg.intended_repo,
+                    rule_version: cfg.rule_version,
+                    config_version: cfg.config_version,
+                    observed_at: "2026-12-24T00:00:00Z".to_string(),
+                    authenticated_issuer: Some(issuer),
+                    untrusted_actor: adapter.adapter_id().to_string(),
+                    source_revision: None,
+                    requested_scope: None,
+                    raw_payload: None,
+                    normalized_envelope: None,
+                    contains_blanket_auth_claim: false,
+                    grants_authority: false,
+                },
+            )]);
+        }
+        let bounded = max_items.clamp(1, cfg.cadence.max_items_per_poll);
+        let candidates = adapter.fetch_poll_candidates(cursor, bounded)?;
+        let mut outcomes = Vec::with_capacity(candidates.len());
+        for cand in &candidates {
+            outcomes.push(self.ingest_tracker_candidate(
+                source_id,
+                SignalTriggerKind::BoundedPoll,
+                cursor,
+                issuer.clone(),
+                cand,
+            ));
+        }
+        Ok(outcomes)
     }
 
     /// Pure side-effect-free synthetic preview (`created_work = false`,
@@ -2784,6 +2987,12 @@ pub struct DurableDecisionStore {
     pub consumed_response_ids: BTreeSet<String>,
     pub consumed_resumes: BTreeSet<String>,
     pub revoked_grants: BTreeSet<String>,
+    /// Explicitly revoked human actors whose inspections, replies, and resumes fail closed (#49).
+    #[serde(default)]
+    pub revoked_actors: BTreeSet<String>,
+    /// Superseded prior decision revisions preserved verbatim as audit/preview history (#49).
+    #[serde(default)]
+    pub decision_history: Vec<DurableHumanDecision>,
     #[serde(default)]
     pub notification_channels: Vec<NotificationChannelConfig>,
     #[serde(default)]
@@ -2876,6 +3085,38 @@ impl DurableDecisionStore {
         }
     }
 
+    /// Revokes an authorized human actor so neither inspection nor delayed replies or
+    /// resume checks may disclose summaries or admit work for that actor (#49).
+    pub fn revoke_actor(&mut self, actor: impl Into<String>) {
+        let clean = sanitize_line(&actor.into());
+        if clean.is_empty() {
+            return;
+        }
+        self.revoked_actors.insert(clean.clone());
+        for dec in self.decisions.values_mut() {
+            dec.authorized_actors.remove(&clean);
+        }
+    }
+
+    /// Read-only inspection of outstanding decisions filtered strictly to those `actor`
+    /// is currently authorized to see (resolving access BEFORE returning even a summary).
+    /// Inspection alone NEVER consumes work or mutates decision state (#49).
+    pub fn inspect_outstanding_for_actor(
+        &self,
+        actor: &str,
+        repo_filter: Option<&str>,
+        now: &str,
+    ) -> Vec<DurableHumanDecision> {
+        let actor_clean = actor.trim();
+        if actor_clean.is_empty() || self.revoked_actors.contains(actor_clean) {
+            return Vec::new();
+        }
+        self.retrieve_outstanding(repo_filter, now)
+            .into_iter()
+            .filter(|dec| dec.authorized_actors.contains(actor_clean))
+            .collect()
+    }
+
     /// Records a genuine Decapod-returned human decision. Rejects machine-recoverable
     /// blockages fail-closed so routine work never introduces a human approval gate.
     /// Emits deduped minimum-info wake notifications ONLY to explicitly configured and
@@ -2917,6 +3158,11 @@ impl DurableDecisionStore {
                     decision.decision_id, decision.decision_revision, existing.decision_revision
                 )));
             }
+            // Preserve the old preview/revision in durable history as Superseded (#49).
+            let mut archived = existing.clone();
+            archived.status = DurableHumanDecisionStatus::Superseded;
+            archived.updated_at = now.trim().to_string();
+            self.decision_history.push(archived);
             // Decision materially changed -> invalidate any older response bound to prior revision.
             self.responses_by_decision.remove(&decision.decision_id);
         }
@@ -3065,7 +3311,9 @@ impl DurableDecisionStore {
                 actual_revision: response.decision_revision,
             });
         }
-        if !decision.authorized_actors.contains(response.actor.trim()) {
+        if self.revoked_actors.contains(response.actor.trim())
+            || !decision.authorized_actors.contains(response.actor.trim())
+        {
             return Err(DecisionResumeRejection::ForeignActor {
                 actor: response.actor,
                 authority: decision.authority.clone(),
@@ -3307,7 +3555,9 @@ impl DurableDecisionStore {
                 rev,
             );
         }
-        if !decision.authorized_actors.contains(response.actor.trim()) {
+        if self.revoked_actors.contains(response.actor.trim())
+            || !decision.authorized_actors.contains(response.actor.trim())
+        {
             return reject(
                 DecisionResumeRejection::ForeignActor {
                     actor: response.actor.clone(),
@@ -3467,6 +3717,55 @@ pub struct DigestCoverageGap {
     pub detail: String,
 }
 
+/// Canonical knowledge-state classification for optional additive digest deltas (#49).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnowledgeStateKind {
+    Accepted,
+    Provisional,
+    Superseded,
+    Withdrawn,
+}
+
+impl KnowledgeStateKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Provisional => "provisional",
+            Self::Superseded => "superseded",
+            Self::Withdrawn => "withdrawn",
+        }
+    }
+}
+
+/// Optional additive section item: knowledge-state delta derived strictly from
+/// read-only supervisory receipts (#49).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DigestKnowledgeStateDelta {
+    pub repo_id: String,
+    pub knowledge_id: String,
+    pub state: KnowledgeStateKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_state: Option<KnowledgeStateKind>,
+    pub receipt_ref: String,
+    pub summary: String,
+    pub observed_at: String,
+}
+
+/// Optional additive section item: governing-surface proposal derived strictly
+/// from read-only supervisory receipts (`grants_authority` must always be `false`, #49).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DigestGoverningSurfaceProposal {
+    pub repo_id: String,
+    pub proposal_id: String,
+    pub target_surface: String,
+    pub status: String,
+    pub receipt_ref: String,
+    pub summary: String,
+    pub observed_at: String,
+    pub grants_authority: bool,
+}
+
 /// Opt-in return-to-work evidence digest derived strictly from current canonical
 /// receipts (`&[IntentProjection]` + `&DurableDecisionStore`).
 ///
@@ -3482,6 +3781,12 @@ pub struct ReturnToWorkDigest {
     pub blocked_dispositions: Vec<DigestBlockedDisposition>,
     pub verified_outcome_refs: Vec<DigestVerifiedOutcomeRef>,
     pub missing_or_unknown_coverage: Vec<DigestCoverageGap>,
+    /// Optional additive canonical knowledge-state deltas from read-only supervisory receipts (#49).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowledge_state_deltas: Vec<DigestKnowledgeStateDelta>,
+    /// Optional additive governing-surface proposals from read-only supervisory receipts (#49).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub governing_surface_proposals: Vec<DigestGoverningSurfaceProposal>,
     pub canonical_digest_sha256: String,
     pub decision_fingerprint_sha256: String,
     pub is_wake_signal_only: bool,
@@ -3850,6 +4155,8 @@ impl ReturnToWorkDigest {
             blocked_dispositions,
             verified_outcome_refs,
             missing_or_unknown_coverage,
+            knowledge_state_deltas: Vec::new(),
+            governing_surface_proposals: Vec::new(),
             canonical_digest_sha256: String::new(),
             decision_fingerprint_sha256,
             is_wake_signal_only: true,
@@ -3861,17 +4168,182 @@ impl ReturnToWorkDigest {
         Ok(digest)
     }
 
-    pub fn compute_canonical_digest_sha256(&self) -> Result<String, UnattendedIntakeError> {
-        let canonical = serde_json::json!({
-            "schema_version": self.schema_version,
-            "pinned_cursor": self.pinned_cursor,
-            "outstanding_human_decisions": self.outstanding_human_decisions,
-            "materially_changed_scope": self.materially_changed_scope,
-            "blocked_dispositions": self.blocked_dispositions,
-            "verified_outcome_refs": self.verified_outcome_refs,
-            "missing_or_unknown_coverage": self.missing_or_unknown_coverage,
+    /// Populates optional additive `knowledge_state_deltas` and
+    /// `governing_surface_proposals` strictly from read-only supervisory receipts,
+    /// enforcing single-repo scope, required canonical `receipt_ref`, zero authority
+    /// escalation, `FORBIDDEN_DIGEST_TEXT_MARKERS`, and secret scrubbing fail-closed (#49).
+    pub fn with_supervisory_additions(
+        mut self,
+        knowledge_state_deltas: Vec<DigestKnowledgeStateDelta>,
+        governing_surface_proposals: Vec<DigestGoverningSurfaceProposal>,
+    ) -> Result<Self, UnattendedIntakeError> {
+        let scope = normalize_repo_slug(&self.pinned_cursor.repo_id);
+
+        let mut clean_deltas = Vec::with_capacity(knowledge_state_deltas.len());
+        for delta in knowledge_state_deltas {
+            if normalize_repo_slug(&delta.repo_id) != scope {
+                return Err(UnattendedIntakeError::InvalidConfig(format!(
+                    "knowledge_state_delta '{}' repo '{}' does not match pinned repo '{}'",
+                    delta.knowledge_id, delta.repo_id, self.pinned_cursor.repo_id
+                )));
+            }
+            if delta.knowledge_id.trim().is_empty() || delta.receipt_ref.trim().is_empty() {
+                return Err(UnattendedIntakeError::InvalidConfig(
+                    "knowledge_state_delta requires non-empty knowledge_id and supervisory receipt_ref"
+                        .to_string(),
+                ));
+            }
+            if !timestamp_is_plausible(&delta.observed_at) {
+                return Err(UnattendedIntakeError::InvalidConfig(format!(
+                    "knowledge_state_delta '{}' has invalid observed_at '{}'",
+                    delta.knowledge_id, delta.observed_at
+                )));
+            }
+            if contains_sensitive_material(&delta.summary)
+                || contains_sensitive_material(&delta.receipt_ref)
+                || contains_sensitive_material(&delta.knowledge_id)
+                || contains_forbidden_digest_markers(&delta.summary)
+            {
+                return Err(UnattendedIntakeError::SensitiveMaterialRejected(
+                    "knowledge_state_deltas".to_string(),
+                ));
+            }
+            clean_deltas.push(DigestKnowledgeStateDelta {
+                repo_id: sanitize_line(&delta.repo_id),
+                knowledge_id: sanitize_line(&delta.knowledge_id),
+                state: delta.state,
+                prior_state: delta.prior_state,
+                receipt_ref: sanitize_line(&delta.receipt_ref),
+                summary: sanitize_digest_text(&delta.summary),
+                observed_at: delta.observed_at.trim().to_string(),
+            });
+        }
+        clean_deltas.sort_by(|a, b| {
+            a.repo_id
+                .cmp(&b.repo_id)
+                .then_with(|| a.knowledge_id.cmp(&b.knowledge_id))
+                .then_with(|| a.state.cmp(&b.state))
+                .then_with(|| a.receipt_ref.cmp(&b.receipt_ref))
         });
-        let raw = serde_json::to_string(&canonical)
+
+        let mut clean_proposals = Vec::with_capacity(governing_surface_proposals.len());
+        for prop in governing_surface_proposals {
+            if prop.grants_authority {
+                return Err(UnattendedIntakeError::AuthorityEscalationRejected(
+                    format!(
+                        "governing_surface_proposal '{}' cannot set grants_authority = true",
+                        prop.proposal_id
+                    ),
+                ));
+            }
+            if normalize_repo_slug(&prop.repo_id) != scope {
+                return Err(UnattendedIntakeError::InvalidConfig(format!(
+                    "governing_surface_proposal '{}' repo '{}' does not match pinned repo '{}'",
+                    prop.proposal_id, prop.repo_id, self.pinned_cursor.repo_id
+                )));
+            }
+            if prop.proposal_id.trim().is_empty()
+                || prop.target_surface.trim().is_empty()
+                || prop.receipt_ref.trim().is_empty()
+            {
+                return Err(UnattendedIntakeError::InvalidConfig(
+                    "governing_surface_proposal requires non-empty proposal_id, target_surface, and supervisory receipt_ref"
+                        .to_string(),
+                ));
+            }
+            if !timestamp_is_plausible(&prop.observed_at) {
+                return Err(UnattendedIntakeError::InvalidConfig(format!(
+                    "governing_surface_proposal '{}' has invalid observed_at '{}'",
+                    prop.proposal_id, prop.observed_at
+                )));
+            }
+            if is_sensitive_path(&prop.target_surface)
+                || contains_sensitive_material(&prop.target_surface)
+                || contains_sensitive_material(&prop.summary)
+                || contains_sensitive_material(&prop.receipt_ref)
+                || contains_forbidden_digest_markers(&prop.summary)
+            {
+                return Err(UnattendedIntakeError::SensitiveMaterialRejected(
+                    "governing_surface_proposals".to_string(),
+                ));
+            }
+            clean_proposals.push(DigestGoverningSurfaceProposal {
+                repo_id: sanitize_line(&prop.repo_id),
+                proposal_id: sanitize_line(&prop.proposal_id),
+                target_surface: sanitize_line(&prop.target_surface),
+                status: sanitize_line(&prop.status),
+                receipt_ref: sanitize_line(&prop.receipt_ref),
+                summary: sanitize_digest_text(&prop.summary),
+                observed_at: prop.observed_at.trim().to_string(),
+                grants_authority: false,
+            });
+        }
+        clean_proposals.sort_by(|a, b| {
+            a.repo_id
+                .cmp(&b.repo_id)
+                .then_with(|| a.proposal_id.cmp(&b.proposal_id))
+                .then_with(|| a.target_surface.cmp(&b.target_surface))
+        });
+
+        self.knowledge_state_deltas = clean_deltas;
+        self.governing_surface_proposals = clean_proposals;
+        self.canonical_digest_sha256 = self.compute_canonical_digest_sha256()?;
+        self.validate_clean()?;
+        Ok(self)
+    }
+
+    pub fn compute_canonical_digest_sha256(&self) -> Result<String, UnattendedIntakeError> {
+        let mut map = serde_json::Map::new();
+        map.insert(
+            "schema_version".to_string(),
+            serde_json::to_value(&self.schema_version)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "pinned_cursor".to_string(),
+            serde_json::to_value(&self.pinned_cursor)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "outstanding_human_decisions".to_string(),
+            serde_json::to_value(&self.outstanding_human_decisions)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "materially_changed_scope".to_string(),
+            serde_json::to_value(&self.materially_changed_scope)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "blocked_dispositions".to_string(),
+            serde_json::to_value(&self.blocked_dispositions)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "verified_outcome_refs".to_string(),
+            serde_json::to_value(&self.verified_outcome_refs)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        map.insert(
+            "missing_or_unknown_coverage".to_string(),
+            serde_json::to_value(&self.missing_or_unknown_coverage)
+                .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+        );
+        if !self.knowledge_state_deltas.is_empty() {
+            map.insert(
+                "knowledge_state_deltas".to_string(),
+                serde_json::to_value(&self.knowledge_state_deltas)
+                    .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+            );
+        }
+        if !self.governing_surface_proposals.is_empty() {
+            map.insert(
+                "governing_surface_proposals".to_string(),
+                serde_json::to_value(&self.governing_surface_proposals)
+                    .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?,
+            );
+        }
+        let raw = serde_json::to_string(&Value::Object(map))
             .map_err(|err| UnattendedIntakeError::Serialization(err.to_string()))?;
         Ok(sha256_hex(raw.as_bytes()))
     }
@@ -4137,6 +4609,45 @@ pub fn render_terminal_digest(digest: &ReturnToWorkDigest) -> String {
                 sanitize_line(&gap.intent_id),
                 gap.freshness.label(),
                 sanitize_digest_text(&gap.detail),
+            ));
+        }
+    }
+
+    if !digest.knowledge_state_deltas.is_empty() {
+        lines.push(format!(
+            "7. Knowledge State Deltas ({}):",
+            digest.knowledge_state_deltas.len()
+        ));
+        for delta in &digest.knowledge_state_deltas {
+            let prior = delta
+                .prior_state
+                .map(|p| format!("{}->", p.as_str()))
+                .unwrap_or_default();
+            lines.push(format!(
+                "   - [KNOW:{}] {} ({}{}) receipt={}: {}",
+                delta.state.as_str().to_uppercase(),
+                sanitize_line(&delta.knowledge_id),
+                prior,
+                delta.state.as_str(),
+                sanitize_line(&delta.receipt_ref),
+                sanitize_digest_text(&delta.summary),
+            ));
+        }
+    }
+
+    if !digest.governing_surface_proposals.is_empty() {
+        lines.push(format!(
+            "8. Governing Surface Proposals ({}):",
+            digest.governing_surface_proposals.len()
+        ));
+        for prop in &digest.governing_surface_proposals {
+            lines.push(format!(
+                "   - [PROP:{}] {} surface={} receipt={}: {}",
+                sanitize_line(&prop.status).to_uppercase(),
+                sanitize_line(&prop.proposal_id),
+                sanitize_line(&prop.target_surface),
+                sanitize_line(&prop.receipt_ref),
+                sanitize_digest_text(&prop.summary),
             ));
         }
     }

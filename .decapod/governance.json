@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "bf571c58bd78fe68411df5fa831fe913a7306073",
+    "accepted_commit": "55ef1a48de49525688d172683925c085aef30423",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -41,19 +41,40 @@
     }
   },
   "change": {
-    "id": "change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
-    "base_commit": "bf571c58bd78fe68411df5fa831fe913a7306073",
+    "id": "change_01MB7NMY30KM1C60BSRE06RBMK",
+    "base_commit": "55ef1a48de49525688d172683925c085aef30423",
     "target_base": "origin/main"
+  },
+  "claims": {
+    "claim-attn-recovery-49": {
+      "statement": "Durable scoped correction delivery survives process exit between presentation and receipt without consuming unseen items or allowing stale/impostor acknowledgements",
+      "falsifier": "Any test in tests/attention_recovery_and_intake_49.rs fails on peek/filter/stream-position/crash-recovery/stage-separation/impostor checks",
+      "status": "open",
+      "proof_refs": [
+        "tests/attention_recovery_and_intake_49.rs"
+      ]
+    },
+    "claim-intake-plugin-digest-49": {
+      "statement": "AdditionalTrackerAdapter plugin qualification, source disable, decision history/coalescing, and additive ReturnToWorkDigest supervisory sections fail closed without inventing authority",
+      "falsifier": "Any plugin, coalescing, revocation, or additive digest negative control fails in tests/attention_recovery_and_intake_49.rs",
+      "status": "open",
+      "proof_refs": [
+        "tests/attention_recovery_and_intake_49.rs"
+      ]
+    }
   },
   "checkpoints": [
     {
-      "id": "handoff-binding-67",
-      "summary": "Keep unanchored and addressed handoffs display-only and preserve unchanged decision snapshots",
-      "input_digest": "sha256:8e76c6c00f17cbf384c16e77d97fee0287c062eb0532cb4a4c9cf080a2236f64"
+      "id": "cp-amnion-49-1",
+      "summary": "Implement #49 durable attention recovery, additional tracker adapter plugin, decision coalescing/history, additive ReturnToWorkDigest sections, tests, and living specs",
+      "input_digest": "sha256:bd60e628bf9d72d8fdeb37e59d9559ce790d470745e9d567fd240e175a96adc3",
+      "proof_refs": [
+        "tests/attention_recovery_and_intake_49.rs"
+      ]
     }
   ],
   "intents": {
-    "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V": {
+    "intent:change_01MB7NMY30KM1C60BSRE06RBMK": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -63,14 +84,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
+      "id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Keep addressed or unanchored summaries display-only for decision admission (#67)",
-      "refined_intent": "Keep addressed or unanchored summaries display-only for decision admission (#67)",
+      "raw_intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
+      "refined_intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -83,158 +104,47 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Keep reconstructed handoffs display-only when addressed or lacking a matching intent. Preserve independent response and resume checks, reject foreign context without persisting or displaying its claims, and review the v0.6.1 proof inventory.",
+      "intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
       ],
-      "reflection": {
-        "custody_digest": "sha256:ad893189887cc8909c3f2bdf71dd4e32182d3f345d3bc97680f3b12a4da3d1b4",
-        "receipts": [
-          {
-            "evidence": [],
-            "input_digest": "sha256:14aa93c20f67b2119ac63d505266f54418194e433d9009dc2672b6d04fc664e1",
-            "outcome": {
-              "challenge": null,
-              "completion_proven": false,
-              "context_digest": "sha256:dd4dab5cbfac9140bc0554fe751a45bc2c433817ea26acc9e0053bebe22124d6",
-              "disposition": "proceed",
-              "execution_blocked": false,
-              "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
-              "progress": "initial",
-              "reason": "no_outstanding_reflective_gap",
-              "remaining_rounds": 2,
-              "round": 1,
-              "schema_version": "decapod.reflection.v1",
-              "terminal": false,
-              "token": "sha256:228483b40d244eb40b01bd87f2b4f829d00d120a0cdca3c5ff1921eb1d5be64b"
-            },
-            "pending_ids": [],
-            "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-            "resolved_ids": [],
-            "submission_id": "anchor-initial",
-            "touched_paths": [
-              ".decapod/config.toml",
-              ".decapod/managed/specs/interfaces.md",
-              ".decapod/managed/specs/operations.md",
-              ".decapod/managed/specs/security.md",
-              "src/unattended_intake.rs",
-              "tests/live_decision_resume_cli_61.rs"
-            ]
-          },
-          {
-            "evidence": [],
-            "input_digest": "sha256:6f690ce142429dc2a85a654a86e343601c88dd67cf386055de2e48f088ac21d7",
-            "outcome": {
-              "challenge": null,
-              "completion_proven": false,
-              "context_digest": "sha256:62b0b9b7d634f1391f1509d812412e9e84e0aa5765aedc72e07c9f5715c073e5",
-              "disposition": "proceed",
-              "execution_blocked": false,
-              "next_action": "Reflection has no current gap. Check existing plan approval, custody, scope and execution gates; implement and independently validate before claiming completion.",
-              "progress": "stagnant",
-              "reason": "no_outstanding_reflective_gap",
-              "remaining_rounds": 1,
-              "round": 2,
-              "schema_version": "decapod.reflection.v1",
-              "terminal": false,
-              "token": "sha256:4bae1d97b87a665027c7a997464db0cd8bc14f181265398cfac34d1ced870800"
-            },
-            "pending_ids": [],
-            "progress_digest": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-            "resolved_ids": [],
-            "submission_id": "anchor-reviewed",
-            "touched_paths": [
-              ".decapod/config.toml",
-              ".decapod/managed/specs/interfaces.md",
-              ".decapod/managed/specs/operations.md",
-              ".decapod/managed/specs/security.md",
-              "src/unattended_intake.rs",
-              "tests/live_decision_resume_cli_61.rs"
-            ]
-          }
-        ],
-        "task_id": "feat_01mb2q3zrk3991dc"
-      },
       "schema_version": "1.1.0",
-      "spec_reviews": [
-        {
-          "disposition": "unchanged_with_reason",
-          "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "The existing summary parser, live decision provenance check and exclusive update transaction still own display, admission and persistence. No identity service or protocol was added.",
-          "reviewed_code_fingerprint": "69126a95e0524fdfe395d2f6a026c756629cf28a03c296e319b99102fc784d50",
-          "reviewed_diff_fingerprint": "0a4ebe601d9241a67b455cdbf87846b0fcb5b5822b975053b481e3044d807da7",
-          "spec_material_hash": "c86d921b0a1fb4490801cd486945cc6b74d61567b924fc35cb9f02ee64c172d9"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented which reconstructed summaries may contribute context to response, combined response, resume and read-only checks, including the typed refusal and retained caller checks.",
-          "reviewed_code_fingerprint": "69126a95e0524fdfe395d2f6a026c756629cf28a03c296e319b99102fc784d50",
-          "reviewed_diff_fingerprint": "0a4ebe601d9241a67b455cdbf87846b0fcb5b5822b975053b481e3044d807da7",
-          "spec_material_hash": "eff7d2ae79dea9049f7ed3219fdebcf944d0c009542516b9f656e807aa72a4d0"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Reviewed v0.6.1 against v0.6.0. Only Cargo package version fields changed among proof sources. The amnion-ai package still exposes the amnion binary and library.",
-          "reviewed_code_fingerprint": "69126a95e0524fdfe395d2f6a026c756629cf28a03c296e319b99102fc784d50",
-          "reviewed_diff_fingerprint": "0a4ebe601d9241a67b455cdbf87846b0fcb5b5822b975053b481e3044d807da7",
-          "spec_material_hash": "4c916a844256c4d1c3b56f1fed1b11b26ef537e44058b17c4acba01a03f8b52d"
-        },
-        {
-          "disposition": "updated",
-          "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Documented why a responder or lease holder cannot attest a recipient and why unbound claims stay out of reports. A transaction with no logical change preserves the original bytes.",
-          "reviewed_code_fingerprint": "69126a95e0524fdfe395d2f6a026c756629cf28a03c296e319b99102fc784d50",
-          "reviewed_diff_fingerprint": "0a4ebe601d9241a67b455cdbf87846b0fcb5b5822b975053b481e3044d807da7",
-          "spec_material_hash": "36a49be149f2ad64c55f6381ab04d535d78ee42fe0dcfb150d2ebeaf3900e11b"
-        }
-      ],
       "state": "APPROVED",
       "stop_conditions": [],
-      "title": "Keep addressed or unanchored summaries display-only for decision admission (#67)",
+      "title": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)",
       "todo_ids": [
-        "feat_01mb2q3zrk3991dc"
+        "cicd_01mb7njmjr2aws12"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798609216Z"
+      "updated_at": "1798775323Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:a5f68e97f159cc38d0c565c7dbd22b72dba0cf195f1b58bb62bb1b09dac9bd2a",
-      "checks": [
-        {
-          "name": "inventory-review",
-          "status": "passed"
-        },
-        {
-          "name": "whitespace",
-          "status": "passed"
-        }
-      ],
-      "current_phase": "intent",
+      "artifact_hash": "sha256:4dd67ddac824dab5d541a4338881320cc77521812a5dcf3d8d786c636e875b39",
+      "checks": [],
+      "current_phase": "implementation",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
+            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
+            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MB2Q5HW0S330YG67K3A79GH1",
+            "detail": "trajectory:branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
+            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -243,27 +153,28 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MB2Q5HW0S330YG67K3A79GH1": {
+          "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV": {
             "evidence_only": true,
-            "id": "branch_01MB2Q5HW0S330YG67K3A79GH1",
-            "intent_id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
+            "id": "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
+            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
             "steps": [
               {
-                "action": "trajectory.record",
+                "action": "implementation",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/fleet.rs",
+                  "src/attention_routing.rs",
                   "src/unattended_intake.rs",
-                  "Cargo.toml",
-                  "Cargo.lock",
+                  "src/lib.rs",
+                  "tests/decision_store_continuity_49.rs",
+                  "src/attention_routing.rs",
                   "src/unattended_intake.rs",
-                  "tests/live_decision_resume_cli_61.rs",
-                  "The release changed the two package version fields. The published binary remains amnion. New CLI cases check display, refusal, retained local checks and compact snapshot bytes."
+                  "src/lib.rs",
+                  "tests/attention_recovery_and_intake_49.rs",
+                  ".decapod/managed/specs/ARCHITECTURE.md",
+                  ".decapod/managed/specs/INTERFACES.md",
+                  ".decapod/managed/specs/INTENT.md"
                 ],
-                "proof_refs": [
-                  "inventory-review",
-                  "whitespace"
-                ],
+                "proof_refs": [],
                 "scope": [
                   "root"
                 ],
@@ -276,19 +187,22 @@
       },
       "declared_commands": [],
       "destination": "pull request",
-      "evidence": [
-        "The release changed the two package version fields. The published binary remains amnion. New CLI cases check display, refusal, retained local checks and compact snapshot bytes."
-      ],
+      "evidence": [],
       "inspected_files": [
-        "Cargo.lock",
-        "Cargo.toml",
-        "src/fleet.rs",
-        "src/unattended_intake.rs"
-      ],
-      "intent_id": "intent:change_01MB2Q5HP80Q2D5A8MJG1ARR2V",
-      "modified_files": [
+        "src/attention_routing.rs",
+        "src/lib.rs",
         "src/unattended_intake.rs",
-        "tests/live_decision_resume_cli_61.rs"
+        "tests/decision_store_continuity_49.rs"
+      ],
+      "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+      "modified_files": [
+        ".decapod/managed/specs/ARCHITECTURE.md",
+        ".decapod/managed/specs/INTENT.md",
+        ".decapod/managed/specs/INTERFACES.md",
+        "src/attention_routing.rs",
+        "src/lib.rs",
+        "src/unattended_intake.rs",
+        "tests/attention_recovery_and_intake_49.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -296,10 +210,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB2Q5HW0S330YG67K3A79GH1",
+      "run_id": "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "feat_01mb2q3zrk3991dc",
+      "task_id": "cicd_01mb7njmjr2aws12",
       "tool_calls": [],
       "unresolved_assumptions": []
     }
