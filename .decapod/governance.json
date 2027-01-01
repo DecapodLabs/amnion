@@ -86,6 +86,14 @@
       "id": "cp-amnion-49-fix-envelope",
       "summary": "Fix CanonicalIntentEnvelope struct construction and format Rust sources for #49",
       "input_digest": "sha256:50e643b6c74beacdd53177c76b912afb149d92e938e5e441889e8e754bd06bfa"
+    },
+    {
+      "id": "cp-amnion-49-test-fixes",
+      "summary": "Fix TicketProviderKind::GitHubIssues and BlockageClassification::machine_recoverable call in tests/attention_recovery_and_intake_49.rs",
+      "input_digest": "sha256:63ad836562ba6e4060f36addb22d2130ef2e7053b93f164a35009163b093a87c",
+      "proof_refs": [
+        "tests/attention_recovery_and_intake_49.rs"
+      ]
     }
   ],
   "intents": {
@@ -130,32 +138,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Updated ARCHITECTURE.md risk mitigations for #49 crash-safe correction persistence, access-checked previews, tracker plugin boundary, and additive ReturnToWorkDigest sections",
-          "reviewed_code_fingerprint": "68297c6396554a311555653dfc04b3b7794fef22bae00d7264637bbf6cb4ea21",
-          "reviewed_diff_fingerprint": "923a9a126542fb5a539dea61b22805591f05296043a8bcfa70c2f1aff5f2129e",
+          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
+          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
           "spec_material_hash": "310f77199c18829d6bfd8bca12ac27f352053c93aa75a1c70bac0488fff8b3bf"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated INTERFACES.md for #49 durable correction lifecycle, AdditionalTrackerAdapter plugin contract, DurableDecisionStore history/revocation/read-only inspection, and optional additive ReturnToWorkDigest supervisory sections; fixed CanonicalIntentEnvelope construction",
-          "reviewed_code_fingerprint": "68297c6396554a311555653dfc04b3b7794fef22bae00d7264637bbf6cb4ea21",
-          "reviewed_diff_fingerprint": "923a9a126542fb5a539dea61b22805591f05296043a8bcfa70c2f1aff5f2129e",
+          "reason": "Updated INTERFACES.md for #49 durable correction lifecycle, AdditionalTrackerAdapter plugin contract, DurableDecisionStore history/revocation/read-only inspection, and optional additive ReturnToWorkDigest supervisory sections; fixed test enum and signature references",
+          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
+          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
           "spec_material_hash": "ce5541c924fd8a0b1d46dd2bff71ec254c42659a4f630e4fb0d385948850e533"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Verified OPERATIONS.md: Amnion remains a daemonless foreground Rust CLI/library with no new background services or deployment topology changes",
-          "reviewed_code_fingerprint": "68297c6396554a311555653dfc04b3b7794fef22bae00d7264637bbf6cb4ea21",
-          "reviewed_diff_fingerprint": "923a9a126542fb5a539dea61b22805591f05296043a8bcfa70c2f1aff5f2129e",
+          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
+          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
           "spec_material_hash": "4c916a844256c4d1c3b56f1fed1b11b26ef537e44058b17c4acba01a03f8b52d"
         },
         {
           "disposition": "unchanged_with_reason",
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Verified SECURITY.md: all new #49 persistence uses 0600 exclusive OS file locks without unsafe code, resolves canonical authorization before returning summaries, and preserves secret/marker scrubbing",
-          "reviewed_code_fingerprint": "68297c6396554a311555653dfc04b3b7794fef22bae00d7264637bbf6cb4ea21",
-          "reviewed_diff_fingerprint": "923a9a126542fb5a539dea61b22805591f05296043a8bcfa70c2f1aff5f2129e",
+          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
+          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
           "spec_material_hash": "36a49be149f2ad64c55f6381ab04d535d78ee42fe0dcfb150d2ebeaf3900e11b"
         }
       ],
@@ -167,7 +175,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798776898Z"
+      "updated_at": "1798777533Z"
     },
     "trajectory": {
       "active_boundaries": [

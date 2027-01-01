@@ -527,7 +527,7 @@ fn permission_loss_withdrawal_and_same_display_name_impostor_fail_closed_preserv
     let mut decisions = DurableDecisionStore::new();
     let machine_err = decisions
         .record_genuine_decision(
-            &BlockageClassification::machine_recoverable("transient 503", "exponential_backoff"),
+            &BlockageClassification::machine_recoverable("transient 503"),
             DurableHumanDecision::new(
                 "dec-auto-blocked",
                 1,
@@ -569,7 +569,7 @@ impl AdditionalTrackerAdapter for SyntheticExternalTrackerPlugin {
     }
 
     fn provider_kind(&self) -> TicketProviderKind {
-        TicketProviderKind::GitHub
+        TicketProviderKind::GitHubIssues
     }
 
     fn fetch_poll_candidates(
@@ -616,7 +616,7 @@ fn additional_tracker_adapter_poll_webhook_revision_and_disable_produces_one_ori
     coord
         .register_source(VersionedSourceConfig::read_only_intake(
             "src-plugin-1",
-            TicketProviderKind::GitHub,
+            TicketProviderKind::GitHubIssues,
             "cfg.v1",
             "intake.rule.v1",
             "DecapodLabs/amnion",
