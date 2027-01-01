@@ -1,6 +1,6 @@
 # Amnion
 
-[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.206.0-dc2626)](https://github.com/DecapodLabs/decapod)
+[![🦀 Decapod](https://img.shields.io/badge/🦀%20Decapod-v0.208.0-dc2626)](https://github.com/DecapodLabs/decapod)
 
 **A calm terminal UI for supervising Decapod-governed coding agent work.**
 
