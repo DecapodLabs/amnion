@@ -977,31 +977,40 @@ impl SignalIntakeCoordinator {
             );
         };
 
-        let mut canonical = CanonicalIntentEnvelope::new(
-            cfg.provider,
-            &candidate.external_uri,
-            &candidate.source_identity,
-            &candidate.title,
-            &candidate.prompt_body,
-            IntentSyncPolicy::IntakeOnly,
-        );
-        if !candidate.original_link.trim().is_empty() {
-            canonical.source_url = Some(candidate.original_link.trim().to_string());
-        }
-        if !candidate.actor.trim().is_empty() {
-            canonical.submitted_by_principal = candidate.actor.trim().to_string();
-        }
-        if let Some(ref rev) = candidate.source_revision
-            && !rev.trim().is_empty()
-        {
-            canonical.commit_hint = Some(rev.trim().to_string());
-        }
-        canonical.repo_hint = Some(cfg.intended_repo.clone());
-
         let revision_key = if !candidate.stable_operation_key.trim().is_empty() {
             candidate.stable_operation_key.trim().to_string()
         } else {
             candidate.revision.trim().to_string()
+        };
+
+        let clean_title = sanitize_line(&candidate.title);
+        let clean_body = candidate.prompt_body.trim().to_string();
+        let intent_prompt_sha256 = sha256_hex(format!("{clean_title}\n{clean_body}").as_bytes());
+        let canonical = CanonicalIntentEnvelope {
+            schema_version: crate::ticket_intake::INTENT_INTAKE_SCHEMA_V1.to_string(),
+            provider: cfg.provider,
+            origin_kind: "additional_tracker_plugin".to_string(),
+            external_intent_uri: candidate.external_uri.trim().to_string(),
+            external_key: sanitize_line(&candidate.source_identity),
+            external_url: (!candidate.original_link.trim().is_empty())
+                .then(|| candidate.original_link.trim().to_string()),
+            dedupe_key: revision_key.clone(),
+            title: clean_title,
+            prompt_body: clean_body,
+            intent_prompt_sha256,
+            submitted_by_principal: sanitize_line(&candidate.actor),
+            priority: "medium".to_string(),
+            labels: Vec::new(),
+            acceptance_criteria: Vec::new(),
+            commit_hint: candidate
+                .source_revision
+                .as_deref()
+                .map(sanitize_line)
+                .filter(|s| !s.is_empty()),
+            branch_hint: None,
+            sync_policy: IntentSyncPolicy::IntakeOnly,
+            prompt_safety_verdict: None,
+            grants_authority: false,
         };
 
         let envelope = PolledSignalEnvelope {
@@ -4229,12 +4238,10 @@ impl ReturnToWorkDigest {
         let mut clean_proposals = Vec::with_capacity(governing_surface_proposals.len());
         for prop in governing_surface_proposals {
             if prop.grants_authority {
-                return Err(UnattendedIntakeError::AuthorityEscalationRejected(
-                    format!(
-                        "governing_surface_proposal '{}' cannot set grants_authority = true",
-                        prop.proposal_id
-                    ),
-                ));
+                return Err(UnattendedIntakeError::AuthorityEscalationRejected(format!(
+                    "governing_surface_proposal '{}' cannot set grants_authority = true",
+                    prop.proposal_id
+                )));
             }
             if normalize_repo_slug(&prop.repo_id) != scope {
                 return Err(UnattendedIntakeError::InvalidConfig(format!(

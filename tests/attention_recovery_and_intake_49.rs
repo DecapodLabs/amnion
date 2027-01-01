@@ -589,10 +589,7 @@ impl AdditionalTrackerAdapter for SyntheticExternalTrackerPlugin {
                 .as_str()
                 .unwrap_or_default()
                 .to_string(),
-            external_uri: raw["external_uri"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
+            external_uri: raw["external_uri"].as_str().unwrap_or_default().to_string(),
             original_link: raw["original_link"]
                 .as_str()
                 .unwrap_or_default()
@@ -659,7 +656,7 @@ fn additional_tracker_adapter_poll_webhook_revision_and_disable_produces_one_ori
         poll_outcomes[0]
             .canonical_envelope
             .as_ref()
-            .and_then(|e| e.source_url.as_deref()),
+            .and_then(|e| e.external_url.as_deref()),
         Some("https://github.com/DecapodLabs/amnion/issues/900")
     );
 
@@ -828,7 +825,7 @@ fn additional_tracker_adapter_poll_webhook_revision_and_disable_produces_one_ori
 
 #[test]
 fn coalesce_pending_request_across_poll_notification_premise_change_delayed_reply_and_revocation_49()
-{
+ {
     let mut store = DurableDecisionStore::new();
     store
         .configure_notification_channel(NotificationChannelConfig::opt_in(
@@ -1100,9 +1097,13 @@ fn return_to_work_digest_supports_optional_supervisory_knowledge_deltas_and_gove
         receipt_count: 3,
     };
     let decisions = DurableDecisionStore::new();
-    let base_digest =
-        ReturnToWorkDigest::from_canonical_receipts(cursor, &[], &decisions, "2026-12-30T15:00:00Z")
-            .expect("base digest");
+    let base_digest = ReturnToWorkDigest::from_canonical_receipts(
+        cursor,
+        &[],
+        &decisions,
+        "2026-12-30T15:00:00Z",
+    )
+    .expect("base digest");
     assert!(base_digest.knowledge_state_deltas.is_empty());
     assert!(base_digest.governing_surface_proposals.is_empty());
     let base_sha = base_digest.canonical_digest_sha256.clone();

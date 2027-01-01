@@ -1961,7 +1961,10 @@ impl AttentionRoutingEngine {
         let Some(reg) = self.recipients.get(recipient_id).cloned() else {
             return Vec::new();
         };
-        if !reg.online || reg.permission_revoked || reg.stale_session || reg.session_id != session_id
+        if !reg.online
+            || reg.permission_revoked
+            || reg.stale_session
+            || reg.session_id != session_id
         {
             return Vec::new();
         }
