@@ -33,10 +33,34 @@ use crate::events::{
 use crate::pincher_adapter::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub const ATTENTION_ROUTING_SCHEMA_V1: &str = "decapod.attention.routing.v1";
 
 const DEFAULT_MAX_NOTIFICATIONS_PER_CYCLE: usize = 8;
+static ATTN_TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Error returned when persisting or loading durable `AttentionRoutingEngine` state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttentionPersistenceError {
+    Io(String),
+    Serialization(String),
+}
+
+impl fmt::Display for AttentionPersistenceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "attention persistence I/O error: {msg}"),
+            Self::Serialization(msg) => write!(f, "attention serialization error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for AttentionPersistenceError {}
 
 /// Imperative prompt-injection / arbitrary note instruction markers rejected
 /// fail-closed in scoped correction summaries so corrections remain factual
@@ -510,6 +534,8 @@ pub enum RouteMessageOutcome {
 pub struct RecipientRegistration {
     pub recipient_id: String,
     pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     #[serde(default)]
     pub authorized_scopes: BTreeSet<String>,
     #[serde(default)]
@@ -530,6 +556,7 @@ impl RecipientRegistration {
         Self {
             recipient_id: sanitize_line(&recipient_id.into()),
             session_id: sanitize_line(&session_id.into()),
+            display_name: None,
             authorized_scopes: scopes
                 .into_iter()
                 .map(|s| sanitize_line(&s.into()))
@@ -541,6 +568,12 @@ impl RecipientRegistration {
             stale_session: false,
             active_task_ids: BTreeSet::new(),
         }
+    }
+
+    pub fn with_display_name(mut self, display_name: impl Into<String>) -> Self {
+        let clean = sanitize_line(&display_name.into());
+        self.display_name = if clean.is_empty() { None } else { Some(clean) };
+        self
     }
 
     pub fn with_compartment(mut self, compartment: impl Into<String>) -> Self {
@@ -672,6 +705,210 @@ pub struct CorrectionRoutingReport {
     pub rejected_reason: Option<DeliverySuppressionReason>,
 }
 
+/// Lifecycle stage of a durable scoped correction delivery (#49), strictly
+/// separating presentation from acknowledgement, action, and verification so an
+/// interruption after fetch and before receipt never loses an outstanding item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CorrectionDeliveryStage {
+    Queued,
+    Presented,
+    Acknowledged,
+    Acted,
+    Verified,
+    Superseded,
+    Withdrawn,
+}
+
+impl CorrectionDeliveryStage {
+    /// True when the obligation is still outstanding and must survive reconnect or crash.
+    pub fn is_outstanding(self) -> bool {
+        matches!(self, Self::Queued | Self::Presented)
+    }
+
+    fn receipt_rank(self) -> u8 {
+        match self {
+            Self::Queued => 0,
+            Self::Presented => 1,
+            Self::Acknowledged => 2,
+            Self::Acted => 3,
+            Self::Verified => 4,
+            Self::Superseded => 5,
+            Self::Withdrawn => 6,
+        }
+    }
+}
+
+/// Durable delivery record for a scoped correction bound to `(recipient_id, stable_ref)`.
+/// Survives process exit between fetch/presentation and explicit acknowledgement receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorrectionDeliveryRecord {
+    pub payload: MinimalCorrectionPayload,
+    pub stage: CorrectionDeliveryStage,
+    pub stream_position: u64,
+    pub required_scope: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_compartment: Option<String>,
+    pub presentation_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_presented_session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_presented_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack_receipt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acted_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_decapod_proof_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub superseded_by_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn_reason: Option<String>,
+    pub updated_at: String,
+}
+
+/// Revision-bound, session-bound receipt advancing a `CorrectionDeliveryRecord`
+/// strictly through `Acknowledged -> Acted -> Verified` without conflating
+/// presentation, acknowledgement, action, comprehension, or governance proof.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorrectionReceipt {
+    pub receipt_id: String,
+    pub stable_ref: String,
+    pub correction_id: String,
+    pub corrected_revision: String,
+    pub recipient_id: String,
+    pub session_id: String,
+    pub target_stage: CorrectionDeliveryStage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decapod_proof_ref: Option<String>,
+    pub recorded_at: String,
+    pub source: SourceType,
+    pub receipt_sha256: String,
+    pub grants_authority: bool,
+    pub proves_comprehension: bool,
+    pub proves_adoption: bool,
+}
+
+impl CorrectionReceipt {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        receipt_id: impl Into<String>,
+        stable_ref: impl Into<String>,
+        correction_id: impl Into<String>,
+        corrected_revision: impl Into<String>,
+        recipient_id: impl Into<String>,
+        session_id: impl Into<String>,
+        target_stage: CorrectionDeliveryStage,
+        recorded_at: impl Into<String>,
+        source: SourceType,
+    ) -> Self {
+        let mut r = Self {
+            receipt_id: sanitize_line(&receipt_id.into()),
+            stable_ref: sanitize_line(&stable_ref.into()),
+            correction_id: sanitize_line(&correction_id.into()),
+            corrected_revision: sanitize_line(&corrected_revision.into()),
+            recipient_id: sanitize_line(&recipient_id.into()),
+            session_id: sanitize_line(&session_id.into()),
+            target_stage,
+            action_ref: None,
+            decapod_proof_ref: None,
+            recorded_at: recorded_at.into().trim().to_string(),
+            source,
+            receipt_sha256: String::new(),
+            grants_authority: false,
+            proves_comprehension: false,
+            proves_adoption: false,
+        };
+        r.receipt_sha256 = r.canonical_sha256();
+        r
+    }
+
+    pub fn with_action_ref(mut self, action_ref: impl Into<String>) -> Self {
+        let clean = sanitize_line(&action_ref.into());
+        self.action_ref = if clean.is_empty() { None } else { Some(clean) };
+        self.receipt_sha256 = self.canonical_sha256();
+        self
+    }
+
+    pub fn with_decapod_proof_ref(mut self, proof_ref: impl Into<String>) -> Self {
+        let clean = sanitize_line(&proof_ref.into());
+        self.decapod_proof_ref = if clean.is_empty() { None } else { Some(clean) };
+        self.proves_adoption = self.target_stage == CorrectionDeliveryStage::Verified
+            && self.source == SourceType::Decapod
+            && self.decapod_proof_ref.is_some();
+        self.receipt_sha256 = self.canonical_sha256();
+        self
+    }
+
+    pub fn canonical_sha256(&self) -> String {
+        let stage_json = serde_json::to_string(&self.target_stage).unwrap_or_default();
+        let canonical = format!(
+            "corr.rcpt.v1|id={}|ref={}|cid={}|rev={}|rcpt={}|sess={}|stg={}|act={}|prf={}|at={}",
+            self.receipt_id,
+            self.stable_ref,
+            self.correction_id,
+            self.corrected_revision,
+            self.recipient_id,
+            self.session_id,
+            stage_json,
+            self.action_ref.as_deref().unwrap_or(""),
+            self.decapod_proof_ref.as_deref().unwrap_or(""),
+            self.recorded_at,
+        );
+        sha256_hex(canonical.as_bytes())
+    }
+}
+
+/// Fail-closed rejection reason when verifying a `CorrectionReceipt`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum CorrectionReceiptRejection {
+    RecordNotFound {
+        recipient_id: String,
+        stable_ref: String,
+    },
+    DuplicateReceipt {
+        receipt_id: String,
+    },
+    UnauthorizedRecipient {
+        detail: String,
+    },
+    RevokedPermission {
+        recipient_id: String,
+    },
+    SessionMismatch {
+        expected: String,
+        actual: String,
+    },
+    StaleOrSupersededRevision {
+        current_revision: String,
+        receipt_revision: String,
+    },
+    CorrectionIdMismatch {
+        expected: String,
+        actual: String,
+    },
+    AlreadyWithdrawn {
+        stable_ref: String,
+    },
+    AlreadySuperseded {
+        stable_ref: String,
+    },
+    InvalidTargetStage {
+        stage: CorrectionDeliveryStage,
+    },
+    StageAlreadyAdvanced {
+        current_stage: CorrectionDeliveryStage,
+        receipt_stage: CorrectionDeliveryStage,
+    },
+    VerificationRequiresDecapodProofRef,
+    DigestMismatch,
+    AuthorityClaimNotPermitted,
+    ComprehensionClaimNotPermitted,
+}
+
 /// Summary of a contextual resurfacing pass.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ResurfaceReport {
@@ -726,6 +963,22 @@ pub struct AttentionRoutingEngine {
     delivered_correction_keys: BTreeSet<String>,
     /// Latest known revision per `stable_ref` so offline reconnects recover only the latest revision.
     latest_correction_by_ref: BTreeMap<String, ScopedCorrectionNotice>,
+    /// Monotonic event stream position advancing on every routed message/notice;
+    /// higher stream positions NEVER consume unseen or unacknowledged obligations (#49).
+    #[serde(default)]
+    pub stream_position: u64,
+    /// Durable delivery records keyed by `"{recipient_id}|{stable_ref}"`, preserving
+    /// presentation vs acknowledgement vs action vs verification across process exits (#49).
+    #[serde(default)]
+    pub correction_records: BTreeMap<String, CorrectionDeliveryRecord>,
+    /// Historical superseded or withdrawn correction records preserved verbatim (#49).
+    #[serde(default)]
+    pub correction_history: Vec<CorrectionDeliveryRecord>,
+    /// Verified correction receipts recorded for auditability and deduplication (#49).
+    #[serde(default)]
+    pub correction_receipts: Vec<CorrectionReceipt>,
+    #[serde(default)]
+    consumed_correction_receipt_ids: BTreeSet<String>,
     /// Missed wake audit log (e.g., actionable request arrived while recipient was offline).
     pub missed_wakes: Vec<String>,
     /// Total model wakes triggered by this engine.
@@ -752,6 +1005,11 @@ impl AttentionRoutingEngine {
             pending_corrections: BTreeMap::new(),
             delivered_correction_keys: BTreeSet::new(),
             latest_correction_by_ref: BTreeMap::new(),
+            stream_position: 0,
+            correction_records: BTreeMap::new(),
+            correction_history: Vec::new(),
+            correction_receipts: Vec::new(),
+            consumed_correction_receipt_ids: BTreeSet::new(),
             missed_wakes: Vec::new(),
             total_model_wakes: 0,
             passive_model_wakes: 0,
@@ -764,6 +1022,56 @@ impl AttentionRoutingEngine {
 
     pub fn from_json_snapshot(raw: &str) -> Result<Self, serde_json::Error> {
         serde_json::from_str(raw)
+    }
+
+    /// Atomically persists the routing engine snapshot under an exclusive OS file lock
+    /// (`<path>.lock`, 0600 permissions, `sync_all` + temp-file `rename`) so unacknowledged
+    /// obligations survive recipient or process exit between presentation and receipt (#49).
+    pub fn save_to_path(&self, path: &Path) -> Result<(), AttentionPersistenceError> {
+        let json = self
+            .to_json_snapshot()
+            .map_err(|err| AttentionPersistenceError::Serialization(err.to_string()))?;
+        let _lock = open_attention_store_lock(path)?;
+        write_attention_json_atomic_locked(path, &json)
+    }
+
+    /// Read-only snapshot loader that observes one complete atomic generation without
+    /// creating lock files or mutating directory state.
+    pub fn load_from_path(path: &Path) -> Result<Self, AttentionPersistenceError> {
+        let raw = fs::read_to_string(path)
+            .map_err(|err| AttentionPersistenceError::Io(err.to_string()))?;
+        Self::from_json_snapshot(&raw)
+            .map_err(|err| AttentionPersistenceError::Serialization(err.to_string()))
+    }
+
+    /// Serializes a read-modify-write transaction on `path` under an exclusive OS file lock.
+    pub fn update_locked<F, T>(
+        path: &Path,
+        default_repo: &str,
+        mutate: F,
+    ) -> Result<T, AttentionPersistenceError>
+    where
+        F: FnOnce(&mut Self) -> T,
+    {
+        let _lock = open_attention_store_lock(path)?;
+        let original_raw = match fs::read_to_string(path) {
+            Ok(raw) => Some(raw),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            Err(err) => return Err(AttentionPersistenceError::Io(err.to_string())),
+        };
+        let mut engine = match original_raw.as_deref() {
+            Some(raw) => Self::from_json_snapshot(raw)
+                .map_err(|err| AttentionPersistenceError::Serialization(err.to_string()))?,
+            None => Self::new(default_repo, AttentionRoutingPolicy::default()),
+        };
+        let outcome = mutate(&mut engine);
+        let next_raw = engine
+            .to_json_snapshot()
+            .map_err(|err| AttentionPersistenceError::Serialization(err.to_string()))?;
+        if original_raw.as_deref() != Some(next_raw.as_str()) {
+            write_attention_json_atomic_locked(path, &next_raw)?;
+        }
+        Ok(outcome)
     }
 
     pub fn register_recipient(&mut self, reg: RecipientRegistration) {
@@ -998,6 +1306,7 @@ impl AttentionRoutingEngine {
             updated_at: msg.observed_at,
         };
 
+        self.stream_position = self.stream_position.saturating_add(1);
         self.items.insert(message_id.clone(), item);
         RouteMessageOutcome::Routed {
             message_id,
@@ -1314,6 +1623,9 @@ impl AttentionRoutingEngine {
         }
 
         // 2. Distinguish generic findings from applicable corrections of actually used evidence.
+        // Advance stream position even on generic/passive notices so tests prove higher
+        // stream positions never consume unseen eligible obligations (#49).
+        self.stream_position = self.stream_position.saturating_add(1);
         if notice.is_generic_finding {
             report.classified_as = Some(AttentionMessageClass::GenericFinding);
             for recipient_id in self.recipients.keys() {
@@ -1451,7 +1763,39 @@ impl AttentionRoutingEngine {
             // Supersede any older queued correction for the same stable_ref so
             // recipient recovers only the latest applicable revision without noise.
             queue.retain(|p| p.stable_ref != payload.stable_ref);
-            queue.push(payload);
+            queue.push(payload.clone());
+
+            // Persist durable delivery record so process exit between presentation and
+            // receipt never loses the obligation, and archive any superseded revision (#49).
+            let rec_key = correction_record_key(&reg.recipient_id, &payload.stable_ref);
+            if let Some(prev) = self.correction_records.get(&rec_key)
+                && prev.payload.corrected_revision != payload.corrected_revision
+            {
+                let mut archived = prev.clone();
+                archived.stage = CorrectionDeliveryStage::Superseded;
+                archived.superseded_by_revision = Some(payload.corrected_revision.clone());
+                archived.updated_at = notice.observed_at.clone();
+                self.correction_history.push(archived);
+            }
+            self.correction_records.insert(
+                rec_key,
+                CorrectionDeliveryRecord {
+                    payload,
+                    stage: CorrectionDeliveryStage::Queued,
+                    stream_position: self.stream_position,
+                    required_scope: notice.required_scope.clone(),
+                    private_compartment: notice.private_compartment.clone(),
+                    presentation_count: 0,
+                    last_presented_session: None,
+                    last_presented_at: None,
+                    ack_receipt_id: None,
+                    acted_ref: None,
+                    verified_decapod_proof_ref: None,
+                    superseded_by_revision: None,
+                    withdrawn_reason: None,
+                    updated_at: notice.observed_at.clone(),
+                },
+            );
             self.delivered_correction_keys.insert(dedup_key);
 
             if reg.online {
@@ -1535,6 +1879,426 @@ impl AttentionRoutingEngine {
             &new_sess,
             DeliveryBoundary::ContinuationBoundary,
         )
+    }
+
+    /// Read-only preview of outstanding scoped corrections for `(recipient_id, session_id)`.
+    /// Resolves access (canonical `recipient_id`, active `session_id`, scope, compartment,
+    /// non-revoked status — NEVER matching on `display_name`) BEFORE returning even a summary.
+    /// Inspection alone NEVER consumes items, mutates stage, or wakes the model (#49).
+    pub fn peek_corrections(
+        &self,
+        recipient_id: &str,
+        session_id: &str,
+        stable_ref_filter: Option<&str>,
+    ) -> Vec<MinimalCorrectionPayload> {
+        let Some(reg) = self.recipients.get(recipient_id) else {
+            return Vec::new();
+        };
+        if reg.permission_revoked || reg.stale_session || reg.session_id != session_id {
+            return Vec::new();
+        }
+        let filter_clean = stable_ref_filter.map(str::trim).filter(|s| !s.is_empty());
+        let mut out: Vec<MinimalCorrectionPayload> = self
+            .correction_records
+            .values()
+            .filter(|rec| rec.payload.recipient_id == recipient_id)
+            .filter(|rec| rec.stage.is_outstanding())
+            .filter(|rec| filter_clean.is_none_or(|f| rec.payload.stable_ref == f))
+            .filter(|rec| {
+                reg.is_authorized_for(&rec.required_scope, rec.private_compartment.as_deref())
+                    .is_ok()
+            })
+            .map(|rec| rec.payload.clone())
+            .collect();
+        out.sort_by(|a, b| a.stable_ref.cmp(&b.stable_ref));
+        out
+    }
+
+    /// Read-only preview of active `AttentionLifecycleItem`s for `(recipient_id, session_id)`.
+    /// Resolves canonical authorization BEFORE returning even a summary and never consumes work.
+    pub fn peek_outstanding_items(
+        &self,
+        recipient_id: &str,
+        session_id: &str,
+        message_id_filter: Option<&str>,
+    ) -> Vec<AttentionLifecycleItem> {
+        let Some(reg) = self.recipients.get(recipient_id) else {
+            return Vec::new();
+        };
+        if reg.permission_revoked || reg.stale_session || reg.session_id != session_id {
+            return Vec::new();
+        }
+        let filter_clean = message_id_filter.map(str::trim).filter(|s| !s.is_empty());
+        let mut out: Vec<AttentionLifecycleItem> = self
+            .items
+            .values()
+            .filter(|item| item.target_recipient_id == recipient_id)
+            .filter(|item| item.lifecycle == AttentionLifecycleState::Active)
+            .filter(|item| item.superseded_by_revision.is_none())
+            .filter(|item| filter_clean.is_none_or(|f| item.message_id == f))
+            .filter(|item| {
+                reg.is_authorized_for(&item.required_scope, item.private_compartment.as_deref())
+                    .is_ok()
+            })
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| a.message_id.cmp(&b.message_id));
+        out
+    }
+
+    /// Non-destructively presents eligible outstanding corrections at a natural boundary,
+    /// advancing ONLY the presented subset to `CorrectionDeliveryStage::Presented` while
+    /// keeping durable state intact until an explicit `CorrectionReceipt` acknowledges it (#49).
+    /// Unseen or filtered-out items remain `Queued` untouched.
+    pub fn present_corrections(
+        &mut self,
+        recipient_id: &str,
+        session_id: &str,
+        boundary: DeliveryBoundary,
+        stable_ref_filter: Option<&str>,
+        now: &str,
+    ) -> Vec<MinimalCorrectionPayload> {
+        let Some(reg) = self.recipients.get(recipient_id).cloned() else {
+            return Vec::new();
+        };
+        if !reg.online
+            || reg.permission_revoked
+            || reg.stale_session
+            || reg.session_id != session_id
+        {
+            return Vec::new();
+        }
+        let filter_clean = stable_ref_filter.map(str::trim).filter(|s| !s.is_empty());
+        let max_n = self.policy.max_notifications_per_cycle;
+        let mut presented = Vec::new();
+
+        for rec in self.correction_records.values_mut() {
+            if presented.len() >= max_n {
+                break;
+            }
+            if rec.payload.recipient_id != recipient_id || !rec.stage.is_outstanding() {
+                continue;
+            }
+            if filter_clean.is_some_and(|f| rec.payload.stable_ref != f) {
+                continue;
+            }
+            if reg
+                .is_authorized_for(&rec.required_scope, rec.private_compartment.as_deref())
+                .is_err()
+            {
+                continue;
+            }
+            rec.stage = CorrectionDeliveryStage::Presented;
+            rec.presentation_count = rec.presentation_count.saturating_add(1);
+            rec.last_presented_session = Some(session_id.to_string());
+            rec.last_presented_at = Some(now.trim().to_string());
+            rec.updated_at = now.trim().to_string();
+            rec.payload.session_id = session_id.to_string();
+            rec.payload.delivery_boundary = boundary;
+            presented.push(rec.payload.clone());
+        }
+
+        presented
+    }
+
+    /// Reconnects `recipient_id` on `new_session_id` and recovers ALL unacknowledged
+    /// (`Queued | Presented`) latest-revision corrections from durable state without
+    /// losing items presented before a recipient crash or unseen due to prior filtering
+    /// or higher stream positions (#49). Resolves access before showing even a summary.
+    pub fn recover_outstanding_corrections(
+        &mut self,
+        recipient_id: &str,
+        new_session_id: impl Into<String>,
+        now: &str,
+    ) -> Vec<MinimalCorrectionPayload> {
+        let new_sess = sanitize_line(&new_session_id.into());
+        let Some(reg) = self.recipients.get_mut(recipient_id) else {
+            return Vec::new();
+        };
+        if reg.permission_revoked {
+            self.pending_corrections.remove(recipient_id);
+            return Vec::new();
+        }
+        reg.online = true;
+        reg.stale_session = false;
+        reg.session_id = new_sess.clone();
+
+        self.present_corrections(
+            recipient_id,
+            &new_sess,
+            DeliveryBoundary::ContinuationBoundary,
+            None,
+            now,
+        )
+    }
+
+    /// Verifies and records a revision-bound, session-bound `CorrectionReceipt`,
+    /// distinguishing presentation from acknowledgement, action, and verification (#49).
+    /// Late acknowledgements for an old session or superseded revision fail closed
+    /// and CANNOT clear a newer obligation.
+    pub fn record_correction_receipt(
+        &mut self,
+        receipt: CorrectionReceipt,
+    ) -> Result<CorrectionDeliveryStage, CorrectionReceiptRejection> {
+        if receipt.grants_authority {
+            return Err(CorrectionReceiptRejection::AuthorityClaimNotPermitted);
+        }
+        if receipt.proves_comprehension {
+            return Err(CorrectionReceiptRejection::ComprehensionClaimNotPermitted);
+        }
+        if receipt.receipt_sha256 != receipt.canonical_sha256() {
+            return Err(CorrectionReceiptRejection::DigestMismatch);
+        }
+        if self
+            .consumed_correction_receipt_ids
+            .contains(&receipt.receipt_id)
+        {
+            return Err(CorrectionReceiptRejection::DuplicateReceipt {
+                receipt_id: receipt.receipt_id,
+            });
+        }
+        if !matches!(
+            receipt.target_stage,
+            CorrectionDeliveryStage::Acknowledged
+                | CorrectionDeliveryStage::Acted
+                | CorrectionDeliveryStage::Verified
+        ) {
+            return Err(CorrectionReceiptRejection::InvalidTargetStage {
+                stage: receipt.target_stage,
+            });
+        }
+
+        let Some(recipient) = self.recipients.get(&receipt.recipient_id) else {
+            return Err(CorrectionReceiptRejection::UnauthorizedRecipient {
+                detail: format!("unknown recipient '{}'", receipt.recipient_id),
+            });
+        };
+        if recipient.permission_revoked {
+            return Err(CorrectionReceiptRejection::RevokedPermission {
+                recipient_id: receipt.recipient_id,
+            });
+        }
+        if recipient.stale_session || recipient.session_id != receipt.session_id {
+            return Err(CorrectionReceiptRejection::SessionMismatch {
+                expected: recipient.session_id.clone(),
+                actual: receipt.session_id,
+            });
+        }
+
+        let rec_key = correction_record_key(&receipt.recipient_id, &receipt.stable_ref);
+        let Some(record) = self.correction_records.get_mut(&rec_key) else {
+            return Err(CorrectionReceiptRejection::RecordNotFound {
+                recipient_id: receipt.recipient_id,
+                stable_ref: receipt.stable_ref,
+            });
+        };
+
+        if let Err(supp) = recipient.is_authorized_for(
+            &record.required_scope,
+            record.private_compartment.as_deref(),
+        ) {
+            return Err(CorrectionReceiptRejection::UnauthorizedRecipient {
+                detail: format!("{supp:?}"),
+            });
+        }
+        if record.stage == CorrectionDeliveryStage::Withdrawn {
+            return Err(CorrectionReceiptRejection::AlreadyWithdrawn {
+                stable_ref: receipt.stable_ref,
+            });
+        }
+        if record.stage == CorrectionDeliveryStage::Superseded {
+            return Err(CorrectionReceiptRejection::AlreadySuperseded {
+                stable_ref: receipt.stable_ref,
+            });
+        }
+        if record.payload.corrected_revision != receipt.corrected_revision {
+            return Err(CorrectionReceiptRejection::StaleOrSupersededRevision {
+                current_revision: record.payload.corrected_revision.clone(),
+                receipt_revision: receipt.corrected_revision,
+            });
+        }
+        if record.payload.correction_id != receipt.correction_id {
+            return Err(CorrectionReceiptRejection::CorrectionIdMismatch {
+                expected: record.payload.correction_id.clone(),
+                actual: receipt.correction_id,
+            });
+        }
+        if receipt.target_stage.receipt_rank() <= record.stage.receipt_rank() {
+            return Err(CorrectionReceiptRejection::StageAlreadyAdvanced {
+                current_stage: record.stage,
+                receipt_stage: receipt.target_stage,
+            });
+        }
+        if receipt.target_stage == CorrectionDeliveryStage::Verified
+            && (receipt.source != SourceType::Decapod
+                || receipt
+                    .decapod_proof_ref
+                    .as_deref()
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty())
+        {
+            return Err(CorrectionReceiptRejection::VerificationRequiresDecapodProofRef);
+        }
+
+        record.stage = receipt.target_stage;
+        record.updated_at = receipt.recorded_at.clone();
+        match receipt.target_stage {
+            CorrectionDeliveryStage::Acknowledged => {
+                record.ack_receipt_id = Some(receipt.receipt_id.clone());
+            }
+            CorrectionDeliveryStage::Acted => {
+                record.acted_ref = receipt
+                    .action_ref
+                    .clone()
+                    .or_else(|| Some(receipt.receipt_id.clone()));
+            }
+            CorrectionDeliveryStage::Verified => {
+                record.verified_decapod_proof_ref = receipt.decapod_proof_ref.clone();
+            }
+            _ => {}
+        }
+
+        // Remove acknowledged/acted/verified correction from the legacy pending queue too.
+        if let Some(queue) = self.pending_corrections.get_mut(&receipt.recipient_id) {
+            queue.retain(|p| p.stable_ref != receipt.stable_ref);
+        }
+
+        let new_stage = record.stage;
+        self.consumed_correction_receipt_ids
+            .insert(receipt.receipt_id.clone());
+        self.correction_receipts.push(receipt);
+        Ok(new_stage)
+    }
+
+    /// Withdraws all active corrections for `stable_ref`, archiving them verbatim
+    /// while strictly preserving all unrelated pending corrections (#49).
+    pub fn withdraw_correction(
+        &mut self,
+        stable_ref: &str,
+        reason: impl Into<String>,
+        now: &str,
+    ) -> usize {
+        let target = sanitize_line(stable_ref);
+        let clean_reason = sanitize_line(&reason.into());
+        let mut withdrawn_count = 0usize;
+
+        for rec in self.correction_records.values_mut() {
+            if rec.payload.stable_ref == target && rec.stage.is_outstanding() {
+                rec.stage = CorrectionDeliveryStage::Withdrawn;
+                rec.withdrawn_reason = Some(clean_reason.clone());
+                rec.updated_at = now.trim().to_string();
+                self.correction_history.push(rec.clone());
+                withdrawn_count = withdrawn_count.saturating_add(1);
+            }
+        }
+        for queue in self.pending_corrections.values_mut() {
+            queue.retain(|p| p.stable_ref != target);
+        }
+        withdrawn_count
+    }
+
+    /// Transfers unacknowledged (`Queued | Presented`) correction obligations and active
+    /// lifecycle items from `from_recipient_id` to an explicitly verified, authorized
+    /// `replacement_recipient_id` (matched strictly by canonical `recipient_id` and
+    /// active authorization scopes/compartments, NEVER by `display_name`). Marks the
+    /// prior recipient session stale so any delayed reply fails closed (#49).
+    pub fn transfer_outstanding_to_replacement(
+        &mut self,
+        from_recipient_id: &str,
+        replacement_recipient_id: &str,
+        now: &str,
+    ) -> Result<Vec<String>, DeliverySuppressionReason> {
+        let Some(replacement) = self.recipients.get(replacement_recipient_id).cloned() else {
+            return Err(DeliverySuppressionReason::UnrelatedOrUnauthorized);
+        };
+        if replacement.permission_revoked {
+            return Err(DeliverySuppressionReason::PermissionRevoked);
+        }
+        if replacement.stale_session {
+            return Err(DeliverySuppressionReason::StaleRecipient);
+        }
+
+        // Invalidate old session so delayed receipts from the prior recipient cannot clear work.
+        if let Some(old_reg) = self.recipients.get_mut(from_recipient_id) {
+            old_reg.stale_session = true;
+            old_reg.online = false;
+        }
+        self.pending_corrections.remove(from_recipient_id);
+
+        let mut transferred_refs = Vec::new();
+        let keys_to_move: Vec<String> = self
+            .correction_records
+            .iter()
+            .filter(|(_, rec)| {
+                rec.payload.recipient_id == from_recipient_id && rec.stage.is_outstanding()
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        for old_key in keys_to_move {
+            let Some(mut old_rec) = self.correction_records.remove(&old_key) else {
+                continue;
+            };
+            if replacement
+                .is_authorized_for(
+                    &old_rec.required_scope,
+                    old_rec.private_compartment.as_deref(),
+                )
+                .is_err()
+            {
+                // Preserve original record untouched if replacement lacks authorization for this scope.
+                self.correction_records.insert(old_key, old_rec);
+                continue;
+            }
+            // Archive old preview record in history before creating replacement's queued record.
+            let mut archived = old_rec.clone();
+            archived.stage = CorrectionDeliveryStage::Superseded;
+            archived.updated_at = now.trim().to_string();
+            self.correction_history.push(archived);
+
+            old_rec.payload.recipient_id = replacement.recipient_id.clone();
+            old_rec.payload.session_id = replacement.session_id.clone();
+            old_rec.stage = CorrectionDeliveryStage::Queued;
+            old_rec.last_presented_session = None;
+            old_rec.last_presented_at = None;
+            old_rec.updated_at = now.trim().to_string();
+            let stable_ref = old_rec.payload.stable_ref.clone();
+            let new_key = correction_record_key(&replacement.recipient_id, &stable_ref);
+            let queue = self
+                .pending_corrections
+                .entry(replacement.recipient_id.clone())
+                .or_default();
+            queue.retain(|p| p.stable_ref != stable_ref);
+            queue.push(old_rec.payload.clone());
+            self.correction_records.insert(new_key, old_rec);
+            transferred_refs.push(stable_ref);
+        }
+
+        // Also transfer eligible active AttentionLifecycleItems whose scope/compartment
+        // the replacement is authorized for, keeping old preview archived in revision_archive.
+        for item in self.items.values_mut() {
+            if item.target_recipient_id == from_recipient_id
+                && item.lifecycle == AttentionLifecycleState::Active
+                && replacement
+                    .is_authorized_for(&item.required_scope, item.private_compartment.as_deref())
+                    .is_ok()
+            {
+                let mut archived_item = item.clone();
+                archived_item.lifecycle = AttentionLifecycleState::Resolved;
+                archived_item.updated_at = now.trim().to_string();
+                self.revision_archive.push(archived_item);
+
+                item.target_recipient_id = replacement.recipient_id.clone();
+                item.target_session_id = Some(replacement.session_id.clone());
+                item.updated_at = now.trim().to_string();
+                transferred_refs.push(item.message_id.clone());
+            }
+        }
+
+        transferred_refs.sort();
+        transferred_refs.dedup();
+        Ok(transferred_refs)
     }
 }
 
@@ -1637,6 +2401,75 @@ pub fn contains_instruction_injection(text: &str) -> bool {
     FORBIDDEN_INSTRUCTION_PATTERNS
         .iter()
         .any(|pat| lower.contains(pat))
+}
+
+fn correction_record_key(recipient_id: &str, stable_ref: &str) -> String {
+    format!("{recipient_id}|{stable_ref}")
+}
+
+fn attention_store_lock_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
+}
+
+fn open_attention_store_lock(path: &Path) -> Result<fs::File, AttentionPersistenceError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| AttentionPersistenceError::Io(err.to_string()))?;
+    }
+    let lock_path = attention_store_lock_path(path);
+    let mut opts = OpenOptions::new();
+    opts.create(true).read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let lock_file = opts
+        .open(&lock_path)
+        .map_err(|err| AttentionPersistenceError::Io(err.to_string()))?;
+    lock_file
+        .lock()
+        .map_err(|err| AttentionPersistenceError::Io(err.to_string()))?;
+    Ok(lock_file)
+}
+
+fn write_attention_json_atomic_locked(
+    path: &Path,
+    json: &str,
+) -> Result<(), AttentionPersistenceError> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent).map_err(|err| AttentionPersistenceError::Io(err.to_string()))?;
+    }
+    let seq = ATTN_TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".tmp.{}.{seq}", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+
+    let mut opts = OpenOptions::new();
+    opts.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let write_res = (|| -> std::io::Result<()> {
+        let mut tmp_file = opts.open(&tmp_path)?;
+        tmp_file.write_all(json.as_bytes())?;
+        tmp_file.sync_all()?;
+        drop(tmp_file);
+        fs::rename(&tmp_path, path)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(AttentionPersistenceError::Io(err.to_string()));
+    }
+    Ok(())
 }
 
 fn sanitize_line(raw: &str) -> String {

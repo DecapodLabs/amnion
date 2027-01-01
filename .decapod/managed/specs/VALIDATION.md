@@ -44,14 +44,14 @@ These declarations select authoring and proof obligations; they do not attest im
 ## Codebase Contract Snapshot
 
 - CI workflows (2): `.github/workflows/decapod-validate.yml`, `.github/workflows/release.yml`
-- Integration test targets (26): `tests/attention_routing_qualification_43.rs`, `tests/common/mod.rs`, `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/decision_store_continuity_49.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/live_decision_resume_cli_61.rs`, `tests/observation_publication_19.rs`, `tests/observe_rpc_reconcile_37.rs`, `tests/orchestration_envelope_38.rs`, `tests/pr_review_workbench_29.rs`, (+10 more)
+- Integration test targets (27): `tests/attention_recovery_and_intake_49.rs`, `tests/attention_routing_qualification_43.rs`, `tests/common/mod.rs`, `tests/comparison_citations_18.rs`, `tests/contextual_interaction.rs`, `tests/decapod_todo_authoring_24.rs`, `tests/decision_store_continuity_49.rs`, `tests/evidence_completion_19.rs`, `tests/fleet_portfolio_28.rs`, `tests/human_action_routing.rs`, `tests/inquisition_lens_26.rs`, `tests/intent_intake_conformance_34.rs`, `tests/live_decision_resume_cli_61.rs`, `tests/observation_publication_19.rs`, `tests/observe_rpc_reconcile_37.rs`, `tests/orchestration_envelope_38.rs`, (+11 more)
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `69126a95e0524fdfe395d2f6a026c756629cf28a03c296e319b99102fc784d50`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (26 files)
+- Repository signal fingerprint: `bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (27 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->
