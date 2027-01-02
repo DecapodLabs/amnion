@@ -1282,6 +1282,26 @@ fn build_summary_tab(
             sanitize(&projection.model_binding.summary()),
         )));
     }
+    if !projection.model_swaps.is_empty()
+        && let Some(last_swap) = projection.model_swaps.last()
+    {
+        let seq_suffix = last_swap
+            .at_sequence
+            .map(|s| format!(" seq={s}"))
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!(
+                "Model Swaps ({}): [MODEL:SWAP] {} -> {}{seq_suffix}",
+                projection.model_swaps.len(),
+                sanitize(&last_swap.from_binding.short_attribution()),
+                sanitize(&last_swap.to_binding.short_attribution()),
+            ),
+            palette.telemetry(),
+        )));
+    }
+    for warn_line in model_capability_warning_lines(projection, palette) {
+        lines.push(warn_line);
+    }
     if let Some(ref err) = projection.last_provider_error {
         lines.push(Line::from(Span::styled(
             format!(
@@ -1864,19 +1884,103 @@ fn build_summary_tab(
     lines
 }
 
+fn model_capability_warning_lines(
+    projection: &IntentProjection,
+    palette: &Palette,
+) -> Vec<Line<'static>> {
+    let mut warnings = Vec::new();
+    let has_tool_mismatch = projection.model_binding.has_tool_capability_mismatch()
+        || projection.last_provider_error.as_ref().is_some_and(|e| {
+            e.disposition == crate::events::ProviderErrorDisposition::CapabilityMismatch
+        });
+    if has_tool_mismatch {
+        warnings.push(Line::from(Span::styled(
+            "Warning: [WARN:NO-TOOLS] Tool capability mismatch — active model does not support required tool calls"
+                .to_string(),
+            palette.attention(),
+        )));
+    }
+    let has_ctx_limit = projection.last_provider_error.as_ref().is_some_and(|e| {
+        e.disposition == crate::events::ProviderErrorDisposition::ContextLengthExceeded
+    });
+    if has_ctx_limit {
+        let ctx_detail = projection
+            .model_binding
+            .context_window
+            .map(|c| format!(" (context_window={c})"))
+            .unwrap_or_default();
+        warnings.push(Line::from(Span::styled(
+            format!(
+                "Warning: [WARN:CTX-LIMIT] Context length exceeded{ctx_detail} — compact context or switch to a larger-context model"
+            ),
+            palette.attention(),
+        )));
+    }
+    let incompatible_mods = projection
+        .model_binding
+        .incompatible_conversational_modalities();
+    if !incompatible_mods.is_empty() {
+        warnings.push(Line::from(Span::styled(
+            format!(
+                "Warning: [WARN:MODALITY] Incompatible non-conversational modality ({}) — conversational turns require text_generation",
+                sanitize(&incompatible_mods.join(", "))
+            ),
+            palette.attention(),
+        )));
+    }
+    warnings
+}
+
+fn format_model_swap_line(
+    swap: &crate::projection::ModelSwapRecord,
+    palette: &Palette,
+) -> Line<'static> {
+    let seq_suffix = swap
+        .at_sequence
+        .map(|s| format!("seq={s} "))
+        .unwrap_or_default();
+    Line::from(Span::styled(
+        format!(
+            "--- [MODEL:SWAP] {} -> {} ({}@ {}) ---",
+            sanitize(&swap.from_binding.short_attribution()),
+            sanitize(&swap.to_binding.short_attribution()),
+            seq_suffix,
+            sanitize(&swap.at_timestamp),
+        ),
+        palette.telemetry(),
+    ))
+}
+
 fn build_conversation_tab(
     app: &App,
     projection: &IntentProjection,
     palette: &Palette,
 ) -> Vec<Line<'static>> {
     let comparisons = app.visible_comparisons();
-    if projection.conversation.is_empty() && comparisons.is_empty() {
+    let warnings = model_capability_warning_lines(projection, palette);
+    if projection.conversation.is_empty()
+        && comparisons.is_empty()
+        && projection.model_swaps.is_empty()
+        && warnings.is_empty()
+    {
         return vec![
             Line::from("No conversational turns recorded yet."),
             Line::from("Press 'r' to send a reply or 'n' to compose a new intent."),
         ];
     }
     let mut lines = Vec::new();
+    if !projection.model_binding.is_empty() {
+        lines.push(Line::from(format!(
+            "Active Model: {}",
+            sanitize(&projection.model_binding.summary()),
+        )));
+    }
+    if !warnings.is_empty() {
+        lines.extend(warnings);
+    }
+    if !projection.model_binding.is_empty() || !projection.model_swaps.is_empty() {
+        lines.push(Line::from(""));
+    }
     if !app.focus_return_stack.is_empty() {
         lines.push(Line::from(Span::styled(
             format!(
@@ -1971,7 +2075,13 @@ fn build_conversation_tab(
         }
         lines.push(Line::from(""));
     }
-    for turn in &projection.conversation {
+    for (turn_idx, turn) in projection.conversation.iter().enumerate() {
+        for swap in &projection.model_swaps {
+            if swap.at_turn_index == Some(turn_idx) {
+                lines.push(format_model_swap_line(swap, palette));
+                lines.push(Line::from(""));
+            }
+        }
         let streaming_tag = if turn.streaming {
             " (streaming...)"
         } else {
@@ -1992,6 +2102,11 @@ fn build_conversation_tab(
             ""
         };
         let mut meta_parts = Vec::new();
+        if let Some(ref mb) = turn.model_binding
+            && !mb.is_empty()
+        {
+            meta_parts.push(format!("model={}", sanitize(&mb.short_attribution())));
+        }
         if let Some(ref tid) = turn.thread_id {
             meta_parts.push(format!("thread={}", sanitize(tid)));
         }
@@ -2026,6 +2141,14 @@ fn build_conversation_tab(
             lines.push(Line::from(format!("  {}", sanitize(content_line))));
         }
         lines.push(Line::from(""));
+    }
+    for swap in &projection.model_swaps {
+        if swap
+            .at_turn_index
+            .is_none_or(|idx| idx >= projection.conversation.len())
+        {
+            lines.push(format_model_swap_line(swap, palette));
+        }
     }
     lines
 }

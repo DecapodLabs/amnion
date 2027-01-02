@@ -4,8 +4,9 @@ use crate::events::{
 };
 use crate::orchestration::OrchestrationEnvelope;
 use crate::pincher_adapter::{
-    InitRepoResponse, ModelCatalogResponse, PincherClient, PincherClientError,
-    ProviderStatusSnapshot, ProviderUpdateRequest, sha256_hex,
+    DEFAULT_HTTP_CONNECT_TIMEOUT_MS, DEFAULT_HTTP_READ_TIMEOUT_MS, InitRepoResponse,
+    ModelCatalogResponse, PincherClient, PincherClientError, ProviderStatusSnapshot,
+    ProviderUpdateRequest, sha256_hex, validate_loopback_url,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1791,10 +1792,16 @@ pub struct PincherActionRouter {
     pub pincher_url: Option<String>,
     pub auth_token: Option<String>,
     pub http_timeout_ms: u64,
+    pub http_connect_timeout_ms: u64,
+    pub http_read_timeout_ms: u64,
+    pub local_only: bool,
 }
 
 /// Alias for `PincherActionRouter` used by host-contract callers.
 pub type ActionExecutor = PincherActionRouter;
+
+/// Alias for `PincherActionRouter` emphasizing HTTP action execution & timeout configuration.
+pub type PincherActionExecutor = PincherActionRouter;
 
 impl PincherActionRouter {
     pub fn new(
@@ -1806,8 +1813,41 @@ impl PincherActionRouter {
             pincher_bin,
             pincher_url,
             auth_token: auth_token.or_else(|| std::env::var("PINCHER_AUTH_TOKEN").ok()),
-            http_timeout_ms: 4_000,
+            http_timeout_ms: DEFAULT_HTTP_READ_TIMEOUT_MS,
+            http_connect_timeout_ms: DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
+            http_read_timeout_ms: DEFAULT_HTTP_READ_TIMEOUT_MS,
+            local_only: false,
         }
+    }
+
+    pub fn with_http_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.http_timeout_ms = timeout_ms;
+        self.http_connect_timeout_ms = timeout_ms;
+        self.http_read_timeout_ms = timeout_ms;
+        self
+    }
+
+    pub fn with_connect_timeout_ms(mut self, connect_timeout_ms: u64) -> Self {
+        self.http_connect_timeout_ms = connect_timeout_ms;
+        self
+    }
+
+    pub fn with_read_timeout_ms(mut self, read_timeout_ms: u64) -> Self {
+        self.http_read_timeout_ms = read_timeout_ms;
+        self.http_timeout_ms = read_timeout_ms;
+        self
+    }
+
+    pub fn with_timeouts_ms(mut self, connect_timeout_ms: u64, read_timeout_ms: u64) -> Self {
+        self.http_connect_timeout_ms = connect_timeout_ms;
+        self.http_read_timeout_ms = read_timeout_ms;
+        self.http_timeout_ms = read_timeout_ms;
+        self
+    }
+
+    pub fn with_local_only(mut self, local_only: bool) -> Self {
+        self.local_only = local_only;
+        self
     }
 
     pub fn client(&self) -> Result<PincherClient, PincherClientError> {
@@ -1816,12 +1856,19 @@ impl PincherActionRouter {
             .as_deref()
             .filter(|u| !u.trim().is_empty())
             .ok_or(PincherClientError::NotConfigured)?;
-        Ok(PincherClient::new(url, self.auth_token.clone()).with_timeout_ms(self.http_timeout_ms))
+        Ok(PincherClient::new(url, self.auth_token.clone())
+            .with_timeouts_ms(self.http_connect_timeout_ms, self.http_read_timeout_ms)
+            .with_local_only(self.local_only))
     }
 
     /// Pass-through query for Pincher's live model catalog (`GET /v1/models`).
     pub fn fetch_models(&self) -> Result<ModelCatalogResponse, PincherClientError> {
         self.client()?.fetch_models()
+    }
+
+    /// Pass-through query for Pincher's active provider status (`GET /v1/provider`).
+    pub fn fetch_provider_status(&self) -> Result<ProviderStatusSnapshot, PincherClientError> {
+        self.client()?.fetch_provider_status()
     }
 
     /// Pass-through update for provider/model/reasoning_effort (`POST /v1/provider`).
@@ -1914,12 +1961,34 @@ impl PincherActionRouter {
             };
         };
 
+        if self.local_only
+            && let Err(err) = validate_loopback_url(base_url)
+        {
+            return ActionReceipt {
+                request_id,
+                action_kind: action_kind.to_string(),
+                intent_id: correlation.intent_id.clone(),
+                run_id: correlation.run_id.clone(),
+                session_id: correlation.session_id.clone(),
+                work_unit_id: correlation.work_unit_id.clone(),
+                decision_id: decision_id.map(str::to_owned),
+                state: ReceiptState::Rejected,
+                message: err.to_string(),
+                timestamp: now_iso8601(),
+                authoritative: false,
+            };
+        }
+
         let url = format!("{}{}", base_url.trim_end_matches('/'), endpoint);
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_millis(self.http_timeout_ms)))
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
+        let mut cfg = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_millis(self.http_connect_timeout_ms)))
+            .timeout_recv_response(Some(Duration::from_millis(self.http_read_timeout_ms)))
+            .timeout_recv_body(Some(Duration::from_millis(self.http_read_timeout_ms)))
+            .http_status_as_error(false);
+        if self.local_only {
+            cfg = cfg.max_redirects(0);
+        }
+        let agent = cfg.build().new_agent();
 
         let mut req = agent.post(&url).header("X-Amnion-Request-Id", &request_id);
         if let Some(token) = self.auth_token.as_deref()

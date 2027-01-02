@@ -3,6 +3,10 @@ use crate::events::{
     is_canonical_sdlc_ref, normalize_timestamp, now_iso8601, redact_secrets,
     strip_private_prompt_and_reasoning,
 };
+use crate::fleet::{
+    AuthorizedMemoriaContextRef, MemoriaContextRejection, MemoriaContextVerificationPolicy,
+    verify_handoff_memoria_refs,
+};
 use crate::pincher_adapter::canonical_repo_id;
 use crate::projection::{
     BlastRadiusRing, CausalLinkStatus, CbomBlocker, ComplianceControlFinding, CoverageProjection,
@@ -4292,6 +4296,63 @@ pub fn answer_observation_inquiry(
         grants_current_readiness: false,
         requires_modal_ceremony: false,
     }
+}
+
+/// Strictly read-only verification of separately authorized Memoria context
+/// references against a repository's `.decapod/memoria/` artifacts and caller
+/// authorization policy (#83).
+///
+/// Never mutates `.decapod/memoria/`, refuses path traversal outside
+/// `.decapod/memoria/`, and enforces fail-closed repo/scope, authorization
+/// receipt, SHA-256 digest, secret, and cross-tenant guards.
+pub fn verify_authorized_memoria_context_for_repo(
+    repo_root: &Path,
+    refs: &[AuthorizedMemoriaContextRef],
+    base_policy: &MemoriaContextVerificationPolicy,
+) -> Result<Vec<AuthorizedMemoriaContextRef>, MemoriaContextRejection> {
+    let mut effective_policy = base_policy.clone();
+    if effective_policy.expected_repo_id.trim().is_empty() {
+        effective_policy.expected_repo_id = canonical_repo_id(repo_root);
+    }
+
+    let memoria_dir = repo_root.join(".decapod").join("memoria");
+    let canonical_memoria_dir = fs::canonicalize(&memoria_dir).ok();
+
+    for ctx_ref in refs {
+        if effective_policy
+            .observed_artifacts
+            .contains_key(&ctx_ref.artifact_id)
+        {
+            continue;
+        }
+        // Only resolve safe relative artifact paths contained strictly inside `.decapod/memoria/`.
+        let trimmed = ctx_ref.artifact_id.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('/')
+            || trimmed.contains("..")
+            || trimmed.contains('\\')
+            || trimmed.contains('\0')
+        {
+            return Err(MemoriaContextRejection::InvalidMetadata {
+                reason: format!("unsafe Memoria artifact_id '{}'", ctx_ref.artifact_id),
+            });
+        }
+        if let Some(ref base_dir) = canonical_memoria_dir {
+            let candidate = memoria_dir.join(trimmed);
+            if let Ok(resolved) = fs::canonicalize(&candidate)
+                && resolved.starts_with(base_dir)
+                && resolved.is_file()
+                && let Ok(content) = fs::read_to_string(&resolved)
+            {
+                effective_policy
+                    .observed_artifacts
+                    .insert(ctx_ref.artifact_id.clone(), content);
+            }
+        }
+    }
+
+    verify_handoff_memoria_refs(refs, &effective_policy)?;
+    Ok(refs.to_vec())
 }
 
 fn resolve_target_intent_id(

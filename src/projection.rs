@@ -33,6 +33,11 @@ const MAX_CONVERSATION_TURNS: usize = 128;
 const MAX_INBOX_ITEMS: usize = 128;
 const MAX_ACK_OUTCOMES: usize = 32;
 const MAX_PROVIDER_ERRORS: usize = 32;
+const MAX_MODEL_SWAPS: usize = 64;
+
+fn default_truthful_boundary() -> bool {
+    true
+}
 
 /// Distinct session-native operational states under Decapod v0.185.0.
 ///
@@ -1471,6 +1476,8 @@ pub struct ConversationTurn {
     pub streaming: bool,
     pub source: SourceType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_binding: Option<RunModelBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sender_id: Option<String>,
@@ -1488,6 +1495,24 @@ pub struct ConversationTurn {
     pub supersedes_input_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
+}
+
+/// Truthful mid-conversation model-swap boundary recorded whenever observed
+/// model identity changes across events (#83).
+///
+/// Prior turns retain their exact `ConversationTurn::model_binding` snapshot so
+/// swapping models never rewrites historical provenance.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelSwapRecord {
+    pub from_binding: RunModelBinding,
+    pub to_binding: RunModelBinding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_sequence: Option<u64>,
+    pub at_timestamp: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_turn_index: Option<usize>,
+    #[serde(default = "default_truthful_boundary")]
+    pub truthful_boundary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1628,6 +1653,22 @@ pub struct SessionSummary {
     pub egress_scope: Option<String>,
     #[serde(default)]
     pub config_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modalities: Vec<String>,
+    #[serde(default)]
+    pub model_swap_count: usize,
     #[serde(default)]
     pub last_provider_error: Option<ProviderErrorEvent>,
     #[serde(default)]
@@ -1661,6 +1702,8 @@ pub struct IntentProjection {
     pub observation_publication: Option<ObservationPublicationState>,
     #[serde(default)]
     pub model_binding: RunModelBinding,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_swaps: Vec<ModelSwapRecord>,
     #[serde(default)]
     pub last_provider_error: Option<ProviderErrorEvent>,
     #[serde(default)]
@@ -1732,6 +1775,7 @@ impl IntentProjection {
             validation_receipt: None,
             observation_publication: None,
             model_binding: RunModelBinding::default(),
+            model_swaps: Vec::new(),
             last_provider_error: None,
             provider_errors: Vec::new(),
             automated_remediation_active: false,
@@ -2023,6 +2067,14 @@ impl IntentProjection {
             reasoning_effort: self.model_binding.reasoning_effort.clone(),
             egress_scope: self.model_binding.egress_scope.clone(),
             config_revision: self.model_binding.config_revision.clone(),
+            model_version: self.model_binding.model_version.clone(),
+            model_digest: self.model_binding.model_digest.clone(),
+            endpoint_host: self.model_binding.endpoint_host.clone(),
+            context_window: self.model_binding.context_window,
+            supports_tools: self.model_binding.supports_tools,
+            backend_kind: self.model_binding.backend_kind.clone(),
+            modalities: self.model_binding.modalities.clone(),
+            model_swap_count: self.model_swaps.len(),
             last_provider_error: self.last_provider_error.clone(),
             observation_publication: self.observation_publication.clone(),
             resource_burn: self.effective_resource_burn().cloned(),
@@ -2899,6 +2951,7 @@ impl Reducer {
                             content: prompt,
                             streaming: false,
                             source: event.source_type.clone(),
+                            model_binding: None,
                             thread_id: event.payload_string("thread_id"),
                             sender_id: event.payload_string("sender_id"),
                             origin_source: event.payload_string("origin_source"),
@@ -2977,6 +3030,7 @@ impl Reducer {
                             content: text.clone(),
                             streaming: false,
                             source: event.source_type.clone(),
+                            model_binding: None,
                             thread_id: event.payload_string("thread_id"),
                             sender_id: event.payload_string("sender_id"),
                             origin_source: event.payload_string("origin_source"),
@@ -4698,15 +4752,27 @@ fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent
         .or_else(|| event.payload_string("message_id"))
         .or_else(|| event.correlation_id.clone());
 
+    let current_binding =
+        (!projection.model_binding.is_empty()).then(|| projection.model_binding.clone());
+
     if let Some(existing) = projection.conversation.last_mut().filter(|turn| {
+        let model_matches = !turn
+            .model_binding
+            .as_ref()
+            .zip(current_binding.as_ref())
+            .is_some_and(|(a, b)| a.is_model_swap(b));
         turn.role == ConversationRole::Assistant
             && turn.streaming
+            && model_matches
             && turn_id
                 .as_deref()
                 .is_none_or(|wanted| turn.turn_id == wanted)
     }) {
         existing.content.push_str(&chunk);
         existing.timestamp = event.source_timestamp.clone();
+        if existing.model_binding.is_none() {
+            existing.model_binding = current_binding;
+        }
     } else {
         push_conversation_turn(
             projection,
@@ -4717,6 +4783,7 @@ fn handle_assistant_delta(projection: &mut IntentProjection, event: &SourceEvent
                 content: chunk,
                 streaming: true,
                 source: event.source_type.clone(),
+                model_binding: current_binding,
                 thread_id: event.payload_string("thread_id"),
                 sender_id: event.payload_string("sender_id"),
                 origin_source: event.payload_string("origin_source"),
@@ -4753,10 +4820,18 @@ fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEve
         .payload_string("turn_id")
         .or_else(|| event.payload_string("message_id"))
         .or_else(|| event.correlation_id.clone());
+    let current_binding =
+        (!projection.model_binding.is_empty()).then(|| projection.model_binding.clone());
 
     if let Some(existing) = projection.conversation.last_mut().filter(|turn| {
+        let model_matches = !turn
+            .model_binding
+            .as_ref()
+            .zip(current_binding.as_ref())
+            .is_some_and(|(a, b)| a.is_model_swap(b));
         turn.role == ConversationRole::Assistant
             && turn.streaming
+            && model_matches
             && turn_id
                 .as_deref()
                 .is_none_or(|wanted| turn.turn_id == wanted)
@@ -4766,6 +4841,9 @@ fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEve
         }
         existing.streaming = false;
         existing.timestamp = event.source_timestamp.clone();
+        if existing.model_binding.is_none() {
+            existing.model_binding = current_binding;
+        }
     } else if !text.is_empty() {
         push_conversation_turn(
             projection,
@@ -4776,6 +4854,7 @@ fn handle_assistant_message(projection: &mut IntentProjection, event: &SourceEve
                 content: text.clone(),
                 streaming: false,
                 source: event.source_type.clone(),
+                model_binding: current_binding,
                 thread_id: event.payload_string("thread_id"),
                 sender_id: event.payload_string("sender_id"),
                 origin_source: event.payload_string("origin_source"),
@@ -4803,6 +4882,7 @@ fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent)
     let raw_disp = event
         .payload_string("disposition")
         .or_else(|| event.payload_string("error_kind"))
+        .or_else(|| event.payload_string("kind"))
         .or_else(|| event.payload_string("code"))
         .unwrap_or_default();
     let disposition = ProviderErrorDisposition::parse(&raw_disp)
@@ -4847,6 +4927,7 @@ fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent)
         ProviderErrorDisposition::AuthRequired
         | ProviderErrorDisposition::ModelUnavailable
         | ProviderErrorDisposition::CapabilityMismatch
+        | ProviderErrorDisposition::ContextLengthExceeded
         | ProviderErrorDisposition::QuotaExhausted
         | ProviderErrorDisposition::UncertainEffect => {
             upsert_external_blocker(
@@ -4868,6 +4949,7 @@ fn handle_provider_error(projection: &mut IntentProjection, event: &SourceEvent)
         }
         ProviderErrorDisposition::RateLimited
         | ProviderErrorDisposition::Timeout
+        | ProviderErrorDisposition::InvalidOutput
         | ProviderErrorDisposition::StreamIncomplete => {
             projection.status = IntentStatus::Failed;
             projection.attention = Attention::AuthorityUnavailable;
@@ -7661,50 +7743,43 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
         projection.commit_sha = Some(commit_sha);
     }
     // Pass-through run-bound model configuration (never inventing defaults in Amnion).
-    if let Some(ref binding) = event.inference_binding {
-        if let Some(ref provider) = binding.provider
-            && !provider.trim().is_empty()
-        {
-            projection.model_binding.provider = Some(provider.clone());
+    let incoming_binding = extract_event_model_binding(event);
+    if !incoming_binding.is_empty() {
+        let previous_binding = projection.model_binding.clone();
+        apply_incoming_model_binding(&mut projection.model_binding, &incoming_binding);
+        if previous_binding.is_model_swap(&projection.model_binding) {
+            let swap = ModelSwapRecord {
+                from_binding: previous_binding.clone(),
+                to_binding: projection.model_binding.clone(),
+                at_sequence: event.sequence,
+                at_timestamp: event.source_timestamp.clone(),
+                at_turn_index: Some(projection.conversation.len()),
+                truthful_boundary: true,
+            };
+            let duplicate = projection.model_swaps.iter().any(|existing| {
+                existing.at_sequence == swap.at_sequence
+                    && existing.at_timestamp == swap.at_timestamp
+                    && existing.from_binding == swap.from_binding
+                    && existing.to_binding == swap.to_binding
+            });
+            if !duplicate {
+                projection.model_swaps.push(swap);
+                if projection.model_swaps.len() > MAX_MODEL_SWAPS {
+                    let excess = projection.model_swaps.len() - MAX_MODEL_SWAPS;
+                    projection.model_swaps.drain(0..excess);
+                }
+                add_activity(
+                    projection,
+                    event,
+                    &format!(
+                        "Model swapped: {} -> {}",
+                        previous_binding.short_attribution(),
+                        projection.model_binding.short_attribution()
+                    ),
+                    true,
+                );
+            }
         }
-        if let Some(ref model) = binding.model
-            && !model.trim().is_empty()
-        {
-            projection.model_binding.model = Some(model.clone());
-        }
-        if let Some(ref effort) = binding.reasoning_effort
-            && !effort.trim().is_empty()
-        {
-            projection.model_binding.reasoning_effort = Some(effort.clone());
-        }
-        if let Some(ref egress) = binding.egress_scope
-            && !egress.trim().is_empty()
-        {
-            projection.model_binding.egress_scope = Some(egress.clone());
-        }
-        if let Some(ref cfg_rev) = binding.config_revision
-            && !cfg_rev.trim().is_empty()
-        {
-            projection.model_binding.config_revision = Some(cfg_rev.clone());
-        }
-    }
-    if let Some(provider) = event
-        .payload_string("provider")
-        .or_else(|| event.payload_string("provider_name"))
-    {
-        projection.model_binding.provider = Some(provider);
-    }
-    if let Some(model) = event.payload_string("model") {
-        projection.model_binding.model = Some(model);
-    }
-    if let Some(effort) = event.payload_string("reasoning_effort") {
-        projection.model_binding.reasoning_effort = Some(effort);
-    }
-    if let Some(egress) = event.payload_string("egress_scope") {
-        projection.model_binding.egress_scope = Some(egress);
-    }
-    if let Some(cfg_rev) = event.payload_string("config_revision") {
-        projection.model_binding.config_revision = Some(cfg_rev);
     }
     if let Some(workspace) = event.payload_string("workspace") {
         projection.custody.workspace = Some(WorkspaceReference {
@@ -7718,6 +7793,199 @@ fn copy_custody_and_context(projection: &mut IntentProjection, event: &SourceEve
     }
     for path in event.payload_strings("touched_files") {
         add_touched_file(projection, path);
+    }
+}
+
+fn extract_event_model_binding(event: &SourceEvent) -> RunModelBinding {
+    let mut incoming = RunModelBinding::default();
+    let non_empty = |opt: &Option<String>| -> Option<String> {
+        opt.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    if let Some(ref b) = event.inference_binding {
+        incoming.provider = non_empty(&b.provider);
+        incoming.model = non_empty(&b.model);
+        incoming.account = non_empty(&b.account);
+        incoming.reasoning_effort = non_empty(&b.reasoning_effort);
+        incoming.egress_scope = non_empty(&b.egress_scope);
+        incoming.config_revision = non_empty(&b.config_revision);
+        incoming.model_version = non_empty(&b.model_version);
+        incoming.model_digest = non_empty(&b.model_digest);
+        incoming.endpoint_host = non_empty(&b.endpoint_host);
+        incoming.context_window = b.context_window;
+        incoming.supports_tools = b.supports_tools;
+        incoming.quantization = non_empty(&b.quantization);
+        incoming.parameter_size = non_empty(&b.parameter_size);
+        incoming.family = non_empty(&b.family);
+        incoming.modalities = b
+            .modalities
+            .iter()
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .collect();
+        incoming.backend_kind = non_empty(&b.backend_kind);
+        incoming.backend_version = non_empty(&b.backend_version);
+        incoming.supports_streaming = b.supports_streaming;
+        incoming.max_output_tokens = b.max_output_tokens;
+    }
+    if let Some(v) = event
+        .payload_string("provider")
+        .or_else(|| event.payload_string("provider_name"))
+    {
+        incoming.provider = Some(v);
+    }
+    if let Some(v) = event.payload_string("model") {
+        incoming.model = Some(v);
+    }
+    if let Some(v) = event.payload_string("account") {
+        incoming.account = Some(v);
+    }
+    if let Some(v) = event.payload_string("reasoning_effort") {
+        incoming.reasoning_effort = Some(v);
+    }
+    if let Some(v) = event.payload_string("egress_scope") {
+        incoming.egress_scope = Some(v);
+    }
+    if let Some(v) = event.payload_string("config_revision") {
+        incoming.config_revision = Some(v);
+    }
+    if let Some(v) = event.payload_string("model_version") {
+        incoming.model_version = Some(v);
+    }
+    if let Some(v) = event.payload_string("model_digest") {
+        incoming.model_digest = Some(v);
+    }
+    if let Some(v) = event.payload_string("endpoint_host") {
+        incoming.endpoint_host = Some(v);
+    }
+    if let Some(v) = event.payload.get("context_window").and_then(Value::as_u64) {
+        incoming.context_window = Some(v);
+    }
+    if let Some(v) = event.payload.get("supports_tools").and_then(Value::as_bool) {
+        incoming.supports_tools = Some(v);
+    }
+    if let Some(v) = event.payload_string("quantization") {
+        incoming.quantization = Some(v);
+    }
+    if let Some(v) = event.payload_string("parameter_size") {
+        incoming.parameter_size = Some(v);
+    }
+    if let Some(v) = event.payload_string("family") {
+        incoming.family = Some(v);
+    }
+    let payload_mods = event.payload_strings("modalities");
+    if !payload_mods.is_empty() {
+        incoming.modalities = payload_mods;
+    }
+    if let Some(v) = event.payload_string("backend_kind") {
+        incoming.backend_kind = Some(v);
+    }
+    if let Some(v) = event.payload_string("backend_version") {
+        incoming.backend_version = Some(v);
+    }
+    if let Some(v) = event
+        .payload
+        .get("supports_streaming")
+        .and_then(Value::as_bool)
+    {
+        incoming.supports_streaming = Some(v);
+    }
+    if let Some(v) = event
+        .payload
+        .get("max_output_tokens")
+        .and_then(Value::as_u64)
+    {
+        incoming.max_output_tokens = Some(v);
+    }
+    incoming
+}
+
+fn apply_incoming_model_binding(current: &mut RunModelBinding, incoming: &RunModelBinding) {
+    if current.is_model_swap(incoming) {
+        // When model identity swaps, clear stale per-model metadata from the previous model
+        // while keeping provider/egress/endpoint only if the incoming event omitted them.
+        let prev_provider = current.provider.clone();
+        let prev_egress = current.egress_scope.clone();
+        let prev_endpoint = current.endpoint_host.clone();
+        let prev_backend_kind = current.backend_kind.clone();
+        let prev_backend_version = current.backend_version.clone();
+        *current = incoming.clone();
+        if current.provider.is_none() {
+            current.provider = prev_provider;
+        }
+        if current.egress_scope.is_none() {
+            current.egress_scope = prev_egress;
+        }
+        if current.endpoint_host.is_none() {
+            current.endpoint_host = prev_endpoint;
+        }
+        if current.backend_kind.is_none() {
+            current.backend_kind = prev_backend_kind;
+        }
+        if current.backend_version.is_none() {
+            current.backend_version = prev_backend_version;
+        }
+        return;
+    }
+
+    if incoming.provider.is_some() {
+        current.provider = incoming.provider.clone();
+    }
+    if incoming.model.is_some() {
+        current.model = incoming.model.clone();
+    }
+    if incoming.account.is_some() {
+        current.account = incoming.account.clone();
+    }
+    if incoming.reasoning_effort.is_some() {
+        current.reasoning_effort = incoming.reasoning_effort.clone();
+    }
+    if incoming.egress_scope.is_some() {
+        current.egress_scope = incoming.egress_scope.clone();
+    }
+    if incoming.config_revision.is_some() {
+        current.config_revision = incoming.config_revision.clone();
+    }
+    if incoming.model_version.is_some() {
+        current.model_version = incoming.model_version.clone();
+    }
+    if incoming.model_digest.is_some() {
+        current.model_digest = incoming.model_digest.clone();
+    }
+    if incoming.endpoint_host.is_some() {
+        current.endpoint_host = incoming.endpoint_host.clone();
+    }
+    if incoming.context_window.is_some() {
+        current.context_window = incoming.context_window;
+    }
+    if incoming.supports_tools.is_some() {
+        current.supports_tools = incoming.supports_tools;
+    }
+    if incoming.quantization.is_some() {
+        current.quantization = incoming.quantization.clone();
+    }
+    if incoming.parameter_size.is_some() {
+        current.parameter_size = incoming.parameter_size.clone();
+    }
+    if incoming.family.is_some() {
+        current.family = incoming.family.clone();
+    }
+    if !incoming.modalities.is_empty() {
+        current.modalities = incoming.modalities.clone();
+    }
+    if incoming.backend_kind.is_some() {
+        current.backend_kind = incoming.backend_kind.clone();
+    }
+    if incoming.backend_version.is_some() {
+        current.backend_version = incoming.backend_version.clone();
+    }
+    if incoming.supports_streaming.is_some() {
+        current.supports_streaming = incoming.supports_streaming;
+    }
+    if incoming.max_output_tokens.is_some() {
+        current.max_output_tokens = incoming.max_output_tokens;
     }
 }
 

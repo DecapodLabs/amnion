@@ -15,10 +15,13 @@ use crate::decapod_enrichment::{RpcOpOutcome, run_decapod_rpc_typed};
 use crate::decapod_todo::{AuthoredDecapodTodo, DecapodTodoDraft, author_decapod_todo};
 use crate::events::{
     RequestMode, SourceFreshness, SourceType, contains_sensitive_material, now_iso8601,
-    parse_iso8601_unix_seconds, redact_secrets,
+    parse_iso8601_unix_seconds, redact_secrets, strip_private_prompt_and_reasoning,
 };
 use crate::pincher_adapter::{canonical_repo_id, sha256_hex};
-use crate::projection::{InquisitionCapabilityState, IntentProjection};
+use crate::projection::{
+    ConversationRole, InquisitionCapabilityState, IntentProjection, ModelSwapRecord,
+};
+use crate::thread_interaction::ThreadState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +32,13 @@ use thiserror::Error;
 
 pub const FEDERATION_GROUP_SCHEMA_V1: &str = "decapod.federation.group.v1";
 pub const HANDOFF_ENVELOPE_SCHEMA_V2: &str = "amnion.handoff-summary.v2";
+pub const COLD_HANDOFF_CONTINUITY_SCHEMA_V1: &str = "amnion.cold-handoff-continuity.v1";
+pub const PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2: &str = "decapod.handoff-envelope.v2";
 pub const FLEET_PORTFOLIO_SCHEMA_V1: &str = "amnion.fleet_portfolio.v1";
 pub const MAX_HANDOFF_ENVELOPE_BYTES: usize = 256 * 1024;
+pub const MAX_VERIFIED_CORRECTIONS: usize = 32;
+pub const MAX_VERIFIED_CORRECTION_CHARS: usize = 512;
+pub const MAX_MEMORIA_CONTEXT_REFS: usize = 16;
 
 const FORBIDDEN_TRANSCRIPT_KEYS: &[&str] = &[
     "transcript",
@@ -38,7 +46,9 @@ const FORBIDDEN_TRANSCRIPT_KEYS: &[&str] = &[
     "chat_history",
     "chat_transcript",
     "conversation_dump",
+    "conversation_history",
     "raw_messages",
+    "messages",
 ];
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1241,8 +1251,1078 @@ impl FleetDispute {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Zero-Transcript Handoff Envelope (`amnion.handoff-summary.v2`)
+// 3. Zero-Transcript Handoff Envelope (`amnion.handoff-summary.v2`) &
+//    Pincher Interop (`decapod.handoff-envelope.v2`), Verified User Corrections,
+//    and Separately Authorized Memoria Context References (#28, #67, #83)
 // ---------------------------------------------------------------------------
+
+/// Bounded, secret-redacted active verified user correction preserved across
+/// cold handoffs and model swaps (#83).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedUserCorrection {
+    pub correction_id: String,
+    pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supersedes_input_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<String>,
+    pub recorded_at: String,
+}
+
+impl VerifiedUserCorrection {
+    pub fn validate(&self) -> Result<(), FleetError> {
+        if self.correction_id.trim().is_empty()
+            || self.summary.trim().is_empty()
+            || self.recorded_at.trim().is_empty()
+        {
+            return Err(FleetError::InvalidHandoffEnvelope(
+                "verified_user_corrections entry requires non-empty correction_id, summary, and recorded_at"
+                    .to_string(),
+            ));
+        }
+        if self.summary.chars().count() > MAX_VERIFIED_CORRECTION_CHARS {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "verified_user_corrections summary exceeds {MAX_VERIFIED_CORRECTION_CHARS} character bound"
+            )));
+        }
+        for value in [
+            self.correction_id.as_str(),
+            self.summary.as_str(),
+            self.recorded_at.as_str(),
+            self.supersedes_input_id.as_deref().unwrap_or_default(),
+            self.sender_id.as_deref().unwrap_or_default(),
+            self.thread_id.as_deref().unwrap_or_default(),
+        ] {
+            if contains_sensitive_material(value) {
+                return Err(FleetError::SensitiveMaterial(
+                    "verified_user_corrections entry".to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Optional separately authorized Memoria context reference carried across cold
+/// session handoffs (#83).
+///
+/// Strictly non-authoritative: `grants_readiness` and `grants_task_authority`
+/// MUST always be `false`. Every reference is validated fail-closed for repo,
+/// scope, authorization receipt, SHA-256 integrity, and zero secret/cross-tenant
+/// leakage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuthorizedMemoriaContextRef {
+    pub artifact_id: String,
+    pub content_sha256: String,
+    pub repo_id: String,
+    pub scope: String,
+    pub authorization_receipt_id: String,
+    #[serde(default)]
+    pub grants_readiness: bool,
+    #[serde(default)]
+    pub grants_task_authority: bool,
+}
+
+/// Typed fail-closed rejection reasons when validating an
+/// [`AuthorizedMemoriaContextRef`] (#83).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum MemoriaContextRejection {
+    #[error(
+        "MEMORIA_AUTHORITY_ESCALATION: Memoria context ref '{artifact_id}' cannot grant readiness or task authority"
+    )]
+    AuthorityEscalation { artifact_id: String },
+    #[error("MEMORIA_INVALID_METADATA: {reason}")]
+    InvalidMetadata { reason: String },
+    #[error("MEMORIA_INVALID_DIGEST: artifact '{artifact_id}' has invalid SHA-256 '{digest}'")]
+    InvalidDigestFormat { artifact_id: String, digest: String },
+    #[error(
+        "MEMORIA_REPO_MISMATCH: artifact '{artifact_id}' targets repo '{observed}', expected '{expected}'"
+    )]
+    RepoMismatch {
+        artifact_id: String,
+        expected: String,
+        observed: String,
+    },
+    #[error("MEMORIA_SCOPE_MISMATCH: artifact '{artifact_id}' scope '{scope}' is not permitted")]
+    ScopeMismatch { artifact_id: String, scope: String },
+    #[error(
+        "MEMORIA_AUTH_REVOKED: authorization receipt '{receipt_id}' for artifact '{artifact_id}' is revoked"
+    )]
+    AuthorizationRevoked {
+        artifact_id: String,
+        receipt_id: String,
+    },
+    #[error(
+        "MEMORIA_AUTH_MISSING: authorization receipt '{receipt_id}' for artifact '{artifact_id}' is missing or unverified"
+    )]
+    AuthorizationMissingOrUnverified {
+        artifact_id: String,
+        receipt_id: String,
+    },
+    #[error(
+        "MEMORIA_CONTENT_MISSING: observed content for artifact '{artifact_id}' is unavailable for SHA-256 verification"
+    )]
+    ContentUnavailable { artifact_id: String },
+    #[error(
+        "MEMORIA_DIGEST_MISMATCH: artifact '{artifact_id}' expected SHA-256 '{expected}', observed '{observed}'"
+    )]
+    DigestMismatch {
+        artifact_id: String,
+        expected: String,
+        observed: String,
+    },
+    #[error(
+        "MEMORIA_SECRET_LEAKAGE: artifact '{artifact_id}' contains sensitive or secret material"
+    )]
+    SecretLeakage { artifact_id: String },
+    #[error(
+        "MEMORIA_CROSS_TENANT_LEAKAGE: artifact '{artifact_id}' contains foreign repository/tenant data ('{observed}' != '{expected}')"
+    )]
+    CrossTenantLeakage {
+        artifact_id: String,
+        expected: String,
+        observed: String,
+    },
+}
+
+/// Fail-closed verification policy for separately authorized Memoria context refs (#83).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoriaContextVerificationPolicy {
+    pub expected_repo_id: String,
+    pub expected_tenant_id: Option<String>,
+    pub allowed_scopes: Vec<String>,
+    pub active_authorization_receipts: BTreeSet<String>,
+    pub revoked_authorization_receipts: BTreeSet<String>,
+    pub observed_artifacts: BTreeMap<String, String>,
+    pub require_content_verification: bool,
+}
+
+fn normalize_repo_identifier(raw: &str) -> String {
+    raw.trim()
+        .trim_end_matches(".git")
+        .trim_matches('/')
+        .to_ascii_lowercase()
+}
+
+fn normalize_sha256_hex(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let hex = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed);
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Some(hex.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+fn is_forbidden_memoria_scope(scope: &str) -> bool {
+    let trimmed = scope.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains('*') {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "all" | "global" | "any" | "cross_tenant" | "cross-tenant" | "wildcard" | "/"
+    ) || lower.contains("cross-tenant")
+        || lower.contains("cross_tenant")
+}
+
+impl AuthorizedMemoriaContextRef {
+    /// Performs structural fail-closed validation against `expected_repo_id`
+    /// without requiring live Memoria store access.
+    pub fn validate_structural(
+        &self,
+        expected_repo_id: &str,
+    ) -> Result<(), MemoriaContextRejection> {
+        if self.grants_readiness || self.grants_task_authority {
+            return Err(MemoriaContextRejection::AuthorityEscalation {
+                artifact_id: self.artifact_id.clone(),
+            });
+        }
+        for (field, value) in [
+            ("artifact_id", self.artifact_id.as_str()),
+            ("content_sha256", self.content_sha256.as_str()),
+            ("repo_id", self.repo_id.as_str()),
+            ("scope", self.scope.as_str()),
+            (
+                "authorization_receipt_id",
+                self.authorization_receipt_id.as_str(),
+            ),
+        ] {
+            if value.trim().is_empty() {
+                return Err(MemoriaContextRejection::InvalidMetadata {
+                    reason: format!("missing required field '{field}'"),
+                });
+            }
+            if contains_sensitive_material(value) {
+                return Err(MemoriaContextRejection::SecretLeakage {
+                    artifact_id: self.artifact_id.clone(),
+                });
+            }
+        }
+        if self.artifact_id.contains("..") || self.artifact_id.contains('\0') {
+            return Err(MemoriaContextRejection::InvalidMetadata {
+                reason: format!("invalid artifact_id '{}'", self.artifact_id),
+            });
+        }
+        if normalize_sha256_hex(&self.content_sha256).is_none() {
+            return Err(MemoriaContextRejection::InvalidDigestFormat {
+                artifact_id: self.artifact_id.clone(),
+                digest: self.content_sha256.clone(),
+            });
+        }
+        if !expected_repo_id.trim().is_empty()
+            && normalize_repo_identifier(&self.repo_id)
+                != normalize_repo_identifier(expected_repo_id)
+        {
+            return Err(MemoriaContextRejection::RepoMismatch {
+                artifact_id: self.artifact_id.clone(),
+                expected: expected_repo_id.to_string(),
+                observed: self.repo_id.clone(),
+            });
+        }
+        if is_forbidden_memoria_scope(&self.scope) {
+            return Err(MemoriaContextRejection::ScopeMismatch {
+                artifact_id: self.artifact_id.clone(),
+                scope: self.scope.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Validates a separately authorized Memoria context reference fail-closed
+/// against repo/scope boundaries, active/revoked authorization receipts,
+/// SHA-256 content integrity, and secret / cross-tenant leakage guards (#83).
+pub fn verify_authorized_memoria_ref(
+    ctx_ref: &AuthorizedMemoriaContextRef,
+    policy: &MemoriaContextVerificationPolicy,
+) -> Result<(), MemoriaContextRejection> {
+    ctx_ref.validate_structural(&policy.expected_repo_id)?;
+
+    if !policy.allowed_scopes.is_empty()
+        && !policy
+            .allowed_scopes
+            .iter()
+            .any(|allowed| allowed.trim() == ctx_ref.scope.trim())
+    {
+        return Err(MemoriaContextRejection::ScopeMismatch {
+            artifact_id: ctx_ref.artifact_id.clone(),
+            scope: ctx_ref.scope.clone(),
+        });
+    }
+
+    if policy
+        .revoked_authorization_receipts
+        .contains(ctx_ref.authorization_receipt_id.trim())
+    {
+        return Err(MemoriaContextRejection::AuthorizationRevoked {
+            artifact_id: ctx_ref.artifact_id.clone(),
+            receipt_id: ctx_ref.authorization_receipt_id.clone(),
+        });
+    }
+
+    if !policy
+        .active_authorization_receipts
+        .contains(ctx_ref.authorization_receipt_id.trim())
+    {
+        return Err(MemoriaContextRejection::AuthorizationMissingOrUnverified {
+            artifact_id: ctx_ref.artifact_id.clone(),
+            receipt_id: ctx_ref.authorization_receipt_id.clone(),
+        });
+    }
+
+    if let Some(content) = policy.observed_artifacts.get(&ctx_ref.artifact_id) {
+        let expected_hex = normalize_sha256_hex(&ctx_ref.content_sha256).ok_or_else(|| {
+            MemoriaContextRejection::InvalidDigestFormat {
+                artifact_id: ctx_ref.artifact_id.clone(),
+                digest: ctx_ref.content_sha256.clone(),
+            }
+        })?;
+        let observed_hex = sha256_hex(content.as_bytes());
+        if observed_hex != expected_hex {
+            return Err(MemoriaContextRejection::DigestMismatch {
+                artifact_id: ctx_ref.artifact_id.clone(),
+                expected: expected_hex,
+                observed: observed_hex,
+            });
+        }
+        if contains_sensitive_material(content) {
+            return Err(MemoriaContextRejection::SecretLeakage {
+                artifact_id: ctx_ref.artifact_id.clone(),
+            });
+        }
+        if let Ok(parsed) = serde_json::from_str::<Value>(content) {
+            if let Some(content_repo) = parsed
+                .get("repo_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                && !policy.expected_repo_id.trim().is_empty()
+                && normalize_repo_identifier(content_repo)
+                    != normalize_repo_identifier(&policy.expected_repo_id)
+            {
+                return Err(MemoriaContextRejection::CrossTenantLeakage {
+                    artifact_id: ctx_ref.artifact_id.clone(),
+                    expected: policy.expected_repo_id.clone(),
+                    observed: content_repo.to_string(),
+                });
+            }
+            if let (Some(expected_tenant), Some(content_tenant)) = (
+                policy.expected_tenant_id.as_deref().map(str::trim),
+                parsed
+                    .get("tenant_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) && !expected_tenant.is_empty()
+                && !content_tenant.eq_ignore_ascii_case(expected_tenant)
+            {
+                return Err(MemoriaContextRejection::CrossTenantLeakage {
+                    artifact_id: ctx_ref.artifact_id.clone(),
+                    expected: expected_tenant.to_string(),
+                    observed: content_tenant.to_string(),
+                });
+            }
+        }
+    } else if policy.require_content_verification {
+        return Err(MemoriaContextRejection::ContentUnavailable {
+            artifact_id: ctx_ref.artifact_id.clone(),
+        });
+    }
+
+    Ok(())
+}
+
+/// Validates every `AuthorizedMemoriaContextRef` attached to a handoff envelope
+/// against the supplied policy fail-closed.
+pub fn verify_handoff_memoria_refs(
+    refs: &[AuthorizedMemoriaContextRef],
+    policy: &MemoriaContextVerificationPolicy,
+) -> Result<(), MemoriaContextRejection> {
+    if refs.len() > MAX_MEMORIA_CONTEXT_REFS {
+        return Err(MemoriaContextRejection::InvalidMetadata {
+            reason: format!(
+                "memoria_context_refs count {} exceeds max {MAX_MEMORIA_CONTEXT_REFS}",
+                refs.len()
+            ),
+        });
+    }
+    for ctx_ref in refs {
+        verify_authorized_memoria_ref(ctx_ref, policy)?;
+    }
+    Ok(())
+}
+
+fn truncate_correction_summary(raw: &str) -> String {
+    let clean = strip_private_prompt_and_reasoning(&redact_secrets(raw));
+    let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = single_line.chars();
+    let bounded: String = chars.by_ref().take(MAX_VERIFIED_CORRECTION_CHARS).collect();
+    if chars.next().is_some() {
+        let mut short: String = bounded
+            .chars()
+            .take(MAX_VERIFIED_CORRECTION_CHARS.saturating_sub(3))
+            .collect();
+        short.push_str("...");
+        short
+    } else {
+        bounded
+    }
+}
+
+/// Extracts bounded, secret-redacted active verified user corrections from
+/// `IntentProjection::conversation` superseding chains (#83).
+///
+/// Unverified turns (`verified_intent == false`) are never admitted and cannot
+/// supersede verified user corrections.
+pub fn extract_verified_user_corrections_from_projection(
+    projection: &IntentProjection,
+) -> Vec<VerifiedUserCorrection> {
+    let mut superseded_ids: BTreeSet<String> = BTreeSet::new();
+    for turn in &projection.conversation {
+        if turn.role == ConversationRole::Human
+            && turn.verified_intent
+            && let Some(ref target) = turn.supersedes_input_id
+            && !target.trim().is_empty()
+        {
+            superseded_ids.insert(target.trim().to_string());
+        }
+    }
+
+    let mut corrections = Vec::new();
+    for turn in &projection.conversation {
+        if turn.role != ConversationRole::Human || !turn.verified_intent {
+            continue;
+        }
+        if turn.supersedes_input_id.is_none() {
+            continue;
+        }
+        let id = turn
+            .input_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(turn.turn_id.as_str())
+            .to_string();
+        if turn.superseded_by.is_some() || superseded_ids.contains(&id) {
+            continue;
+        }
+        let summary = truncate_correction_summary(&turn.content);
+        if summary.is_empty() {
+            continue;
+        }
+        corrections.push(VerifiedUserCorrection {
+            correction_id: id,
+            summary,
+            supersedes_input_id: turn.supersedes_input_id.clone(),
+            sender_id: turn.sender_id.clone().map(|s| redact_secrets(&s)),
+            thread_id: turn.thread_id.clone().map(|s| redact_secrets(&s)),
+            recorded_at: turn.timestamp.clone(),
+        });
+    }
+    if corrections.len() > MAX_VERIFIED_CORRECTIONS {
+        let excess = corrections.len() - MAX_VERIFIED_CORRECTIONS;
+        corrections.drain(0..excess);
+    }
+    corrections
+}
+
+/// Extracts bounded, secret-redacted active verified user corrections from a
+/// reconciled [`ThreadState`] superseding chain (#83).
+pub fn extract_verified_user_corrections_from_thread(
+    thread: &ThreadState,
+) -> Vec<VerifiedUserCorrection> {
+    let mut superseded_ids: BTreeSet<String> = BTreeSet::new();
+    for rec in thread.inputs.values() {
+        if rec.authority.is_authorized()
+            && !rec.cancelled
+            && let Some(ref target) = rec.supersedes_input_id
+            && !target.trim().is_empty()
+        {
+            superseded_ids.insert(target.trim().to_string());
+        }
+    }
+
+    let mut corrections = Vec::new();
+    for rec in thread.inputs.values() {
+        if !rec.authority.is_authorized() || rec.cancelled || rec.supersedes_input_id.is_none() {
+            continue;
+        }
+        if rec.superseded
+            || rec.superseded_by.is_some()
+            || superseded_ids.contains(rec.input_id.trim())
+        {
+            continue;
+        }
+        let summary = truncate_correction_summary(&rec.summary);
+        if summary.is_empty() {
+            continue;
+        }
+        corrections.push(VerifiedUserCorrection {
+            correction_id: rec.input_id.clone(),
+            summary,
+            supersedes_input_id: rec.supersedes_input_id.clone(),
+            sender_id: Some(redact_secrets(&rec.sender.sender_id)),
+            thread_id: Some(redact_secrets(&thread.thread_id)),
+            recorded_at: rec.observed_at.clone(),
+        });
+    }
+    if corrections.len() > MAX_VERIFIED_CORRECTIONS {
+        let excess = corrections.len() - MAX_VERIFIED_CORRECTIONS;
+        corrections.drain(0..excess);
+    }
+    corrections
+}
+
+/// Structured rejected-hypothesis record carried in Pincher's
+/// `decapod.handoff-envelope.v2` wire contract (#83).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PincherRejectedHypothesisRecord {
+    pub hypothesis_id: String,
+    pub summary: String,
+    pub failure_reason: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+    pub recorded_at: String,
+}
+
+/// Schema-verified interop representation of Pincher's
+/// `decapod.handoff-envelope.v2` zero-transcript custody handoff packet (#83).
+///
+/// Preserves strict `#[serde(deny_unknown_fields)]`, SHA-256 `envelope_digest`
+/// verification, zero-transcript checks, and non-readiness guards without
+/// weakening [`HandoffEnvelopeV2`]'s fail-closed validation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PincherHandoffEnvelopeV2 {
+    pub schema_version: String,
+    pub envelope_id: String,
+    pub run_id: String,
+    pub intent_id: String,
+    pub correlation_id: String,
+    pub converged_intent: String,
+    pub terminal_state: String,
+    pub repo_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_unit_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_refs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved_assumptions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_obligations: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_hypotheses: Vec<PincherRejectedHypothesisRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumed_capsule_digests: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_user_corrections: Vec<VerifiedUserCorrection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memoria_context_refs: Vec<AuthorizedMemoriaContextRef>,
+    #[serde(default)]
+    pub raw_transcript_included: bool,
+    #[serde(default)]
+    pub grants_readiness: bool,
+    pub envelope_digest: String,
+    pub created_at: String,
+}
+
+impl PincherHandoffEnvelopeV2 {
+    /// Deterministic SHA-256 digest matching Pincher's `decapod.handoff-envelope.v2`
+    /// canonical digest computation.
+    pub fn compute_digest(&self) -> String {
+        let mut canonical = serde_json::json!({
+            "schema_version": &self.schema_version,
+            "envelope_id": &self.envelope_id,
+            "run_id": &self.run_id,
+            "intent_id": &self.intent_id,
+            "correlation_id": &self.correlation_id,
+            "converged_intent": &self.converged_intent,
+            "terminal_state": &self.terminal_state,
+            "repo_id": &self.repo_id,
+            "branch": &self.branch,
+            "commit_sha": &self.commit_sha,
+            "base_sha": &self.base_sha,
+            "task_id": &self.task_id,
+            "work_unit_id": &self.work_unit_id,
+            "lease_generation": self.lease_generation,
+            "evidence_refs": &self.evidence_refs,
+            "unresolved_assumptions": &self.unresolved_assumptions,
+            "open_obligations": &self.open_obligations,
+            "rejected_hypotheses": &self.rejected_hypotheses,
+            "consumed_capsule_digests": &self.consumed_capsule_digests,
+            "raw_transcript_included": false,
+            "grants_readiness": false,
+            "created_at": &self.created_at,
+        });
+        if !self.verified_user_corrections.is_empty()
+            && let Some(obj) = canonical.as_object_mut()
+        {
+            obj.insert(
+                "verified_user_corrections".to_string(),
+                serde_json::to_value(&self.verified_user_corrections).unwrap_or(Value::Null),
+            );
+        }
+        if !self.memoria_context_refs.is_empty()
+            && let Some(obj) = canonical.as_object_mut()
+        {
+            obj.insert(
+                "memoria_context_refs".to_string(),
+                serde_json::to_value(&self.memoria_context_refs).unwrap_or(Value::Null),
+            );
+        }
+        format!("sha256:{}", sha256_hex(canonical.to_string().as_bytes()))
+    }
+
+    /// Computes `envelope_digest` and verifies all invariants before returning.
+    pub fn finalize(mut self) -> Result<Self, FleetError> {
+        self.schema_version = PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2.to_string();
+        self.raw_transcript_included = false;
+        self.grants_readiness = false;
+        self.envelope_digest = self.compute_digest();
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Strictly parses and verifies a JSON `decapod.handoff-envelope.v2` packet.
+    /// Rejects unknown fields, raw transcript keys, oversized packets, digest
+    /// tampering, secret leakage, and authority escalation fail-closed.
+    pub fn parse_and_validate(raw_json: &str) -> Result<Self, FleetError> {
+        if raw_json.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: raw_json.len(),
+            });
+        }
+        let val: Value = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(format!("invalid JSON: {err}")))?;
+        if let Some(obj) = val.as_object() {
+            for forbidden in FORBIDDEN_TRANSCRIPT_KEYS {
+                if obj.contains_key(*forbidden) {
+                    return Err(FleetError::RawTranscriptForbidden(format!(
+                        "forbidden field '{forbidden}' present in decapod.handoff-envelope.v2"
+                    )));
+                }
+            }
+        }
+        let envelope: Self = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        envelope.validate()?;
+        Ok(envelope)
+    }
+
+    pub fn validate(&self) -> Result<(), FleetError> {
+        if self.schema_version != PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2 {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "unsupported schema_version '{}'; expected '{PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2}'",
+                self.schema_version
+            )));
+        }
+        if self.raw_transcript_included {
+            return Err(FleetError::RawTranscriptForbidden(
+                "raw_transcript_included must be false".to_string(),
+            ));
+        }
+        if self.grants_readiness {
+            return Err(FleetError::InvalidHandoffEnvelope(
+                "decapod.handoff-envelope.v2 cannot assert grants_readiness=true".to_string(),
+            ));
+        }
+        for (name, value) in [
+            ("envelope_id", self.envelope_id.as_str()),
+            ("run_id", self.run_id.as_str()),
+            ("intent_id", self.intent_id.as_str()),
+            ("converged_intent", self.converged_intent.as_str()),
+            ("repo_id", self.repo_id.as_str()),
+            ("created_at", self.created_at.as_str()),
+        ] {
+            if value.trim().is_empty() {
+                return Err(FleetError::InvalidHandoffEnvelope(format!(
+                    "missing required field '{name}'"
+                )));
+            }
+        }
+        let expected_digest = self.compute_digest();
+        if self.envelope_digest != expected_digest {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "envelope_digest mismatch: expected '{expected_digest}', observed '{}'",
+                self.envelope_digest
+            )));
+        }
+        let encoded = serde_json::to_string(self)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        if encoded.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: encoded.len(),
+            });
+        }
+        for field_val in self
+            .evidence_refs
+            .iter()
+            .chain(&self.unresolved_assumptions)
+            .chain(&self.open_obligations)
+            .chain(&self.consumed_capsule_digests)
+            .chain(&self.branch)
+            .chain(&self.commit_sha)
+            .chain(&self.base_sha)
+            .chain(&self.task_id)
+            .chain(&self.work_unit_id)
+            .chain([
+                &self.envelope_id,
+                &self.run_id,
+                &self.intent_id,
+                &self.correlation_id,
+                &self.converged_intent,
+                &self.terminal_state,
+                &self.repo_id,
+                &self.created_at,
+            ])
+        {
+            if contains_sensitive_material(field_val) {
+                return Err(FleetError::SensitiveMaterial(
+                    "decapod.handoff-envelope.v2 content".to_string(),
+                ));
+            }
+        }
+        for hyp in &self.rejected_hypotheses {
+            for val in [
+                hyp.hypothesis_id.as_str(),
+                hyp.summary.as_str(),
+                hyp.failure_reason.as_str(),
+                hyp.recorded_at.as_str(),
+            ]
+            .into_iter()
+            .chain(hyp.evidence_refs.iter().map(String::as_str))
+            {
+                if contains_sensitive_material(val) {
+                    return Err(FleetError::SensitiveMaterial(
+                        "decapod.handoff-envelope.v2 rejected_hypotheses".to_string(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Converts a verified Pincher `decapod.handoff-envelope.v2` packet into
+    /// Amnion's strictly validated `amnion.handoff-summary.v2` (`HandoffEnvelopeV2`).
+    ///
+    /// Preserves `verified_user_corrections` and `memoria_context_refs` without
+    /// upgrading Pincher runtime `evidence_refs` into authoritative Decapod
+    /// `verified_evidence_refs` (they are retained in `open_assumptions` for
+    /// independent re-verification).
+    pub fn to_amnion_summary(&self) -> Result<HandoffEnvelopeV2, FleetError> {
+        self.validate()?;
+        let commit_sha = self
+            .commit_sha
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                FleetError::InvalidHandoffEnvelope(
+                    "decapod.handoff-envelope.v2 missing required commit_sha for Amnion handoff summary conversion"
+                        .to_string(),
+                )
+            })?
+            .to_string();
+        let hash_alg = match commit_sha.len() {
+            40 => "sha1".to_string(),
+            64 => "sha256".to_string(),
+            _ => {
+                return Err(FleetError::InvalidHandoffEnvelope(
+                    "decapod.handoff-envelope.v2 commit_sha must be 40-char sha1 or 64-char sha256 hex"
+                        .to_string(),
+                ));
+            }
+        };
+        let branch = self
+            .branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                FleetError::InvalidHandoffEnvelope(
+                    "decapod.handoff-envelope.v2 missing required branch for Amnion handoff summary conversion"
+                        .to_string(),
+                )
+            })?
+            .to_string();
+
+        let mut open_assumptions: Vec<String> = self
+            .unresolved_assumptions
+            .iter()
+            .map(|a| redact_secrets(a))
+            .collect();
+        open_assumptions.push(format!(
+            "Converged intent ({}): {}",
+            redact_secrets(&self.terminal_state),
+            redact_secrets(&self.converged_intent)
+        ));
+        for ev_ref in &self.evidence_refs {
+            open_assumptions.push(format!(
+                "Check Pincher evidence reference {}",
+                redact_secrets(ev_ref)
+            ));
+        }
+        for corr in &self.verified_user_corrections {
+            open_assumptions.push(format!(
+                "Verified user correction [{}]: {}",
+                redact_secrets(&corr.correction_id),
+                redact_secrets(&corr.summary)
+            ));
+        }
+
+        let rejected_hypotheses = self
+            .rejected_hypotheses
+            .iter()
+            .map(|h| {
+                format!(
+                    "{}: {} ({})",
+                    redact_secrets(&h.hypothesis_id),
+                    redact_secrets(&h.summary),
+                    redact_secrets(&h.failure_reason)
+                )
+            })
+            .collect();
+
+        let summary = HandoffEnvelopeV2 {
+            schema_version: HANDOFF_ENVELOPE_SCHEMA_V2.to_string(),
+            handoff_id: self.envelope_id.clone(),
+            repo_id: self.repo_id.clone(),
+            commit_sha,
+            hash_alg,
+            branch,
+            tag: None,
+            lease_generation: self.lease_generation.unwrap_or(0),
+            lease_yielded: false,
+            from_principal: format!("pincher:run:{}", self.run_id),
+            to_principal: None,
+            intent_anchor: self.intent_id.clone(),
+            narrowed_delegation_paths: Vec::new(),
+            // Pincher runtime evidence_refs are never promoted to authoritative Decapod
+            // verified_evidence_refs without independent Decapod receipt readback.
+            verified_evidence_refs: Vec::new(),
+            open_assumptions,
+            unresolved_obligations: self
+                .open_obligations
+                .iter()
+                .map(|o| redact_secrets(o))
+                .collect(),
+            rejected_hypotheses,
+            active_counterexamples: Vec::new(),
+            contains_raw_transcript: false,
+            grants_readiness: false,
+            created_at: self.created_at.clone(),
+        };
+        summary.validate()?;
+        Ok(summary)
+    }
+
+    /// Converts a verified Pincher `decapod.handoff-envelope.v2` packet into a
+    /// full [`ColdHandoffContinuityEnvelope`] preserving structured
+    /// `verified_user_corrections` and `memoria_context_refs`.
+    pub fn to_continuity_envelope(&self) -> Result<ColdHandoffContinuityEnvelope, FleetError> {
+        let handoff = self.to_amnion_summary()?;
+        let bundle = ColdHandoffContinuityEnvelope {
+            schema_version: COLD_HANDOFF_CONTINUITY_SCHEMA_V1.to_string(),
+            handoff,
+            verified_user_corrections: self.verified_user_corrections.clone(),
+            memoria_context_refs: self.memoria_context_refs.clone(),
+            model_swaps: Vec::new(),
+            grants_readiness: false,
+            grants_task_authority: false,
+        };
+        bundle.validate()?;
+        Ok(bundle)
+    }
+}
+
+/// Portable cold-session continuity envelope (`amnion.cold-handoff-continuity.v1`)
+/// pairing a strictly validated `amnion.handoff-summary.v2` with active verified
+/// user corrections, truthful model-swap boundaries, and optional separately
+/// authorized Memoria context references (#83).
+///
+/// Never weakens `HandoffEnvelopeV2`'s fail-closed wire contract or grants
+/// readiness/task authority (`grants_readiness = false`, `grants_task_authority = false`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColdHandoffContinuityEnvelope {
+    pub schema_version: String,
+    pub handoff: HandoffEnvelopeV2,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_user_corrections: Vec<VerifiedUserCorrection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memoria_context_refs: Vec<AuthorizedMemoriaContextRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_swaps: Vec<ModelSwapRecord>,
+    #[serde(default)]
+    pub grants_readiness: bool,
+    #[serde(default)]
+    pub grants_task_authority: bool,
+}
+
+impl ColdHandoffContinuityEnvelope {
+    pub fn generate_from_projection(
+        projection: &IntentProjection,
+        handoff_id: impl Into<String>,
+        repo_id: impl Into<String>,
+        commit_sha: impl Into<String>,
+        hash_alg: impl Into<String>,
+        branch: impl Into<String>,
+        lease_generation: u64,
+    ) -> Result<Self, FleetError> {
+        let handoff = HandoffEnvelopeV2::generate_from_projection(
+            projection,
+            handoff_id,
+            repo_id,
+            commit_sha,
+            hash_alg,
+            branch,
+            lease_generation,
+        )?;
+        let context_matches = projection.repo_id.as_ref() == Some(&handoff.repo_id)
+            && projection.commit_sha.as_ref() == Some(&handoff.commit_sha)
+            && projection.branch.as_ref() == Some(&handoff.branch);
+        let verified_user_corrections = if context_matches {
+            extract_verified_user_corrections_from_projection(projection)
+        } else {
+            Vec::new()
+        };
+        let model_swaps = if context_matches {
+            projection.model_swaps.clone()
+        } else {
+            Vec::new()
+        };
+        let bundle = Self {
+            schema_version: COLD_HANDOFF_CONTINUITY_SCHEMA_V1.to_string(),
+            handoff,
+            verified_user_corrections,
+            memoria_context_refs: Vec::new(),
+            model_swaps,
+            grants_readiness: false,
+            grants_task_authority: false,
+        };
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
+    pub fn with_verified_corrections(
+        mut self,
+        corrections: Vec<VerifiedUserCorrection>,
+    ) -> Result<Self, FleetError> {
+        for corr in corrections {
+            if !self
+                .verified_user_corrections
+                .iter()
+                .any(|existing| existing.correction_id == corr.correction_id)
+            {
+                self.verified_user_corrections.push(corr);
+            }
+        }
+        if self.verified_user_corrections.len() > MAX_VERIFIED_CORRECTIONS {
+            let excess = self.verified_user_corrections.len() - MAX_VERIFIED_CORRECTIONS;
+            self.verified_user_corrections.drain(0..excess);
+        }
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub fn with_authorized_memoria_refs(
+        mut self,
+        refs: Vec<AuthorizedMemoriaContextRef>,
+        policy: &MemoriaContextVerificationPolicy,
+    ) -> Result<Self, FleetError> {
+        verify_handoff_memoria_refs(&refs, policy)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        self.memoria_context_refs = refs;
+        self.validate()?;
+        Ok(self)
+    }
+
+    pub fn parse_and_validate(raw_json: &str) -> Result<Self, FleetError> {
+        if raw_json.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: raw_json.len(),
+            });
+        }
+        let val: Value = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(format!("invalid JSON: {err}")))?;
+        if let Some(obj) = val.as_object() {
+            for forbidden in FORBIDDEN_TRANSCRIPT_KEYS {
+                if obj.contains_key(*forbidden) {
+                    return Err(FleetError::RawTranscriptForbidden(format!(
+                        "forbidden field '{forbidden}' present in cold handoff continuity envelope"
+                    )));
+                }
+            }
+        }
+        let bundle: Self = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        bundle.validate()?;
+        Ok(bundle)
+    }
+
+    /// Parses any supported handoff schema (`amnion.cold-handoff-continuity.v1`,
+    /// `amnion.handoff-summary.v2`, or Pincher `decapod.handoff-envelope.v2`)
+    /// fail-closed into a validated [`ColdHandoffContinuityEnvelope`].
+    pub fn parse_and_validate_interop(raw_json: &str) -> Result<Self, FleetError> {
+        if raw_json.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: raw_json.len(),
+            });
+        }
+        let val: Value = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(format!("invalid JSON: {err}")))?;
+        let schema = val
+            .get("schema_version")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match schema {
+            COLD_HANDOFF_CONTINUITY_SCHEMA_V1 => Self::parse_and_validate(raw_json),
+            HANDOFF_ENVELOPE_SCHEMA_V2 => {
+                let handoff = HandoffEnvelopeV2::parse_and_validate(raw_json)?;
+                let bundle = Self {
+                    schema_version: COLD_HANDOFF_CONTINUITY_SCHEMA_V1.to_string(),
+                    handoff,
+                    verified_user_corrections: Vec::new(),
+                    memoria_context_refs: Vec::new(),
+                    model_swaps: Vec::new(),
+                    grants_readiness: false,
+                    grants_task_authority: false,
+                };
+                bundle.validate()?;
+                Ok(bundle)
+            }
+            PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2 => {
+                PincherHandoffEnvelopeV2::parse_and_validate(raw_json)?.to_continuity_envelope()
+            }
+            other => Err(FleetError::InvalidHandoffEnvelope(format!(
+                "unsupported schema_version '{other}'; expected '{COLD_HANDOFF_CONTINUITY_SCHEMA_V1}', '{HANDOFF_ENVELOPE_SCHEMA_V2}', or '{PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2}'"
+            ))),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), FleetError> {
+        if self.schema_version != COLD_HANDOFF_CONTINUITY_SCHEMA_V1 {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "unsupported schema_version '{}'; expected '{COLD_HANDOFF_CONTINUITY_SCHEMA_V1}'",
+                self.schema_version
+            )));
+        }
+        if self.grants_readiness || self.grants_task_authority {
+            return Err(FleetError::InvalidHandoffEnvelope(
+                "cold handoff continuity envelope cannot assert grants_readiness or grants_task_authority"
+                    .to_string(),
+            ));
+        }
+        self.handoff.validate()?;
+        if self.verified_user_corrections.len() > MAX_VERIFIED_CORRECTIONS {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "verified_user_corrections count {} exceeds {MAX_VERIFIED_CORRECTIONS}",
+                self.verified_user_corrections.len()
+            )));
+        }
+        for corr in &self.verified_user_corrections {
+            corr.validate()?;
+        }
+        if self.memoria_context_refs.len() > MAX_MEMORIA_CONTEXT_REFS {
+            return Err(FleetError::InvalidHandoffEnvelope(format!(
+                "memoria_context_refs count {} exceeds {MAX_MEMORIA_CONTEXT_REFS}",
+                self.memoria_context_refs.len()
+            )));
+        }
+        for mref in &self.memoria_context_refs {
+            mref.validate_structural(&self.handoff.repo_id)
+                .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        }
+        let encoded = serde_json::to_string(self)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
+        if encoded.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: encoded.len(),
+            });
+        }
+        Ok(())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1345,6 +2425,16 @@ impl HandoffEnvelopeV2 {
             .into_iter()
             .map(|s| redact_secrets(&s))
             .collect();
+        for corr in extract_verified_user_corrections_from_projection(projection) {
+            let entry = format!(
+                "Verified user correction [{}]: {}",
+                redact_secrets(&corr.correction_id),
+                redact_secrets(&corr.summary)
+            );
+            if !self.open_assumptions.contains(&entry) {
+                self.open_assumptions.push(entry);
+            }
+        }
         if let Some(receipt) = &projection.validation_receipt {
             let reference = format!("validation_receipt:{}", receipt.receipt_id);
             if projection.freshness == SourceFreshness::Fresh && projection.is_verified_delivery() {
@@ -1446,6 +2536,36 @@ impl HandoffEnvelopeV2 {
             .map_err(|err| FleetError::InvalidHandoffEnvelope(err.to_string()))?;
         envelope.validate()?;
         Ok(envelope)
+    }
+
+    /// Explicit schema-verified interop parser accepting either Amnion's
+    /// `amnion.handoff-summary.v2` or Pincher's `decapod.handoff-envelope.v2`
+    /// (converting the latter after full `#[serde(deny_unknown_fields)]` and
+    /// SHA-256 digest verification) (#83).
+    pub fn parse_and_validate_interop(raw_json: &str) -> Result<Self, FleetError> {
+        if raw_json.len() > MAX_HANDOFF_ENVELOPE_BYTES {
+            return Err(FleetError::HandoffEnvelopeTooLarge {
+                actual: raw_json.len(),
+            });
+        }
+        let val: Value = serde_json::from_str(raw_json)
+            .map_err(|err| FleetError::InvalidHandoffEnvelope(format!("invalid JSON: {err}")))?;
+        let schema = val
+            .get("schema_version")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        match schema {
+            HANDOFF_ENVELOPE_SCHEMA_V2 => Self::parse_and_validate(raw_json),
+            COLD_HANDOFF_CONTINUITY_SCHEMA_V1 => {
+                Ok(ColdHandoffContinuityEnvelope::parse_and_validate(raw_json)?.handoff)
+            }
+            PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2 => {
+                PincherHandoffEnvelopeV2::parse_and_validate(raw_json)?.to_amnion_summary()
+            }
+            other => Err(FleetError::InvalidHandoffEnvelope(format!(
+                "unsupported schema_version '{other}'; expected '{HANDOFF_ENVELOPE_SCHEMA_V2}', '{COLD_HANDOFF_CONTINUITY_SCHEMA_V1}', or '{PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2}'"
+            ))),
+        }
     }
 
     pub fn validate(&self) -> Result<(), FleetError> {

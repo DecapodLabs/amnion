@@ -16,6 +16,7 @@ use crate::fleet::{
     DeliveryApprovalDecision, FleetPortfolioProjection, RepoFanOutTarget, fan_out_governed_todos,
     route_scoped_delivery_approval,
 };
+use crate::pincher_adapter::ModelCatalogResponse;
 use crate::projection::{
     Activity, Attention, AttentionInbox, AttentionItem, AttentionKind, InquisitionProjection,
     IntentProjection, Reducer, SdlcSignalItem,
@@ -326,6 +327,8 @@ pub struct App {
     pub outstanding_decisions: Vec<DurableHumanDecision>,
     pub selected_durable_decision: usize,
     pub last_decision_action: Option<LiveDecisionActionReport>,
+    pub local_only: bool,
+    pub model_catalog: Option<ModelCatalogResponse>,
     pub status_notice: Option<String>,
     pub should_quit: bool,
 }
@@ -402,9 +405,19 @@ impl App {
             outstanding_decisions: Vec::new(),
             selected_durable_decision: 0,
             last_decision_action: None,
+            local_only: false,
+            model_catalog: None,
             status_notice: None,
             should_quit: false,
         }
+    }
+
+    pub fn set_local_only(&mut self, local_only: bool) {
+        self.local_only = local_only;
+    }
+
+    pub fn set_model_catalog(&mut self, catalog: Option<ModelCatalogResponse>) {
+        self.model_catalog = catalog;
     }
 
     /// Configures an optional durable human decisions file path and loads

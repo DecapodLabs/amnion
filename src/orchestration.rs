@@ -11,7 +11,7 @@
 //! + worktree.
 
 use crate::events::{contains_sensitive_material, redact_secrets};
-use crate::pincher_adapter::sha256_hex;
+use crate::pincher_adapter::{ModelCatalogResponse, sha256_hex};
 use crate::projection::ResourceBurnSummary;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -91,22 +91,95 @@ pub fn is_canonical_harness(id: &str) -> bool {
     CanonicalHarness::parse(id).is_some()
 }
 
+fn harness_binary_observed_on_path(harness: CanonicalHarness) -> (bool, Option<String>) {
+    let bin = harness.as_str();
+    let found = std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            let candidate = dir.join(bin);
+            candidate.is_file()
+        })
+    });
+    if found {
+        (true, None)
+    } else {
+        (
+            false,
+            Some(format!("harness `{bin}` executable not observed on PATH")),
+        )
+    }
+}
+
+/// Returns the canonical 4-harness catalog with observed local availability
+/// (never unconditionally claiming `available: true` for unobserved harnesses).
 pub fn canonical_available_harnesses() -> Vec<AvailableHarness> {
+    canonical_available_harnesses_with_probe(harness_binary_observed_on_path)
+}
+
+/// Returns the canonical 4-harness catalog using an explicit caller-provided
+/// availability probe so tests and hosts can supply observed readiness truth.
+pub fn canonical_available_harnesses_with_probe<F>(probe: F) -> Vec<AvailableHarness>
+where
+    F: Fn(CanonicalHarness) -> (bool, Option<String>),
+{
     CanonicalHarness::all()
         .into_iter()
-        .map(|h| AvailableHarness {
-            id: h.as_str().to_string(),
-            label: h.label().to_string(),
-            models: h
-                .default_models()
-                .iter()
-                .map(|m| (*m).to_string())
-                .collect(),
-            available: true,
-            unavailable_reason: None,
-            quota_remaining_pct: None,
+        .map(|h| {
+            let (available, unavailable_reason) = probe(h);
+            AvailableHarness {
+                id: h.as_str().to_string(),
+                label: h.label().to_string(),
+                models: h
+                    .default_models()
+                    .iter()
+                    .map(|m| (*m).to_string())
+                    .collect(),
+                available,
+                unavailable_reason,
+                quota_remaining_pct: None,
+            }
         })
         .collect()
+}
+
+/// Builds the canonical 4-harness catalog enriched with observed Pincher model
+/// discovery (`GET /v1/models`) so Pincher exposes actual discovered model IDs
+/// and availability rather than hardcoded hosted defaults.
+pub fn canonical_available_harnesses_from_models(
+    catalog: &ModelCatalogResponse,
+) -> Vec<AvailableHarness> {
+    let discovered_models: Vec<String> = catalog
+        .models
+        .iter()
+        .filter(|m| m.available != Some(false))
+        .map(|m| m.id.clone())
+        .collect();
+    let pincher_available = !discovered_models.is_empty()
+        || catalog
+            .active_model
+            .as_deref()
+            .is_some_and(|m| !m.trim().is_empty());
+
+    canonical_available_harnesses_with_probe(|h| match h {
+        CanonicalHarness::Pincher => {
+            if pincher_available {
+                (true, None)
+            } else {
+                (
+                    false,
+                    Some("Pincher reported no available models".to_string()),
+                )
+            }
+        }
+        other => harness_binary_observed_on_path(other),
+    })
+    .into_iter()
+    .map(|mut entry| {
+        if entry.id == CanonicalHarness::Pincher.as_str() {
+            entry.models = discovered_models.clone();
+        }
+        entry
+    })
+    .collect()
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -713,6 +786,9 @@ pub struct OrchestrationEnvelope {
     /// Correlated work ID when `interaction_mode == InteractionMode::Clarification` (#40).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clarification_of_work_id: Option<String>,
+    /// Optional explicit egress policy (`"local_only"` or `"hosted"`) requested by caller (#83).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_scope: Option<String>,
 }
 
 impl OrchestrationEnvelope {
@@ -722,6 +798,10 @@ impl OrchestrationEnvelope {
 
     /// Construct a typed `darkmatter.orchestration_envelope.v1` preserving `user_prompt`
     /// untouched (no keyword parsing or rewriting).
+    ///
+    /// Never hardcodes a hosted model ID when neither `local_override` nor
+    /// `[agent.routing]` specifies an explicit route; leaves `effective_route`
+    /// as `None` so Pincher's configured local or runtime provider applies.
     pub fn new(
         user_prompt: impl Into<String>,
         source: PromptSource,
@@ -741,10 +821,7 @@ impl OrchestrationEnvelope {
         } else if let Some(primary) = fallback_chain.first().cloned() {
             (Some(primary), RouteSource::RepoConfig)
         } else {
-            (
-                Some(HarnessRoute::new("pincher", "meta/llama-3.3-70b-instruct")),
-                RouteSource::Default,
-            )
+            (None, RouteSource::Default)
         };
 
         Self {
@@ -765,6 +842,7 @@ impl OrchestrationEnvelope {
             interaction_mode: InteractionMode::GovernedExecution,
             spatial_context: None,
             clarification_of_work_id: None,
+            egress_scope: None,
         }
     }
 
@@ -817,6 +895,16 @@ impl OrchestrationEnvelope {
     pub fn with_spatial_context(mut self, snapshot: SpatialContextSnapshot) -> Self {
         self.spatial_context = Some(snapshot);
         self
+    }
+
+    pub fn with_egress_scope(mut self, scope: impl Into<String>) -> Self {
+        let trimmed = scope.into().trim().to_string();
+        self.egress_scope = (!trimmed.is_empty()).then_some(trimmed);
+        self
+    }
+
+    pub fn with_local_only(self) -> Self {
+        self.with_egress_scope("local_only")
     }
 
     pub fn with_clarification_of(mut self, work_id: impl Into<String>) -> Self {

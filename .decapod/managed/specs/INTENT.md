@@ -74,6 +74,7 @@ Amnion is the calm, projection-first human interaction layer for session-native,
 - [x] Molecular Continuity TUI & CLI aesthetic elevation (`src/ui.rs`, `src/main.rs`): upgrades Amnion's Ratatui renderer (`mod molecular`, `Palette`, `panel_block`, `kv_line`, `compact_tab_label`, `truncate_chars`) from stock ANSI 16-color defaults and inverted cyan selection bars to the calibrated Decapod Labs Molecular Continuity truecolor palette (elevated obsidian surfaces, warm ivory / platinum / slate inks, quiet obsidian-graphite & luminous silver `BorderType::Rounded` frames, Covalent Ember brand & selection rail, Neutrino Ice-Blue telemetry/keycaps, and calm mineral status colors), upgrades `src/main.rs` with Clap `molecular_cli_styles()`, structured quick-start/authority-boundary help text, and TTY-aware calm error formatting (`print_cli_error`, `ReportedJsonError`, clean non-TTY TUI guard), preserves 100% of existing badge/layout contracts and zero-color `--monochrome`/`NO_COLOR` fallback (verified across every cell of all 10 tabs and modals), and verifies unclipped `120x36` and `80x24` `TestBackend` geometry.
 - [x] Public README selective-disclosure & version alignment (`README.md`): aligns the CLI reference version (`v0.5.5`) with `Cargo.toml` and the Decapod badge (`v0.206.0`) with the repository's refreshed Decapod release surfaces, and tightens public CLI usage comments to remain concise and free of internal issue numbers or internal type identifiers while preserving `cargo install amnion-ai`, all CLI examples, and documented contracts.
 - [x] **The right to leave** cross-session handoff documentation (`README.md`, `docs/right-to-leave-handoff.md`, `#67`): documents the existing two-agent handoff workflow (`HandoffEnvelopeV2` / `amnion.handoff-summary.v2` and `amnion decisions resume --check-only --handoff-file ...`) connected to `https://decapodlabs.ai/#right-to-leave`, enumerating what the next agent recovers after the first session ends (task, originating intent, selected revision, permitted decision/evidence refs, open assumptions, pending/failed check, missing evidence, and next check), labeling reconstructed context separately from native resume (`NativeResumePossibility`), and stating explicitly that reading a handoff summary grants no permission to act or write authority and fails closed on mismatched task, revision, or recipient.
+- [x] Local open-weight model visibility, truthful per-turn model-swap projection, wire contract parity, and cold-session continuity with separately authorized Memoria context (`#83`): keeps Amnion strictly LLM-free and provider/model-neutral while extending `RunModelBinding` and `ModelCatalogEntry` with additive local-model metadata (`model_version`, `model_digest`, `endpoint_host`, `context_window`, `supports_tools`, `quantization`, `parameter_size`, `family`, `modalities`, `backend_kind`, `backend_version`, `egress_scope`, `supports_streaming`, `max_output_tokens`), mapping `ProviderErrorDisposition::{ContextLengthExceeded, InvalidOutput}` cleanly without falling through to `UncertainEffect`, removing hardcoded hosted defaults from `OrchestrationEnvelope::new` and unconditional availability claims from `canonical_available_harnesses()`, making Pincher HTTP connect/read timeouts configurable and enforcing strict loopback-only `--local-only` guards (zero outbound cloud calls or redirect follows), preserving per-turn `ConversationTurn::model_binding` plus explicit `ModelSwapRecord` boundaries and capability/context/modality warnings across Summary & Conversation views, wiring pass-through `amnion models` and `amnion provider {status,select}` CLI subcommands, and adding schema-verified `decapod.handoff-envelope.v2` <-> `amnion.handoff-summary.v2` interop, active verified user correction preservation, and fail-closed `AuthorizedMemoriaContextRef` verification (`tests/local_conversational_continuity_83.rs`).
 
 <!-- decapod:declared-capabilities:start -->
 
@@ -89,15 +90,15 @@ These declarations select authoring and proof obligations; they do not attest im
 
 ## Codebase Contract Snapshot
 
-- Tracked significant codebase files: 53 across `.github/` (2), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `scripts/` (1), `src/` (20), `tests/` (27)
-- Core modules: 20 | Workflows: 2 | Integration targets: 27
+- Tracked significant codebase files: 54 across `.github/` (2), `Cargo.lock/` (1), `Cargo.toml/` (1), `README.md/` (1), `scripts/` (1), `src/` (20), `tests/` (28)
+- Core modules: 20 | Workflows: 2 | Integration targets: 28
 <!-- decapod:codebase-contract:end -->
 
 <!-- decapod:codebase-attestation:start -->
 
 ## Codebase Attestation
 
-- Repository signal fingerprint: `bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f`
-- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (27 files)
+- Repository signal fingerprint: `e61d7bb8c97e4c5e4b0a06b054c3cd6dd2544eb8011ac4f69d743a16d3818e77`
+- Significant implementation surfaces: `.github/` (2 files), `Cargo.lock/` (1 files), `Cargo.toml/` (1 files), `README.md/` (1 files), `scripts/` (1 files), `src/` (20 files), `tests/` (28 files)
 - Refreshed from the current codebase by `decapod rpc --op specs.refresh`
 <!-- decapod:codebase-attestation:end -->

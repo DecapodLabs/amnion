@@ -1,7 +1,7 @@
 use crate::events::{
     ProviderErrorDisposition, SourceEvent, SourceFreshness, SourceType,
-    contains_sensitive_material, now_iso8601, now_unix_seconds, parse_iso8601_unix_seconds,
-    redact_secrets,
+    contains_sensitive_material, incompatible_conversational_modalities, now_iso8601,
+    now_unix_seconds, parse_iso8601_unix_seconds, redact_secrets,
 };
 use crate::orchestration::{
     ConciseLifecycleState, HarnessRoute, LIFECYCLE_CARD_SCHEMA_V1, LifecycleCard,
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -20,7 +21,112 @@ use thiserror::Error;
 
 const MAX_SEEN_EVENT_IDS: usize = 16_384;
 const DEFAULT_STALE_AFTER_SECONDS: u64 = 300;
-const DEFAULT_HTTP_TIMEOUT_MS: u64 = 2_000;
+const DEFAULT_HTTP_TIMEOUT_MS: u64 = 10_000;
+pub const DEFAULT_HTTP_CONNECT_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_HTTP_READ_TIMEOUT_MS: u64 = 60_000;
+
+/// Known hosted-only cloud provider identifiers that must not be selected in
+/// `--local-only` mode without an explicit loopback endpoint override.
+const HOSTED_ONLY_PROVIDERS: [&str; 16] = [
+    "nvidia",
+    "openai",
+    "anthropic",
+    "openrouter",
+    "google",
+    "gemini",
+    "bedrock",
+    "azure",
+    "vertex",
+    "groq",
+    "together",
+    "fireworks",
+    "cohere",
+    "mistral",
+    "deepseek",
+    "xai",
+];
+
+/// Returns true iff `raw_url` is an `http://` or `https://` URL targeting a
+/// strict loopback host (`localhost`, `127.0.0.0/8`, or `[::1]`) with no
+/// `@` userinfo authority spoofing.
+pub fn is_loopback_url(raw_url: &str) -> bool {
+    validate_loopback_url(raw_url).is_ok()
+}
+
+/// Validates that `raw_url` strictly targets a loopback endpoint (`localhost`,
+/// `127.0.0.0/8`, or `[::1]`). Fails closed on all non-loopback hosts, unknown
+/// schemes, empty URLs, or `@` userinfo spoofing.
+pub fn validate_loopback_url(raw_url: &str) -> Result<String, PincherClientError> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return Err(PincherClientError::InvalidInput(
+            "local-only endpoint URL must be non-empty".to_string(),
+        ));
+    }
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+        .ok_or_else(|| {
+            PincherClientError::InvalidInput(format!(
+                "LOCAL_ONLY_REJECTED: unsupported scheme in '{trimmed}' (only http/https loopback URLs are allowed)"
+            ))
+        })?;
+    let authority = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim();
+    if authority.is_empty() {
+        return Err(PincherClientError::InvalidInput(format!(
+            "LOCAL_ONLY_REJECTED: missing host in '{trimmed}'"
+        )));
+    }
+    if authority.contains('@') {
+        return Err(PincherClientError::InvalidInput(format!(
+            "LOCAL_ONLY_REJECTED: userinfo '@' is forbidden in local-only URL '{trimmed}'"
+        )));
+    }
+
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        let end = bracketed.find(']').ok_or_else(|| {
+            PincherClientError::InvalidInput(format!(
+                "LOCAL_ONLY_REJECTED: malformed IPv6 host in '{trimmed}'"
+            ))
+        })?;
+        let after = &bracketed[end + 1..];
+        if !after.is_empty() && !after.starts_with(':') {
+            return Err(PincherClientError::InvalidInput(format!(
+                "LOCAL_ONLY_REJECTED: malformed authority in '{trimmed}'"
+            )));
+        }
+        &bracketed[..end]
+    } else {
+        authority.split(':').next().unwrap_or_default()
+    };
+
+    let host_clean = host.trim();
+    if host_clean.is_empty() {
+        return Err(PincherClientError::InvalidInput(format!(
+            "LOCAL_ONLY_REJECTED: empty host in '{trimmed}'"
+        )));
+    }
+
+    let is_loopback = if host_clean.eq_ignore_ascii_case("localhost") {
+        true
+    } else if let Ok(ip) = host_clean.parse::<IpAddr>() {
+        ip.is_loopback()
+    } else {
+        false
+    };
+
+    if !is_loopback {
+        return Err(PincherClientError::InvalidInput(format!(
+            "LOCAL_ONLY_REJECTED: non-loopback endpoint '{trimmed}' (host '{host_clean}') is forbidden in local-only mode; only localhost, 127.0.0.0/8, and [::1] are permitted"
+        )));
+    }
+
+    Ok(trimmed.trim_end_matches('/').to_string())
+}
 
 #[derive(Debug, Clone)]
 pub struct PincherSourceConfig {
@@ -33,6 +139,9 @@ pub struct PincherSourceConfig {
     pub strict_repo_scope: bool,
     pub stale_after_seconds: u64,
     pub http_timeout_ms: u64,
+    pub http_connect_timeout_ms: u64,
+    pub http_read_timeout_ms: u64,
+    pub local_only: bool,
 }
 
 impl PincherSourceConfig {
@@ -47,6 +156,9 @@ impl PincherSourceConfig {
             strict_repo_scope: false,
             stale_after_seconds: DEFAULT_STALE_AFTER_SECONDS,
             http_timeout_ms: DEFAULT_HTTP_TIMEOUT_MS,
+            http_connect_timeout_ms: DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
+            http_read_timeout_ms: DEFAULT_HTTP_READ_TIMEOUT_MS,
+            local_only: false,
         }
     }
 
@@ -82,6 +194,28 @@ impl PincherSourceConfig {
 
     pub fn with_stale_after_seconds(mut self, seconds: u64) -> Self {
         self.stale_after_seconds = seconds;
+        self
+    }
+
+    pub fn with_http_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.http_timeout_ms = timeout_ms;
+        self.http_connect_timeout_ms = timeout_ms;
+        self.http_read_timeout_ms = timeout_ms;
+        self
+    }
+
+    pub fn with_connect_timeout_ms(mut self, connect_ms: u64) -> Self {
+        self.http_connect_timeout_ms = connect_ms;
+        self
+    }
+
+    pub fn with_read_timeout_ms(mut self, read_ms: u64) -> Self {
+        self.http_read_timeout_ms = read_ms;
+        self
+    }
+
+    pub fn with_local_only(mut self, local_only: bool) -> Self {
+        self.local_only = local_only;
         self
     }
 }
@@ -471,12 +605,25 @@ impl PincherSourceAdapter {
             .ok_or_else(|| "pincher_url not configured".to_string())?
             .trim_end_matches('/')
             .to_string();
+        if self.config.local_only {
+            validate_loopback_url(&base_url).map_err(|err| err.to_string())?;
+        }
         let auth_token = self.config.auth_token.clone();
 
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_millis(self.config.http_timeout_ms)))
-            .build()
-            .new_agent();
+        let mut cfg = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_millis(
+                self.config.http_connect_timeout_ms,
+            )))
+            .timeout_recv_response(Some(Duration::from_millis(
+                self.config.http_read_timeout_ms,
+            )))
+            .timeout_recv_body(Some(Duration::from_millis(
+                self.config.http_read_timeout_ms,
+            )));
+        if self.config.local_only {
+            cfg = cfg.max_redirects(0);
+        }
+        let agent = cfg.build().new_agent();
 
         let encoded_repo = encode_query_component(&self.config.repo.to_string_lossy());
         let runs_url = format!("{base_url}/v1/runs?repo={encoded_repo}");
@@ -491,7 +638,9 @@ impl PincherSourceAdapter {
                 &agent,
                 &events_url,
                 auth_token.as_deref(),
-                self.config.http_timeout_ms,
+                self.config.http_connect_timeout_ms,
+                self.config.http_read_timeout_ms,
+                self.config.local_only,
             ) {
                 for event in parse_events_payload(&body, "http", diagnostics) {
                     if self.remember_event(&event) {
@@ -517,7 +666,9 @@ impl PincherSourceAdapter {
                         &agent,
                         &sse_events_url,
                         auth_token.as_deref(),
-                        self.config.http_timeout_ms,
+                        self.config.http_connect_timeout_ms,
+                        self.config.http_read_timeout_ms,
+                        self.config.local_only,
                     )
                 });
             match fetch {
@@ -608,15 +759,19 @@ fn http_get_events_or_sse(
     agent: &ureq::Agent,
     url: &str,
     auth_token: Option<&str>,
-    http_timeout_ms: u64,
+    http_connect_timeout_ms: u64,
+    http_read_timeout_ms: u64,
+    local_only: bool,
 ) -> Result<String, String> {
-    let sse_read_ms = http_timeout_ms.clamp(50, 250);
-    let sse_agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_millis(http_timeout_ms)))
-        .timeout_recv_response(Some(Duration::from_millis(http_timeout_ms)))
-        .timeout_recv_body(Some(Duration::from_millis(sse_read_ms)))
-        .build()
-        .new_agent();
+    let sse_read_ms = http_read_timeout_ms.clamp(50, 250);
+    let mut cfg = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_millis(http_connect_timeout_ms)))
+        .timeout_recv_response(Some(Duration::from_millis(http_read_timeout_ms)))
+        .timeout_recv_body(Some(Duration::from_millis(sse_read_ms)));
+    if local_only {
+        cfg = cfg.max_redirects(0);
+    }
+    let sse_agent = cfg.build().new_agent();
     let _ = agent;
     let mut req = sse_agent.get(url);
     if let Some(token) = auth_token
@@ -888,20 +1043,72 @@ pub fn sha256_hex(input: &[u8]) -> String {
 pub struct ModelCatalogEntry {
     #[serde(alias = "model")]
     pub id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
-    #[serde(default, alias = "display_label")]
+    #[serde(
+        default,
+        alias = "display_label",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub display_name: Option<String>,
-    #[serde(default, alias = "supported_efforts")]
+    #[serde(
+        default,
+        alias = "supported_efforts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub reasoning_efforts: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_tools: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub available: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modalities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub egress_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_streaming: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+impl ModelCatalogEntry {
+    /// Returns non-conversational modalities when this catalog entry advertises
+    /// modalities without `text_generation` (for example `embedding`, `vision`,
+    /// `asr`, or `tts`).
+    pub fn incompatible_conversational_modalities(&self) -> Vec<String> {
+        incompatible_conversational_modalities(&self.modalities)
+    }
+
+    /// Returns `Some(true)` when `text_generation` is advertised, `Some(false)`
+    /// when only non-conversational modalities are advertised, and `None` when
+    /// the backend omitted modality metadata.
+    pub fn is_conversational_compatible(&self) -> Option<bool> {
+        if self.modalities.is_empty() {
+            None
+        } else {
+            Some(self.incompatible_conversational_modalities().is_empty())
+        }
+    }
 }
 
 /// Pass-through live model catalog returned by Pincher `GET /v1/models`.
@@ -942,7 +1149,49 @@ pub struct ProviderUpdateRequest {
     pub persist: bool,
 }
 
-/// Pass-through provider status snapshot returned by Pincher `POST /v1/provider`.
+impl ProviderUpdateRequest {
+    /// Fail-closed validation enforced whenever `--local-only` or
+    /// `egress_scope = "local_only"` is requested.
+    ///
+    /// Rejects non-loopback `base_url`, non-local `egress_scope`, `:cloud` model
+    /// tags, and hosted-only cloud provider names without a loopback `base_url`.
+    pub fn validate_local_only(&self) -> Result<(), PincherClientError> {
+        if let Some(ref scope) = self.egress_scope {
+            let trimmed = scope.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("local_only") {
+                return Err(PincherClientError::InvalidInput(format!(
+                    "LOCAL_ONLY_REJECTED: egress_scope '{trimmed}' conflicts with local-only mode"
+                )));
+            }
+        }
+        let mut has_loopback_base_url = false;
+        if let Some(ref url) = self.base_url
+            && !url.trim().is_empty()
+        {
+            validate_loopback_url(url)?;
+            has_loopback_base_url = true;
+        }
+        if let Some(ref model) = self.model {
+            let lower = model.trim().to_ascii_lowercase();
+            if lower.contains(":cloud") {
+                return Err(PincherClientError::InvalidInput(format!(
+                    "LOCAL_ONLY_REJECTED: cloud-tagged model '{model}' is forbidden in local-only mode"
+                )));
+            }
+        }
+        if let Some(ref provider) = self.provider_name {
+            let lower = provider.trim().to_ascii_lowercase();
+            if HOSTED_ONLY_PROVIDERS.contains(&lower.as_str()) && !has_loopback_base_url {
+                return Err(PincherClientError::InvalidInput(format!(
+                    "LOCAL_ONLY_REJECTED: hosted provider '{provider}' cannot be selected in local-only mode without an explicit loopback base_url"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Pass-through provider status snapshot returned by Pincher `GET /v1/provider` and `POST /v1/provider`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ProviderStatusSnapshot {
     #[serde(default)]
@@ -951,18 +1200,42 @@ pub struct ProviderStatusSnapshot {
     pub provider_name: String,
     #[serde(default)]
     pub model: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub egress_scope: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_revision: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint_host: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_source: Option<String>,
     #[serde(default)]
     pub is_fixture: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modalities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_streaming: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -1044,6 +1317,9 @@ pub struct PincherClient {
     base_url: String,
     auth_token: Option<String>,
     http_timeout_ms: u64,
+    http_connect_timeout_ms: u64,
+    http_read_timeout_ms: u64,
+    local_only: bool,
 }
 
 impl PincherClient {
@@ -1051,31 +1327,85 @@ impl PincherClient {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             auth_token: auth_token.or_else(|| std::env::var("PINCHER_AUTH_TOKEN").ok()),
-            http_timeout_ms: 4_000,
+            http_timeout_ms: DEFAULT_HTTP_READ_TIMEOUT_MS,
+            http_connect_timeout_ms: DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
+            http_read_timeout_ms: DEFAULT_HTTP_READ_TIMEOUT_MS,
+            local_only: false,
         }
     }
 
     pub fn with_timeout_ms(mut self, timeout_ms: u64) -> Self {
         self.http_timeout_ms = timeout_ms;
+        self.http_connect_timeout_ms = timeout_ms;
+        self.http_read_timeout_ms = timeout_ms;
         self
     }
 
-    fn build_agent(&self) -> ureq::Agent {
-        ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_millis(self.http_timeout_ms)))
-            .http_status_as_error(false)
-            .build()
-            .new_agent()
+    pub fn with_connect_timeout_ms(mut self, connect_timeout_ms: u64) -> Self {
+        self.http_connect_timeout_ms = connect_timeout_ms;
+        self
     }
 
-    /// Pass-through query for Pincher's live model catalog (`GET /v1/models`).
-    pub fn fetch_models(&self) -> Result<ModelCatalogResponse, PincherClientError> {
-        if self.base_url.trim().is_empty() {
+    pub fn with_read_timeout_ms(mut self, read_timeout_ms: u64) -> Self {
+        self.http_read_timeout_ms = read_timeout_ms;
+        self.http_timeout_ms = read_timeout_ms;
+        self
+    }
+
+    pub fn with_timeouts_ms(mut self, connect_timeout_ms: u64, read_timeout_ms: u64) -> Self {
+        self.http_connect_timeout_ms = connect_timeout_ms;
+        self.http_read_timeout_ms = read_timeout_ms;
+        self.http_timeout_ms = read_timeout_ms;
+        self
+    }
+
+    pub fn with_local_only(mut self, local_only: bool) -> Self {
+        self.local_only = local_only;
+        self
+    }
+
+    pub fn timeout_ms(&self) -> u64 {
+        self.http_timeout_ms
+    }
+
+    pub fn connect_timeout_ms(&self) -> u64 {
+        self.http_connect_timeout_ms
+    }
+
+    pub fn read_timeout_ms(&self) -> u64 {
+        self.http_read_timeout_ms
+    }
+
+    pub fn is_local_only(&self) -> bool {
+        self.local_only
+    }
+
+    fn ensure_base_url(&self) -> Result<&str, PincherClientError> {
+        let trimmed = self.base_url.trim();
+        if trimmed.is_empty() {
             return Err(PincherClientError::NotConfigured);
         }
-        let url = format!("{}/v1/models", self.base_url);
+        if self.local_only {
+            validate_loopback_url(trimmed)?;
+        }
+        Ok(trimmed)
+    }
+
+    fn build_agent(&self) -> ureq::Agent {
+        let mut cfg = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_millis(self.http_connect_timeout_ms)))
+            .timeout_recv_response(Some(Duration::from_millis(self.http_read_timeout_ms)))
+            .timeout_recv_body(Some(Duration::from_millis(self.http_read_timeout_ms)))
+            .http_status_as_error(false);
+        if self.local_only {
+            cfg = cfg.max_redirects(0);
+        }
+        cfg.build().new_agent()
+    }
+
+    fn get_text(&self, url: &str) -> Result<String, PincherClientError> {
         let agent = self.build_agent();
-        let mut req = agent.get(&url);
+        let mut req = agent.get(url);
         if let Some(token) = self.auth_token.as_deref()
             && !token.is_empty()
         {
@@ -1091,9 +1421,22 @@ impl PincherClient {
                     disposition: Some(ProviderErrorDisposition::StreamIncomplete),
                     message: err.to_string(),
                 })?;
+        if self.local_only && (300..400).contains(&status) {
+            return Err(PincherClientError::InvalidInput(format!(
+                "LOCAL_ONLY_REJECTED: HTTP redirect ({status}) blocked in local-only mode"
+            )));
+        }
         if !(200..300).contains(&status) {
             return Err(classify_http_error(status, &text));
         }
+        Ok(text)
+    }
+
+    /// Pass-through query for Pincher's live model catalog (`GET /v1/models`).
+    pub fn fetch_models(&self) -> Result<ModelCatalogResponse, PincherClientError> {
+        let base_url = self.ensure_base_url()?;
+        let url = format!("{base_url}/v1/models");
+        let text = self.get_text(&url)?;
 
         let value: Value = serde_json::from_str(&text)
             .map_err(|err| PincherClientError::Decode(err.to_string()))?;
@@ -1108,15 +1451,29 @@ impl PincherClient {
         serde_json::from_value(value).map_err(|err| PincherClientError::Decode(err.to_string()))
     }
 
+    /// Pass-through query for Pincher's active provider status (`GET /v1/provider`).
+    pub fn fetch_provider_status(&self) -> Result<ProviderStatusSnapshot, PincherClientError> {
+        let base_url = self.ensure_base_url()?;
+        let url = format!("{base_url}/v1/provider");
+        let text = self.get_text(&url)?;
+        serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
+    }
+
     /// Pass-through update for provider/model/reasoning_effort (`POST /v1/provider`).
     pub fn update_provider(
         &self,
         update: &ProviderUpdateRequest,
     ) -> Result<ProviderStatusSnapshot, PincherClientError> {
-        if self.base_url.trim().is_empty() {
-            return Err(PincherClientError::NotConfigured);
+        let base_url = self.ensure_base_url()?;
+        let enforces_local_only = self.local_only
+            || update
+                .egress_scope
+                .as_deref()
+                .is_some_and(|s| s.trim().eq_ignore_ascii_case("local_only"));
+        if enforces_local_only {
+            update.validate_local_only()?;
         }
-        let url = format!("{}/v1/provider", self.base_url);
+        let url = format!("{base_url}/v1/provider");
         let text = self.post_json(&url, &serde_json::to_value(update).unwrap_or(Value::Null))?;
         serde_json::from_str(&text).map_err(|err| PincherClientError::Decode(err.to_string()))
     }
@@ -1127,9 +1484,7 @@ impl PincherClient {
         path: &Path,
         create_git_if_missing: bool,
     ) -> Result<InitRepoResponse, PincherClientError> {
-        if self.base_url.trim().is_empty() {
-            return Err(PincherClientError::NotConfigured);
-        }
+        let base_url = self.ensure_base_url()?;
         let raw_path = path.to_string_lossy().trim().to_string();
         if raw_path.is_empty() || raw_path.contains('\0') {
             return Err(PincherClientError::InvalidInput(
@@ -1141,7 +1496,7 @@ impl PincherClient {
                 "repository path contains sensitive material".to_string(),
             ));
         }
-        let url = format!("{}/v1/init-repo", self.base_url);
+        let url = format!("{base_url}/v1/init-repo");
         let body = json!({
             "path": raw_path,
             "create_git_if_missing": create_git_if_missing,
@@ -1184,9 +1539,7 @@ impl PincherClient {
         repo: Option<&Path>,
         envelope: &OrchestrationEnvelope,
     ) -> Result<LifecycleCard, PincherClientError> {
-        if self.base_url.trim().is_empty() {
-            return Err(PincherClientError::NotConfigured);
-        }
+        let base_url = self.ensure_base_url()?;
         envelope
             .validate()
             .map_err(|err| PincherClientError::InvalidInput(err.to_string()))?;
@@ -1207,7 +1560,7 @@ impl PincherClient {
             crate::orchestration::InteractionMode::Clarification
             | crate::orchestration::InteractionMode::GovernedExecution => "/v1/intents",
         };
-        let url = format!("{}{}", self.base_url, endpoint);
+        let url = format!("{base_url}{endpoint}");
         let body = json!({
             "repo": repo_value,
             "scope": if repo.is_none() { "estate_unselected" } else { "repository" },
@@ -1239,6 +1592,11 @@ impl PincherClient {
                     disposition: Some(ProviderErrorDisposition::StreamIncomplete),
                     message: err.to_string(),
                 })?;
+        if self.local_only && (300..400).contains(&status) {
+            return Err(PincherClientError::InvalidInput(format!(
+                "LOCAL_ONLY_REJECTED: HTTP redirect ({status}) blocked in local-only mode"
+            )));
+        }
         if !(200..300).contains(&status) {
             return Err(classify_http_error(status, &text));
         }
@@ -1271,8 +1629,10 @@ fn classify_http_error(status: u16, body: &str) -> PincherClientError {
         .and_then(|v| {
             v.get("disposition")
                 .or_else(|| v.get("error_kind"))
+                .or_else(|| v.get("kind"))
                 .or_else(|| v.get("code"))
                 .or_else(|| v.pointer("/error/disposition"))
+                .or_else(|| v.pointer("/error/kind"))
                 .or_else(|| v.pointer("/error/code"))
                 .and_then(Value::as_str)
         })
@@ -1280,6 +1640,7 @@ fn classify_http_error(status: u16, body: &str) -> PincherClientError {
     let disposition = explicit_disposition.or(match status {
         401 | 403 => Some(ProviderErrorDisposition::AuthRequired),
         408 | 504 => Some(ProviderErrorDisposition::Timeout),
+        413 => Some(ProviderErrorDisposition::ContextLengthExceeded),
         429 => Some(ProviderErrorDisposition::RateLimited),
         _ => None,
     });

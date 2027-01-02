@@ -14,10 +14,12 @@ pub enum ProviderErrorDisposition {
     AuthRequired,
     ModelUnavailable,
     CapabilityMismatch,
+    ContextLengthExceeded,
     RateLimited,
     QuotaExhausted,
     Timeout,
     Cancelled,
+    InvalidOutput,
     StreamIncomplete,
     UncertainEffect,
 }
@@ -28,10 +30,12 @@ impl ProviderErrorDisposition {
             Self::AuthRequired => "auth_required",
             Self::ModelUnavailable => "model_unavailable",
             Self::CapabilityMismatch => "capability_mismatch",
+            Self::ContextLengthExceeded => "context_length_exceeded",
             Self::RateLimited => "rate_limited",
             Self::QuotaExhausted => "quota_exhausted",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
+            Self::InvalidOutput => "invalid_output",
             Self::StreamIncomplete => "stream_incomplete",
             Self::UncertainEffect => "uncertain_effect",
         }
@@ -42,10 +46,12 @@ impl ProviderErrorDisposition {
             Self::AuthRequired => "Authentication required",
             Self::ModelUnavailable => "Model unavailable",
             Self::CapabilityMismatch => "Model capability mismatch",
+            Self::ContextLengthExceeded => "Context length exceeded",
             Self::RateLimited => "Provider rate limited",
             Self::QuotaExhausted => "Provider quota exhausted",
             Self::Timeout => "Provider request timed out",
             Self::Cancelled => "Provider request cancelled",
+            Self::InvalidOutput => "Provider returned invalid output",
             Self::StreamIncomplete => "Provider stream incomplete",
             Self::UncertainEffect => "Uncertain execution effect (reconcile before retry)",
         }
@@ -56,10 +62,12 @@ impl ProviderErrorDisposition {
             Self::AuthRequired => "[ERR:AUTH]",
             Self::ModelUnavailable => "[ERR:MODEL]",
             Self::CapabilityMismatch => "[ERR:CAP]",
+            Self::ContextLengthExceeded => "[ERR:CTX]",
             Self::RateLimited => "[ERR:RATE]",
             Self::QuotaExhausted => "[ERR:QUOTA]",
             Self::Timeout => "[ERR:TIME]",
             Self::Cancelled => "[ERR:CANC]",
+            Self::InvalidOutput => "[ERR:OUT]",
             Self::StreamIncomplete => "[ERR:STRM]",
             Self::UncertainEffect => "[ERR:UNCT]",
         }
@@ -70,10 +78,14 @@ impl ProviderErrorDisposition {
             "auth_required" => Some(Self::AuthRequired),
             "model_unavailable" => Some(Self::ModelUnavailable),
             "capability_mismatch" => Some(Self::CapabilityMismatch),
+            "context_length_exceeded" | "context_window_exceeded" | "max_context_exceeded" => {
+                Some(Self::ContextLengthExceeded)
+            }
             "rate_limited" => Some(Self::RateLimited),
             "quota_exhausted" => Some(Self::QuotaExhausted),
             "timeout" => Some(Self::Timeout),
             "cancelled" | "canceled" => Some(Self::Cancelled),
+            "invalid_output" | "malformed_output" => Some(Self::InvalidOutput),
             "stream_incomplete" => Some(Self::StreamIncomplete),
             "uncertain_effect" => Some(Self::UncertainEffect),
             _ => None,
@@ -86,6 +98,7 @@ impl ProviderErrorDisposition {
             Self::AuthRequired
                 | Self::ModelUnavailable
                 | Self::CapabilityMismatch
+                | Self::ContextLengthExceeded
                 | Self::QuotaExhausted
                 | Self::UncertainEffect
         )
@@ -251,6 +264,37 @@ pub struct ObservationPublicationState {
     pub observed_at: String,
 }
 
+/// Canonical conversational text-generation modality identifier.
+pub const CONVERSATIONAL_MODALITY: &str = "text_generation";
+
+/// Known non-conversational modalities that cannot back conversational turns
+/// unless `text_generation` is also explicitly advertised.
+pub const NON_CONVERSATIONAL_MODALITIES: [&str; 4] = ["embedding", "vision", "asr", "tts"];
+
+/// Returns the sorted, deduplicated non-conversational modalities when a model
+/// explicitly declares `modalities` that omit `text_generation`.
+///
+/// Empty `modalities` means the backend did not advertise modality metadata
+/// (unknown rather than proven incompatible), so this returns an empty vector.
+pub fn incompatible_conversational_modalities(modalities: &[String]) -> Vec<String> {
+    let normalized: Vec<String> = modalities
+        .iter()
+        .map(|m| m.trim().to_ascii_lowercase())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if normalized.is_empty()
+        || normalized
+            .iter()
+            .any(|m| m == CONVERSATIONAL_MODALITY || m == "text" || m == "chat")
+    {
+        return Vec::new();
+    }
+    let mut incompatible = normalized;
+    incompatible.sort();
+    incompatible.dedup();
+    incompatible
+}
+
 /// Run-bound effective model configuration projected from Pincher/Decapod events.
 ///
 /// Amnion never invents model IDs or reasoning effort tiers; every field is a
@@ -261,21 +305,136 @@ pub struct RunModelBinding {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub egress_scope: Option<String>,
     #[serde(default)]
     pub config_revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantization: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_size: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modalities: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_streaming: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
 }
 
 impl RunModelBinding {
     pub fn is_empty(&self) -> bool {
         self.provider.is_none()
             && self.model.is_none()
+            && self.account.is_none()
             && self.reasoning_effort.is_none()
             && self.egress_scope.is_none()
             && self.config_revision.is_none()
+            && self.model_version.is_none()
+            && self.model_digest.is_none()
+            && self.endpoint_host.is_none()
+            && self.context_window.is_none()
+            && self.supports_tools.is_none()
+            && self.quantization.is_none()
+            && self.parameter_size.is_none()
+            && self.family.is_none()
+            && self.modalities.is_empty()
+            && self.backend_kind.is_none()
+            && self.backend_version.is_none()
+            && self.supports_streaming.is_none()
+            && self.max_output_tokens.is_none()
+    }
+
+    pub fn has_identity(&self) -> bool {
+        self.model.as_deref().is_some_and(|m| !m.trim().is_empty())
+            || self
+                .provider
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty())
+    }
+
+    /// Returns true when core observed model identity changed between two bound
+    /// snapshots (provider, model, model_version, model_digest, egress_scope, or endpoint_host).
+    /// Pure metadata enrichment (filling a previously `None` optional field for the
+    /// same model) is not misclassified as a swap.
+    pub fn is_model_swap(&self, next: &Self) -> bool {
+        if !self.has_identity() || !next.has_identity() {
+            return false;
+        }
+        let changed_if_both = |a: &Option<String>, b: &Option<String>| -> bool {
+            match (a.as_deref().map(str::trim), b.as_deref().map(str::trim)) {
+                (Some(x), Some(y)) if !x.is_empty() && !y.is_empty() => x != y,
+                _ => false,
+            }
+        };
+        changed_if_both(&self.model, &next.model)
+            || changed_if_both(&self.provider, &next.provider)
+            || changed_if_both(&self.model_version, &next.model_version)
+            || changed_if_both(&self.model_digest, &next.model_digest)
+            || changed_if_both(&self.egress_scope, &next.egress_scope)
+            || changed_if_both(&self.endpoint_host, &next.endpoint_host)
+    }
+
+    /// Returns non-conversational modalities if the model advertises modalities
+    /// that do not include `text_generation`.
+    pub fn incompatible_conversational_modalities(&self) -> Vec<String> {
+        incompatible_conversational_modalities(&self.modalities)
+    }
+
+    /// Returns true when the bound model explicitly advertises `supports_tools = false`.
+    pub fn has_tool_capability_mismatch(&self) -> bool {
+        self.supports_tools == Some(false)
+    }
+
+    /// Compact per-turn provenance attribution label for conversation rendering.
+    pub fn short_attribution(&self) -> String {
+        let mut parts = Vec::new();
+        match (self.provider.as_deref(), self.model.as_deref()) {
+            (Some(p), Some(m)) => parts.push(format!("{p}/{m}")),
+            (None, Some(m)) => parts.push(m.to_string()),
+            (Some(p), None) => parts.push(p.to_string()),
+            (None, None) => {}
+        }
+        if let Some(ref v) = self.model_version
+            && !v.trim().is_empty()
+        {
+            parts.push(format!("v={v}"));
+        }
+        if let Some(ref d) = self.model_digest
+            && !d.trim().is_empty()
+        {
+            let short = if d.len() > 19 { &d[..19] } else { d.as_str() };
+            parts.push(format!("digest={short}"));
+        }
+        if let Some(ref scope) = self.egress_scope
+            && !scope.trim().is_empty()
+        {
+            parts.push(format!("egress={scope}"));
+        }
+        if parts.is_empty() {
+            "unbound".to_string()
+        } else {
+            parts.join(" ")
+        }
     }
 
     pub fn summary(&self) -> String {
@@ -286,11 +445,46 @@ impl RunModelBinding {
         if let Some(ref m) = self.model {
             parts.push(format!("model={m}"));
         }
+        if let Some(ref v) = self.model_version {
+            parts.push(format!("version={v}"));
+        }
+        if let Some(ref d) = self.model_digest {
+            let short = if d.len() > 19 { &d[..19] } else { d.as_str() };
+            parts.push(format!("digest={short}"));
+        }
+        if let Some(ref q) = self.quantization {
+            parts.push(format!("quant={q}"));
+        }
+        if let Some(ref ps) = self.parameter_size {
+            parts.push(format!("params={ps}"));
+        }
+        if let Some(ref fam) = self.family {
+            parts.push(format!("family={fam}"));
+        }
+        if let Some(ctx) = self.context_window {
+            parts.push(format!("ctx={ctx}"));
+        }
+        if let Some(tools) = self.supports_tools {
+            parts.push(format!("tools={tools}"));
+        }
         if let Some(ref e) = self.reasoning_effort {
             parts.push(format!("effort={e}"));
         }
         if let Some(ref scope) = self.egress_scope {
             parts.push(format!("egress={scope}"));
+        }
+        if let Some(ref bk) = self.backend_kind {
+            if let Some(ref bv) = self.backend_version {
+                parts.push(format!("backend={bk}/{bv}"));
+            } else {
+                parts.push(format!("backend={bk}"));
+            }
+        }
+        if let Some(ref host) = self.endpoint_host {
+            parts.push(format!("endpoint={host}"));
+        }
+        if !self.modalities.is_empty() {
+            parts.push(format!("modalities={}", self.modalities.join(",")));
         }
         if let Some(ref rev) = self.config_revision {
             parts.push(format!("cfg={rev}"));

@@ -42,7 +42,10 @@ use crate::events::{
     parse_iso8601_unix_seconds, redact_secrets, strip_private_prompt_and_reasoning,
     timestamp_is_plausible,
 };
-use crate::fleet::HandoffEnvelopeV2;
+use crate::fleet::{
+    ColdHandoffContinuityEnvelope, HandoffEnvelopeV2, MemoriaContextVerificationPolicy,
+    verify_handoff_memoria_refs,
+};
 use crate::pincher_adapter::sha256_hex;
 use crate::projection::{
     AuthoritativeProofState, AuthorityState, IntentProjection, IntentStatus, OperationalState,
@@ -2286,6 +2289,7 @@ pub fn classify_blockage(
         match err {
             ProviderErrorDisposition::RateLimited
             | ProviderErrorDisposition::Timeout
+            | ProviderErrorDisposition::InvalidOutput
             | ProviderErrorDisposition::StreamIncomplete
             | ProviderErrorDisposition::Cancelled => {
                 return BlockageClassification::machine_recoverable(format!(
@@ -2297,6 +2301,7 @@ pub fn classify_blockage(
             | ProviderErrorDisposition::QuotaExhausted
             | ProviderErrorDisposition::ModelUnavailable
             | ProviderErrorDisposition::CapabilityMismatch
+            | ProviderErrorDisposition::ContextLengthExceeded
             | ProviderErrorDisposition::UncertainEffect => {
                 return BlockageClassification::genuine_human(format!(
                     "External prerequisite ({}): {}",
@@ -5346,6 +5351,46 @@ fn validate_handoff_against_decision(
             field: "lease_generation".to_string(),
             handoff_value: handoff.lease_generation.to_string(),
             decision_value: caller_gen.to_string(),
+        });
+    }
+    None
+}
+
+/// Validates a full [`ColdHandoffContinuityEnvelope`] (including any separately
+/// authorized Memoria context references) fail-closed against a pinned
+/// [`DurableHumanDecision`] without granting custody or task authority (#83).
+pub fn validate_continuity_handoff_against_decision(
+    bundle: &ColdHandoffContinuityEnvelope,
+    decision: &DurableHumanDecision,
+    caller_expected_generation: Option<u64>,
+    memoria_policy: Option<&MemoriaContextVerificationPolicy>,
+) -> Option<LiveDecisionFailureKind> {
+    if let Err(err) = bundle.validate() {
+        return Some(LiveDecisionFailureKind::InvalidHandoffSummary {
+            reason: err.to_string(),
+        });
+    }
+    if let Some(failure) =
+        validate_handoff_against_decision(&bundle.handoff, decision, caller_expected_generation)
+    {
+        return Some(failure);
+    }
+    for mref in &bundle.memoria_context_refs {
+        if let Err(err) = mref.validate_structural(&decision.subject.repo_id) {
+            return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+                field: format!("memoria_context_refs[{}]", mref.artifact_id),
+                handoff_value: err.to_string(),
+                decision_value: decision.subject.repo_id.clone(),
+            });
+        }
+    }
+    if let Some(policy) = memoria_policy
+        && let Err(err) = verify_handoff_memoria_refs(&bundle.memoria_context_refs, policy)
+    {
+        return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+            field: "memoria_context_refs".to_string(),
+            handoff_value: err.to_string(),
+            decision_value: decision.subject.repo_id.clone(),
         });
     }
     None
