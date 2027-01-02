@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0](https://github.com/DecapodLabs/amnion/compare/v0.7.0...v0.8.0) - 2027-01-02
+
+### Added
+
+- *(local-models,continuity)* local open-weight wire parity, truthful model-swap projection, and cold-session continuity ([#84](https://github.com/DecapodLabs/amnion/pull/84))
+
 ## [0.7.0](https://github.com/DecapodLabs/amnion/compare/v0.6.2...v0.7.0) - 2027-01-01
 
 ### Added
