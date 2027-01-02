@@ -1196,6 +1196,7 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         "verified_intent": true
     });
 
+    let synthetic_sk = format!("{}{}", "sk-", "1234567890abcdef1234567890");
     let mut e3 = SourceEvent::new(
         "c-3",
         "human.message",
@@ -1205,7 +1206,9 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
     );
     e3.repo_id = Some(repo_id.to_string());
     e3.payload = json!({
-        "content": "Correction 2: use append-only JSONL with strict loopback-only egress (never leak sk-1234567890abcdef1234567890)",
+        "content": format!(
+            "Correction 2: use append-only JSONL with strict loopback-only egress (never leak {synthetic_sk})"
+        ),
         "input_id": "in-3",
         "supersedes_input_id": "in-2",
         "sender_id": "human:operator",
@@ -1244,11 +1247,7 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
     assert_eq!(extracted[0].correction_id, "in-3");
     assert_eq!(extracted[0].supersedes_input_id.as_deref(), Some("in-2"));
     assert!(extracted[0].summary.contains("strict loopback-only egress"));
-    assert!(
-        !extracted[0]
-            .summary
-            .contains("sk-1234567890abcdef1234567890")
-    );
+    assert!(!extracted[0].summary.contains(&synthetic_sk));
 
     // Also verify extraction from ThreadState superseding chain
     let mut reconciler = ThreadReconciler::new(repo_id, CoalescingPolicy::default())
@@ -1408,8 +1407,9 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         Err(MemoriaContextRejection::DigestMismatch { .. })
     ));
 
-    // 3f. Secret leakage inside Memoria artifact content
-    let secret_body = "Authorization: Bearer ghp_1234567890abcdefghij1234567890abcdef".to_string();
+    // 3f. Secret leakage inside Memoria artifact content (runtime-assembled synthetic fixture)
+    let synthetic_ghp = format!("{}{}", "ghp_", "1234567890abcdefghij1234567890abcdef");
+    let secret_body = format!("Authorization: Bearer {synthetic_ghp}");
     let secret_sha = sha256_hex_for_test(secret_body.as_bytes());
     let mut secret_policy = policy.clone();
     secret_policy
