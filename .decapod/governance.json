@@ -87,6 +87,14 @@
       "proof_refs": [
         "tests/local_conversational_continuity_83.rs"
       ]
+    },
+    {
+      "id": "chk_local_continuity_83_v2",
+      "summary": "Approve governed plan before full decapod validate (#83)",
+      "input_digest": "sha256:27878f553d267e958fd5bb8a1682aa57d31d0a86e6b25c08676a37d38c4acb4b",
+      "proof_refs": [
+        "tests/local_conversational_continuity_83.rs"
+      ]
     }
   ],
   "intents": {
@@ -160,7 +168,7 @@
           "spec_material_hash": "bd82baa3b18535b867e70f4f1d02cb50d8270620283650df9c690689a1f0d3c6"
         }
       ],
-      "state": "DRAFT",
+      "state": "APPROVED",
       "stop_conditions": [],
       "title": "Qualify local open-weight conversational model projection, swap truthfulness and cold-session continuity (#83)",
       "todo_ids": [
@@ -168,7 +176,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798849649Z"
+      "updated_at": "1798850024Z"
     },
     "trajectory": {
       "active_boundaries": [
