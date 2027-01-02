@@ -7,9 +7,10 @@ use amnion::events::{
     incompatible_conversational_modalities,
 };
 use amnion::fleet::{
-    AuthorizedMemoriaContextRef, FleetError, HANDOFF_ENVELOPE_SCHEMA_V2, HandoffEnvelopeV2,
-    MemoriaContextRejection, MemoriaContextVerificationPolicy, PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2,
-    PincherHandoffEnvelopeV2, PincherRejectedHypothesisRecord, VerifiedUserCorrection,
+    AuthorizedMemoriaContextRef, COLD_HANDOFF_CONTINUITY_SCHEMA_V1, ColdHandoffContinuityEnvelope,
+    FleetError, HANDOFF_ENVELOPE_SCHEMA_V2, HandoffEnvelopeV2, MemoriaContextRejection,
+    MemoriaContextVerificationPolicy, PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2, PincherHandoffEnvelopeV2,
+    PincherRejectedHypothesisRecord, VerifiedUserCorrection,
     extract_verified_user_corrections_from_projection,
     extract_verified_user_corrections_from_thread, verify_authorized_memoria_ref,
 };
@@ -1338,7 +1339,7 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         valid_artifact_body.clone(),
     );
 
-    let handoff = HandoffEnvelopeV2::generate_from_projection(
+    let continuity = ColdHandoffContinuityEnvelope::generate_from_projection(
         proj,
         "hoff-cold-83",
         repo_id,
@@ -1347,23 +1348,45 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         branch,
         4,
     )
-    .expect("generate handoff")
+    .expect("generate cold handoff continuity envelope")
     .with_authorized_memoria_refs(vec![valid_mref.clone()], &policy_with_content)
     .expect("attach authorized memoria ref");
-    assert_eq!(handoff.verified_user_corrections.len(), 1);
-    assert_eq!(handoff.verified_user_corrections[0].correction_id, "in-3");
-    assert_eq!(handoff.memoria_context_refs.len(), 1);
-    assert!(!handoff.grants_readiness);
+    assert_eq!(continuity.schema_version, COLD_HANDOFF_CONTINUITY_SCHEMA_V1);
+    assert_eq!(continuity.verified_user_corrections.len(), 1);
+    assert_eq!(
+        continuity.verified_user_corrections[0].correction_id,
+        "in-3"
+    );
+    assert_eq!(continuity.memoria_context_refs.len(), 1);
+    assert!(!continuity.grants_readiness);
+    assert!(!continuity.grants_task_authority);
+    assert!(!continuity.handoff.grants_readiness);
 
-    // Roundtrip strict parse_and_validate
-    let handoff_json = serde_json::to_string(&handoff).unwrap();
-    let reparsed = HandoffEnvelopeV2::parse_and_validate(&handoff_json).expect("roundtrip");
-    assert_eq!(reparsed, handoff);
+    // Roundtrip strict parse_and_validate on ColdHandoffContinuityEnvelope AND HandoffEnvelopeV2
+    let continuity_json = serde_json::to_string(&continuity).unwrap();
+    let reparsed =
+        ColdHandoffContinuityEnvelope::parse_and_validate(&continuity_json).expect("roundtrip");
+    assert_eq!(reparsed, continuity);
+    let reparsed_interop =
+        HandoffEnvelopeV2::parse_and_validate_interop(&continuity_json).expect("interop extract");
+    assert_eq!(reparsed_interop, continuity.handoff);
 
-    // Unknown field on amnion.handoff-summary.v2 STILL fails closed (`deny_unknown_fields`)!
+    let handoff_json = serde_json::to_string(&continuity.handoff).unwrap();
+    let reparsed_handoff =
+        HandoffEnvelopeV2::parse_and_validate(&handoff_json).expect("handoff roundtrip");
+    assert_eq!(reparsed_handoff, continuity.handoff);
+
+    // Unknown field on both amnion.handoff-summary.v2 and amnion.cold-handoff-continuity.v1
+    // STILL fails closed (`deny_unknown_fields`)!
     let mut with_unknown: Value = serde_json::from_str(&handoff_json).unwrap();
     with_unknown["unexpected_extra_field"] = json!("must fail");
     assert!(HandoffEnvelopeV2::parse_and_validate(&with_unknown.to_string()).is_err());
+    let mut with_unknown_bundle: Value = serde_json::from_str(&continuity_json).unwrap();
+    with_unknown_bundle["unexpected_extra_field"] = json!("must fail");
+    assert!(
+        ColdHandoffContinuityEnvelope::parse_and_validate(&with_unknown_bundle.to_string())
+            .is_err()
+    );
 
     // 3. Negative control matrix for AuthorizedMemoriaContextRef (all MUST fail closed!)
     // 3a. Cross-repo mismatch
@@ -1553,11 +1576,27 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
             .iter()
             .any(|a| a.contains("pincher:run:run-pincher-local-1:test-log"))
     );
-    assert_eq!(converted.verified_user_corrections.len(), 1);
-    assert_eq!(converted.verified_user_corrections[0].correction_id, "in-3");
-    assert_eq!(converted.memoria_context_refs, vec![valid_mref]);
+    assert!(
+        converted
+            .open_assumptions
+            .iter()
+            .any(|a| a.contains("Verified user correction [in-3]"))
+    );
     assert_eq!(converted.rejected_hypotheses.len(), 1);
     assert!(converted.rejected_hypotheses[0].contains("hyp-1"));
+
+    // Full continuity bundle interop preserves structured verified_user_corrections and memoria_context_refs!
+    let converted_bundle = ColdHandoffContinuityEnvelope::parse_and_validate_interop(&pincher_json)
+        .expect("continuity bundle interop conversion");
+    assert_eq!(converted_bundle.handoff, converted);
+    assert_eq!(converted_bundle.verified_user_corrections.len(), 1);
+    assert_eq!(
+        converted_bundle.verified_user_corrections[0].correction_id,
+        "in-3"
+    );
+    assert_eq!(converted_bundle.memoria_context_refs, vec![valid_mref]);
+    assert!(!converted_bundle.grants_readiness);
+    assert!(!converted_bundle.grants_task_authority);
 
     // Negative controls on Pincher v2 interop (all fail closed!):
     // 4a. Tampered envelope_digest

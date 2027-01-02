@@ -80,12 +80,13 @@ pub use events::{
     strip_private_prompt_and_reasoning,
 };
 pub use fleet::{
-    AuthorizedMemoriaContextRef, CrossRepoEdge, CrossRepoReceiptRef, DeliveryApprovalAlternative,
-    DeliveryApprovalDecision, DeliveryApprovalState, DeliveryPolicyPosture, DisputeClaimParty,
-    DisputePartyVerdict, FEDERATION_GROUP_SCHEMA_V1, FLEET_PORTFOLIO_SCHEMA_V1, FleetDispute,
-    FleetDisputeAction, FleetDisputeStatus, FleetDisputeTriageReceipt, FleetError,
-    FleetFanOutReport, FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1,
-    GroupMemberRepo, HANDOFF_ENVELOPE_SCHEMA_V2, HandoffEnvelopeV2, MAX_HANDOFF_ENVELOPE_BYTES,
+    AuthorizedMemoriaContextRef, COLD_HANDOFF_CONTINUITY_SCHEMA_V1, ColdHandoffContinuityEnvelope,
+    CrossRepoEdge, CrossRepoReceiptRef, DeliveryApprovalAlternative, DeliveryApprovalDecision,
+    DeliveryApprovalState, DeliveryPolicyPosture, DisputeClaimParty, DisputePartyVerdict,
+    FEDERATION_GROUP_SCHEMA_V1, FLEET_PORTFOLIO_SCHEMA_V1, FleetDispute, FleetDisputeAction,
+    FleetDisputeStatus, FleetDisputeTriageReceipt, FleetError, FleetFanOutReport,
+    FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, GroupMemberRepo,
+    HANDOFF_ENVELOPE_SCHEMA_V2, HandoffEnvelopeV2, MAX_HANDOFF_ENVELOPE_BYTES,
     MAX_MEMORIA_CONTEXT_REFS, MAX_VERIFIED_CORRECTION_CHARS, MAX_VERIFIED_CORRECTIONS,
     MemoriaContextRejection, MemoriaContextVerificationPolicy, PINCHER_HANDOFF_ENVELOPE_SCHEMA_V2,
     PerRepoFanOutResult, PincherHandoffEnvelopeV2, PincherRejectedHypothesisRecord,
@@ -173,6 +174,7 @@ pub use unattended_intake::{
     demo_durable_decision_store, pinned_cursor_from_projections, readback_decapod_task_binding,
     readback_decapod_task_binding_strict, render_live_decision_action_report,
     render_terminal_digest, respond_to_durable_decision_live,
+    validate_continuity_handoff_against_decision,
 };
 pub use warroom::{
     ActiveMitigation, DeploymentLineageNode, DeploymentNodeState, DimensionVerdict,

@@ -111,6 +111,14 @@
       "proof_refs": [
         "tests/local_conversational_continuity_83.rs"
       ]
+    },
+    {
+      "id": "chk_local_continuity_83_v5",
+      "summary": "Keep HandoffEnvelopeV2 fields strictly backward-compatible with origin/main via ColdHandoffContinuityEnvelope wrapper (#83)",
+      "input_digest": "sha256:b9b1ec5e8de26cf073bcd3a442bb24f4b6a9b0c4673e09a5cead7504cf20a6ef",
+      "proof_refs": [
+        "tests/local_conversational_continuity_83.rs"
+      ]
     }
   ],
   "intents": {
@@ -155,32 +163,32 @@
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
           "reason": "Documented #83 local-only loopback/timeout architecture, per-turn model attribution, swap boundaries, verified corrections, Pincher handoff v2 interop, and fail-closed Memoria context verification",
-          "reviewed_code_fingerprint": "4c4c8b5fbe7c22223701e2bbde7dcfafb2dceeb64b54c6eb1c7c14338527ad43",
-          "reviewed_diff_fingerprint": "6a41ed6356093e1ac2eb6250d3c37a125b2eb5cc78c3e52ac006e14e94bc264e",
+          "reviewed_code_fingerprint": "e61d7bb8c97e4c5e4b0a06b054c3cd6dd2544eb8011ac4f69d743a16d3818e77",
+          "reviewed_diff_fingerprint": "0ae94e1230963fecfa152bb178343e6e7731ede2b27da02719c8a937a0013e50",
           "spec_material_hash": "6f68cffa2c74323f89543c5964e80e05806fb8134721c1b30e5dab77df1b6d84"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Documented additive RunModelBinding/ModelCatalogEntry/ProviderStatusSnapshot wire fields, ProviderErrorDisposition ContextLengthExceeded/InvalidOutput, amnion models and provider status/select CLI, ModelSwapRecord, VerifiedUserCorrection, AuthorizedMemoriaContextRef, and PincherHandoffEnvelopeV2 interop",
-          "reviewed_code_fingerprint": "4c4c8b5fbe7c22223701e2bbde7dcfafb2dceeb64b54c6eb1c7c14338527ad43",
-          "reviewed_diff_fingerprint": "6a41ed6356093e1ac2eb6250d3c37a125b2eb5cc78c3e52ac006e14e94bc264e",
-          "spec_material_hash": "bfa2f84da21d0da6ac0f334506a5fe2b785712036557710c3c3f042841ae1ea0"
+          "reason": "Documented additive RunModelBinding/ModelCatalogEntry/ProviderStatusSnapshot wire fields, ProviderErrorDisposition ContextLengthExceeded/InvalidOutput, amnion models and provider status/select CLI, ModelSwapRecord, ColdHandoffContinuityEnvelope, VerifiedUserCorrection, AuthorizedMemoriaContextRef, and PincherHandoffEnvelopeV2 interop",
+          "reviewed_code_fingerprint": "e61d7bb8c97e4c5e4b0a06b054c3cd6dd2544eb8011ac4f69d743a16d3818e77",
+          "reviewed_diff_fingerprint": "0ae94e1230963fecfa152bb178343e6e7731ede2b27da02719c8a937a0013e50",
+          "spec_material_hash": "3ef387f01dc00c7e0bf75b21da0d771da74bbb1ef36fd6b83d073c2dbc543af1"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
           "reason": "Updated v0.7.0 reviewed_sources_digest inventory reconciliation notes and documented local-only Pincher CLI/timeout operations and offline JSONL replay",
-          "reviewed_code_fingerprint": "4c4c8b5fbe7c22223701e2bbde7dcfafb2dceeb64b54c6eb1c7c14338527ad43",
-          "reviewed_diff_fingerprint": "6a41ed6356093e1ac2eb6250d3c37a125b2eb5cc78c3e52ac006e14e94bc264e",
+          "reviewed_code_fingerprint": "e61d7bb8c97e4c5e4b0a06b054c3cd6dd2544eb8011ac4f69d743a16d3818e77",
+          "reviewed_diff_fingerprint": "0ae94e1230963fecfa152bb178343e6e7731ede2b27da02719c8a937a0013e50",
           "spec_material_hash": "e751ecbf9b221a358b9c4083b11e200fae1ea90cbd113aa94d043e778d6dbf1e"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
           "reason": "Documented fail-closed --local-only loopback/redirect/cloud-tag guards, Pincher handoff SHA-256 digest and deny_unknown_fields enforcement, and AuthorizedMemoriaContextRef isolation boundaries",
-          "reviewed_code_fingerprint": "4c4c8b5fbe7c22223701e2bbde7dcfafb2dceeb64b54c6eb1c7c14338527ad43",
-          "reviewed_diff_fingerprint": "6a41ed6356093e1ac2eb6250d3c37a125b2eb5cc78c3e52ac006e14e94bc264e",
+          "reviewed_code_fingerprint": "e61d7bb8c97e4c5e4b0a06b054c3cd6dd2544eb8011ac4f69d743a16d3818e77",
+          "reviewed_diff_fingerprint": "0ae94e1230963fecfa152bb178343e6e7731ede2b27da02719c8a937a0013e50",
           "spec_material_hash": "bd82baa3b18535b867e70f4f1d02cb50d8270620283650df9c690689a1f0d3c6"
         }
       ],
@@ -192,7 +200,7 @@
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798851803Z"
+      "updated_at": "1798853021Z"
     },
     "trajectory": {
       "active_boundaries": [
