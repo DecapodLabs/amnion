@@ -68,7 +68,7 @@ fn sha256_hex_for_test(input: &[u8]) -> String {
         data.push(0);
     }
     data.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in data.chunks_exact(64) {
+    for chunk in data.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().take(16).enumerate() {
             *word = u32::from_be_bytes([
@@ -126,7 +126,7 @@ fn sha256_hex_for_test(input: &[u8]) -> String {
 fn render_app_to_text(app: &App, width: u16, height: u16) -> String {
     let backend = TestBackend::new(width, height);
     let mut terminal = Terminal::new(backend).expect("test terminal");
-    terminal.draw(|frame| ui::render(frame, app)).expect("draw");
+    terminal.draw(|frame| ui::draw(frame, app)).expect("draw");
     let buf = terminal.backend().buffer().clone();
     if app.monochrome {
         for cell in buf.content() {
@@ -604,9 +604,11 @@ fn local_model_discovery_wire_parity_and_local_only_fail_closed_guards() {
         amnion::events::SelectionEntityKind::Intent,
         "int-local-1",
         "Local Explain",
-        amnion::events::SelectionProvenance::Observed {
+        amnion::events::SelectionProvenance {
             source: SourceType::Pincher,
+            transport: Some("pincher/http".to_string()),
             observed_at: "2027-01-01T00:00:00Z".to_string(),
+            authoritative: false,
         },
     );
     selection.freshness = amnion::events::SourceFreshness::Fresh;
@@ -1196,7 +1198,7 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         "verified_intent": true
     });
 
-    let synthetic_sk = format!("{}{}", "sk-", "1234567890abcdef1234567890");
+    let synthetic_sk = format!("{}{}", "sk-proj-", "1234567890abcdef1234567890");
     let mut e3 = SourceEvent::new(
         "c-3",
         "human.message",
@@ -1221,7 +1223,7 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
         "c-4",
         "human.message",
         "2027-01-01T14:03:00Z",
-        SourceType::Unknown,
+        SourceType::Unknown("guest".to_string()),
         "int-cold-83",
     );
     e4_spoof.repo_id = Some(repo_id.to_string());
@@ -1319,9 +1321,12 @@ fn cold_handoff_preserves_verified_corrections_authorized_memoria_and_pincher_v2
     };
 
     // Valid read-only repo Memoria check succeeds!
-    let verified_refs =
-        verify_authorized_memoria_context_for_repo(repo_root, &[valid_mref.clone()], &policy)
-            .expect("valid separately authorized Memoria ref passes");
+    let verified_refs = verify_authorized_memoria_context_for_repo(
+        repo_root,
+        std::slice::from_ref(&valid_mref),
+        &policy,
+    )
+    .expect("valid separately authorized Memoria ref passes");
     assert_eq!(verified_refs.len(), 1);
     assert!(!verified_refs[0].grants_readiness);
     assert!(!verified_refs[0].grants_task_authority);
