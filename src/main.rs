@@ -15,7 +15,10 @@ use amnion::fleet::{
     FleetPortfolioProjection, GroupConvergenceProjection, GroupManifestV1, HandoffEnvelopeV2,
     demo_fleet_portfolio,
 };
-use amnion::pincher_adapter::{PincherSourceAdapter, PincherSourceConfig, canonical_repo_id};
+use amnion::pincher_adapter::{
+    ModelCatalogEntry, PincherClient, PincherSourceAdapter, PincherSourceConfig,
+    ProviderStatusSnapshot, ProviderUpdateRequest, canonical_repo_id,
+};
 use amnion::projection::{AttentionInbox, InquisitionProjection, IntentProjection, Reducer};
 use amnion::ticket_intake::{
     CandidateMappingPreviewer, CanonicalIntentEnvelope, DecapodEvalSafetyGate, ExternalEventKind,
@@ -118,6 +121,18 @@ struct Cli {
     #[arg(long, global = true)]
     pincher_url: Option<String>,
 
+    /// Enforce strict local-only loopback policy (fail closed on non-loopback endpoints with zero outbound cloud calls)
+    #[arg(long, global = true)]
+    local_only: bool,
+
+    /// Optional Pincher HTTP connect timeout in milliseconds (overrides default 5000ms)
+    #[arg(long, global = true)]
+    http_connect_timeout_ms: Option<u64>,
+
+    /// Optional Pincher HTTP read timeout in milliseconds (overrides default 60000ms for local prefill/explain)
+    #[arg(long, global = true)]
+    http_read_timeout_ms: Option<u64>,
+
     /// Directory containing persisted `pincher.host.v1` JSONL event files
     #[arg(long)]
     events_dir: Option<PathBuf>,
@@ -186,6 +201,13 @@ enum Commands {
         #[arg(long)]
         cursor: Option<String>,
     },
+    /// Discover models from a running Pincher endpoint (`GET /v1/models`, pass-through, zero cloud calls in --local-only)
+    Models,
+    /// Inspect or select the active Pincher provider/model (`GET`/`POST /v1/provider`, pass-through)
+    Provider {
+        #[command(subcommand)]
+        action: ProviderCommand,
+    },
     /// Retrieve, respond to, or admit resume for durable human-only decisions
     Decisions {
         /// Optional repository filter (used when listing outstanding decisions)
@@ -193,6 +215,33 @@ enum Commands {
         repo_id: Option<String>,
         #[command(subcommand)]
         action: Option<DecisionCommand>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProviderCommand {
+    /// Fetch active Pincher provider/model status (`GET /v1/provider`)
+    Status,
+    /// Select active Pincher provider/model (`POST /v1/provider`)
+    Select {
+        /// Provider identifier (e.g. ollama, llama_cpp, mlx, local_openai)
+        #[arg(long)]
+        provider: String,
+        /// Exact model identifier advertised by the runtime
+        #[arg(long)]
+        model: String,
+        /// Optional backend base URL (must be loopback when --local-only is set)
+        #[arg(long)]
+        base_url: Option<String>,
+        /// Optional reasoning effort tier forwarded verbatim to Pincher
+        #[arg(long)]
+        reasoning_effort: Option<String>,
+        /// Optional egress scope (`local_only` or `hosted`)
+        #[arg(long)]
+        egress_scope: Option<String>,
+        /// Request Pincher to persist provider selection
+        #[arg(long)]
+        persist: bool,
     },
 }
 
@@ -636,6 +685,15 @@ impl LiveRuntime {
         if let Some(url) = &cli.pincher_url {
             pincher_cfg = pincher_cfg.with_pincher_url(url);
         }
+        if cli.local_only {
+            pincher_cfg = pincher_cfg.with_local_only(true);
+        }
+        if let Some(connect_ms) = cli.http_connect_timeout_ms {
+            pincher_cfg = pincher_cfg.with_connect_timeout_ms(connect_ms);
+        }
+        if let Some(read_ms) = cli.http_read_timeout_ms {
+            pincher_cfg = pincher_cfg.with_read_timeout_ms(read_ms);
+        }
         if let Some(bin) = &cli.pincher_bin {
             pincher_cfg = pincher_cfg.with_pincher_bin(bin);
         }
@@ -747,6 +805,8 @@ fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
                 cli.decisions_file.as_deref(),
             );
         }
+        Some(Commands::Models) => return run_models_command(cli),
+        Some(Commands::Provider { action }) => return run_provider_command(cli, action),
         Some(Commands::Decisions { repo_id, action }) => {
             return run_decisions_command(
                 cli,
@@ -828,8 +888,16 @@ fn run(cli: &Cli, monochrome: bool) -> Result<(), Box<dyn std::error::Error>> {
                 runtime.pincher_freshness.clone(),
                 runtime.decapod_freshness.clone(),
             );
-            let router =
-                PincherActionRouter::new(cli.pincher_bin.clone(), cli.pincher_url.clone(), None);
+            app.set_local_only(cli.local_only);
+            let mut router =
+                PincherActionRouter::new(cli.pincher_bin.clone(), cli.pincher_url.clone(), None)
+                    .with_local_only(cli.local_only);
+            if let Some(connect_ms) = cli.http_connect_timeout_ms {
+                router = router.with_connect_timeout_ms(connect_ms);
+            }
+            if let Some(read_ms) = cli.http_read_timeout_ms {
+                router = router.with_read_timeout_ms(read_ms);
+            }
             (app, Some(runtime), Box::new(router))
         };
 
@@ -905,11 +973,18 @@ fn run_todo_command(
             match author_decapod_todo(repo, &draft, cli.decapod_bin.as_deref()) {
                 Ok(authored) => {
                     let pincher_receipt = if *dispatch_pincher {
-                        let router = PincherActionRouter::new(
+                        let mut router = PincherActionRouter::new(
                             cli.pincher_bin.clone(),
                             cli.pincher_url.clone(),
                             None,
-                        );
+                        )
+                        .with_local_only(cli.local_only);
+                        if let Some(connect_ms) = cli.http_connect_timeout_ms {
+                            router = router.with_connect_timeout_ms(connect_ms);
+                        }
+                        if let Some(read_ms) = cli.http_read_timeout_ms {
+                            router = router.with_read_timeout_ms(read_ms);
+                        }
                         Some(router.submit_intent_for_todo(
                             repo,
                             &authored.handoff_prompt,
@@ -2047,7 +2122,7 @@ fn load_handoff_summary_opt(
             )
         })
         .and_then(|raw| {
-            HandoffEnvelopeV2::parse_and_validate(&raw).map_err(|err| {
+            HandoffEnvelopeV2::parse_and_validate_interop(&raw).map_err(|err| {
                 format!(
                     "reconstructed handoff summary '{}' failed validation: {err}",
                     p.display()
@@ -2285,6 +2360,235 @@ fn run_decisions_command(
             emit_live_decision_action_report(cli, &report)
         }
     }
+}
+
+fn build_pincher_client(cli: &Cli) -> Result<PincherClient, Box<dyn std::error::Error>> {
+    let url = cli
+        .pincher_url
+        .clone()
+        .or_else(|| std::env::var("PINCHER_URL").ok())
+        .map(|u| u.trim().to_string())
+        .filter(|u| !u.is_empty())
+        .ok_or("missing --pincher-url <url> (or PINCHER_URL) required for Pincher pass-through")?;
+    let mut client = PincherClient::new(url, None).with_local_only(cli.local_only);
+    if let Some(connect_ms) = cli.http_connect_timeout_ms {
+        client = client.with_connect_timeout_ms(connect_ms);
+    }
+    if let Some(read_ms) = cli.http_read_timeout_ms {
+        client = client.with_read_timeout_ms(read_ms);
+    }
+    Ok(client)
+}
+
+#[derive(Debug, Serialize)]
+struct ModelCompatibilityNotice {
+    model_id: String,
+    incompatible_modalities: Vec<String>,
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ModelsCliOutput {
+    schema_version: &'static str,
+    local_only: bool,
+    provider: Option<String>,
+    active_model: Option<String>,
+    active_reasoning_effort: Option<String>,
+    config_revision: Option<String>,
+    source: Option<String>,
+    models: Vec<ModelCatalogEntry>,
+    incompatible_conversational_models: Vec<ModelCompatibilityNotice>,
+}
+
+#[derive(Debug, Serialize)]
+struct ProviderCliOutput {
+    schema_version: &'static str,
+    operation: &'static str,
+    local_only: bool,
+    status: ProviderStatusSnapshot,
+    incompatible_modalities: Vec<String>,
+}
+
+fn run_models_command(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let client = build_pincher_client(cli)?;
+    let catalog = match client.fetch_models() {
+        Ok(cat) => cat,
+        Err(err) => {
+            if cli.json {
+                let payload = serde_json::json!({
+                    "schema_version": "amnion.models.error.v1",
+                    "local_only": cli.local_only,
+                    "disposition": err.disposition().map(|d| d.as_str()),
+                    "error": err.to_string(),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Err(Box::new(ReportedJsonError));
+            }
+            return Err(err.into());
+        }
+    };
+
+    let incompatible_conversational_models: Vec<ModelCompatibilityNotice> = catalog
+        .models
+        .iter()
+        .filter_map(|entry| {
+            let mods = entry.incompatible_conversational_modalities();
+            if mods.is_empty() {
+                None
+            } else {
+                Some(ModelCompatibilityNotice {
+                    model_id: entry.id.clone(),
+                    reason: format!(
+                        "Model '{}' advertises non-conversational modalities ({}); conversational runs require text_generation",
+                        entry.id,
+                        mods.join(", ")
+                    ),
+                    incompatible_modalities: mods,
+                })
+            }
+        })
+        .collect();
+
+    if cli.json {
+        let out = ModelsCliOutput {
+            schema_version: "amnion.models.v1",
+            local_only: cli.local_only,
+            provider: catalog.provider,
+            active_model: catalog.active_model,
+            active_reasoning_effort: catalog.active_reasoning_effort,
+            config_revision: catalog.config_revision,
+            source: catalog.source,
+            models: catalog.models,
+            incompatible_conversational_models,
+        };
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "Pincher Models (provider={}, active={}, local_only={})",
+            catalog.provider.as_deref().unwrap_or("unconfigured"),
+            catalog.active_model.as_deref().unwrap_or("none"),
+            cli.local_only
+        );
+        for m in &catalog.models {
+            let mut details = Vec::new();
+            if let Some(ref v) = m.model_version {
+                details.push(format!("version={v}"));
+            }
+            if let Some(ref d) = m.model_digest {
+                details.push(format!("digest={d}"));
+            }
+            if let Some(ref bk) = m.backend_kind {
+                details.push(format!("backend={bk}"));
+            }
+            if let Some(ref scope) = m.egress_scope {
+                details.push(format!("egress={scope}"));
+            }
+            if let Some(ctx) = m.context_window {
+                details.push(format!("ctx={ctx}"));
+            }
+            if let Some(tools) = m.supports_tools {
+                details.push(format!("tools={tools}"));
+            }
+            if !m.modalities.is_empty() {
+                details.push(format!("modalities={}", m.modalities.join(",")));
+            }
+            let warn = if !m.incompatible_conversational_modalities().is_empty() {
+                " [NON-CONVERSATIONAL]"
+            } else {
+                ""
+            };
+            println!("  - {} ({}){warn}", m.id, details.join(" "));
+        }
+    }
+    Ok(())
+}
+
+fn run_provider_command(
+    cli: &Cli,
+    action: &ProviderCommand,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let client = build_pincher_client(cli)?;
+    let (operation, result) = match action {
+        ProviderCommand::Status => ("status", client.fetch_provider_status()),
+        ProviderCommand::Select {
+            provider,
+            model,
+            base_url,
+            reasoning_effort,
+            egress_scope,
+            persist,
+        } => {
+            let effective_egress = match egress_scope.as_deref().map(str::trim) {
+                Some(scope) if !scope.is_empty() => Some(scope.to_string()),
+                _ if cli.local_only => Some("local_only".to_string()),
+                _ => None,
+            };
+            let req = ProviderUpdateRequest {
+                provider_name: Some(provider.clone()),
+                base_url: base_url.clone(),
+                model: Some(model.clone()),
+                reasoning_effort: reasoning_effort.clone(),
+                api_key: None,
+                egress_scope: effective_egress,
+                persist: *persist,
+            };
+            ("select", client.update_provider(&req))
+        }
+    };
+
+    let status = match result {
+        Ok(s) => s,
+        Err(err) => {
+            if cli.json {
+                let payload = serde_json::json!({
+                    "schema_version": "amnion.provider.error.v1",
+                    "operation": operation,
+                    "local_only": cli.local_only,
+                    "disposition": err.disposition().map(|d| d.as_str()),
+                    "error": err.to_string(),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+                return Err(Box::new(ReportedJsonError));
+            }
+            return Err(err.into());
+        }
+    };
+
+    let incompatible_modalities =
+        amnion::events::incompatible_conversational_modalities(&status.modalities);
+
+    if cli.json {
+        let out = ProviderCliOutput {
+            schema_version: "amnion.provider.v1",
+            operation,
+            local_only: cli.local_only,
+            status,
+            incompatible_modalities,
+        };
+        println!("{}", serde_json::to_string_pretty(&out)?);
+    } else {
+        println!(
+            "Pincher Provider [{operation}]: provider={} model={} egress={} endpoint={} configured={}",
+            status.provider_name,
+            status.model,
+            status.egress_scope.as_deref().unwrap_or("unspecified"),
+            status.endpoint_host.as_deref().unwrap_or("-"),
+            status.configured
+        );
+        if let Some(ref v) = status.model_version {
+            println!("  version={v}");
+        }
+        if let Some(ref d) = status.model_digest {
+            println!("  digest={d}");
+        }
+        if !incompatible_modalities.is_empty() {
+            println!(
+                "  Warning: non-conversational modalities ({}); conversational runs require text_generation",
+                incompatible_modalities.join(", ")
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

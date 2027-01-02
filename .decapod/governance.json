@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0.0",
   "baseline": {
-    "accepted_commit": "55ef1a48de49525688d172683925c085aef30423",
+    "accepted_commit": "ba7f28a9ce98af0a6192aa9a03093be6d5d9e018",
     "unresolved": {
       "claim:claim-amnion-24-decapod-todo-authoring": {
         "falsifier": "Any test in tests/decapod_todo_authoring_24.rs fails, a leading-dash title is parsed as a CLI flag, a remote backend error falls back to local SQLite, or decapod validate fails.",
@@ -25,6 +25,22 @@
         "statement": "Amnion qualifies scheduled/polled signals through canonical intake with stable cross-transport logical operation identity, separately authorized evidence-backed writeback, durable asynchronous human decisions with fail-closed fresh-agent resume admissibility and real local Decapod readback, and opt-in pinned-cursor return-to-work evidence digests via library and CLI.",
         "status": "open"
       },
+      "claim:claim-attn-recovery-49": {
+        "falsifier": "Any test in tests/attention_recovery_and_intake_49.rs fails on peek/filter/stream-position/crash-recovery/stage-separation/impostor checks",
+        "proof_refs": [
+          "tests/attention_recovery_and_intake_49.rs"
+        ],
+        "statement": "Durable scoped correction delivery survives process exit between presentation and receipt without consuming unseen items or allowing stale/impostor acknowledgements",
+        "status": "open"
+      },
+      "claim:claim-intake-plugin-digest-49": {
+        "falsifier": "Any plugin, coalescing, revocation, or additive digest negative control fails in tests/attention_recovery_and_intake_49.rs",
+        "proof_refs": [
+          "tests/attention_recovery_and_intake_49.rs"
+        ],
+        "statement": "AdditionalTrackerAdapter plugin qualification, source disable, decision history/coalescing, and additive ReturnToWorkDigest supervisory sections fail closed without inventing authority",
+        "status": "open"
+      },
       "claim:context": {
         "falsifier": "A generated packet marks an unobserved yield or stale proof as verified, or a foreign decision appears in the pinned digest.",
         "statement": "Reconstructed handoff context cannot assert yielded leases or turn unrelated observations into verified proof. The digest isolates outstanding decisions by repository.",
@@ -41,63 +57,40 @@
     }
   },
   "change": {
-    "id": "change_01MB7NMY30KM1C60BSRE06RBMK",
-    "base_commit": "55ef1a48de49525688d172683925c085aef30423",
+    "id": "change_01MB9VMEWDP5AY3Q77C7MX89ES",
+    "base_commit": "ba7f28a9ce98af0a6192aa9a03093be6d5d9e018",
     "target_base": "origin/main"
   },
   "claims": {
-    "claim-attn-recovery-49": {
-      "statement": "Durable scoped correction delivery survives process exit between presentation and receipt without consuming unseen items or allowing stale/impostor acknowledgements",
-      "falsifier": "Any test in tests/attention_recovery_and_intake_49.rs fails on peek/filter/stream-position/crash-recovery/stage-separation/impostor checks",
+    "clm_local_wire_parity_83": {
+      "statement": "RunModelBinding, ModelCatalogEntry, ProviderStatusSnapshot, ProviderErrorDisposition, OrchestrationEnvelope, and PincherActionExecutor enforce wire parity, configurable timeouts, and fail-closed --local-only loopback isolation with zero hidden cloud calls",
+      "falsifier": "Any non-loopback URL, HTTP 3xx redirect, :cloud tag, or hosted provider succeeds in --local-only mode, or ContextLengthExceeded/InvalidOutput collapses to UncertainEffect",
       "status": "open",
       "proof_refs": [
-        "tests/attention_recovery_and_intake_49.rs"
+        "tests/local_conversational_continuity_83.rs"
       ]
     },
-    "claim-intake-plugin-digest-49": {
-      "statement": "AdditionalTrackerAdapter plugin qualification, source disable, decision history/coalescing, and additive ReturnToWorkDigest supervisory sections fail closed without inventing authority",
-      "falsifier": "Any plugin, coalescing, revocation, or additive digest negative control fails in tests/attention_recovery_and_intake_49.rs",
+    "clm_model_swap_continuity_83": {
+      "statement": "ConversationTurn retains exact producing model_binding across mid-conversation swaps, ModelSwapRecord records truthful swap boundaries, and HandoffEnvelopeV2 preserves active verified corrections, schema-verified Pincher v2 interop, and fail-closed AuthorizedMemoriaContextRef validation",
+      "falsifier": "Any prior turn model_binding is rewritten on swap, any unknown field or tampered digest passes handoff interop, or any cross-repo/revoked/tampered/secret/escalated Memoria ref is admitted",
       "status": "open",
       "proof_refs": [
-        "tests/attention_recovery_and_intake_49.rs"
+        "tests/local_conversational_continuity_83.rs"
       ]
     }
   },
   "checkpoints": [
     {
-      "id": "cp-amnion-49-1",
-      "summary": "Implement #49 durable attention recovery, additional tracker adapter plugin, decision coalescing/history, additive ReturnToWorkDigest sections, tests, and living specs",
-      "input_digest": "sha256:bd60e628bf9d72d8fdeb37e59d9559ce790d470745e9d567fd240e175a96adc3",
+      "id": "chk_local_continuity_83_v1",
+      "summary": "Implement local open-weight model wire parity, truthful per-turn model-swap projection, local-only guards, CLI pass-through, and cold-session continuity with Memoria verification (#83)",
+      "input_digest": "sha256:6d4f5b44a0ef1a73bce8a9b59d7eae1169fabee2cf2d301633a5375ec30c58b4",
       "proof_refs": [
-        "tests/attention_recovery_and_intake_49.rs"
-      ]
-    },
-    {
-      "id": "cp-amnion-49-spec-review",
-      "summary": "Record current-content-bound spec reviews for INTERFACES, ARCHITECTURE, SECURITY, and OPERATIONS",
-      "input_digest": "sha256:16fd56c8249e1529803620e617c28072aa771fc0b234784b751ed33dafe25652"
-    },
-    {
-      "id": "cp-amnion-49-entrypoints-and-digest",
-      "summary": "Refresh Decapod 0.208.0 entrypoints/badge and reconcile reviewed_sources_digest for v0.6.2 source inventory",
-      "input_digest": "sha256:7d2b6280438f06731b121d6678438e6078727c00d609be91e3b232fb082eb967"
-    },
-    {
-      "id": "cp-amnion-49-fix-envelope",
-      "summary": "Fix CanonicalIntentEnvelope struct construction and format Rust sources for #49",
-      "input_digest": "sha256:50e643b6c74beacdd53177c76b912afb149d92e938e5e441889e8e754bd06bfa"
-    },
-    {
-      "id": "cp-amnion-49-test-fixes",
-      "summary": "Fix TicketProviderKind::GitHubIssues and BlockageClassification::machine_recoverable call in tests/attention_recovery_and_intake_49.rs",
-      "input_digest": "sha256:63ad836562ba6e4060f36addb22d2130ef2e7053b93f164a35009163b093a87c",
-      "proof_refs": [
-        "tests/attention_recovery_and_intake_49.rs"
+        "tests/local_conversational_continuity_83.rs"
       ]
     }
   ],
   "intents": {
-    "intent:change_01MB7NMY30KM1C60BSRE06RBMK": {
+    "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES": {
       "acceptance_criteria": [],
       "assumptions": [],
       "boundaries": [
@@ -107,14 +100,14 @@
         "root"
       ],
       "created_sequence": 1,
-      "id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+      "id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
       "instruction_origin": {
         "source_ref": "caller:unverified"
       },
       "out_of_scope": [],
       "proof_requirements": [],
-      "raw_intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
-      "refined_intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
+      "raw_intent": "Qualify local open-weight conversational model projection, swap truthfulness and cold-session continuity (#83)",
+      "refined_intent": "Qualify local open-weight conversational model projection, swap truthfulness and cold-session continuity (#83)",
       "status": "refined",
       "updated_sequence": 3
     }
@@ -127,7 +120,7 @@
       },
       "deferred_questions": [],
       "human_questions": [],
-      "intent": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)\n\nAdvance #49 intake qualification, durable attention recovery/coalescing, and additive ReturnToWorkDigest sections on origin/main",
+      "intent": "Qualify local open-weight conversational model projection, swap truthfulness and cold-session continuity (#83)",
       "phases": [],
       "proof_hooks": [
         "decapod validate"
@@ -137,71 +130,71 @@
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/ARCHITECTURE.md",
-          "reason": "Updated ARCHITECTURE.md risk mitigations for #49 crash-safe correction persistence, access-checked previews, tracker plugin boundary, and additive ReturnToWorkDigest sections",
-          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
-          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
-          "spec_material_hash": "310f77199c18829d6bfd8bca12ac27f352053c93aa75a1c70bac0488fff8b3bf"
+          "reason": "Documented #83 local-only loopback/timeout architecture, per-turn model attribution, swap boundaries, verified corrections, Pincher handoff v2 interop, and fail-closed Memoria context verification",
+          "reviewed_code_fingerprint": "e7d1c428ac2eec5f1ee2525b969236b950795cb7ada571a715d244e548e2db54",
+          "reviewed_diff_fingerprint": "749c2928f9c79e1f98595249084aa89f08e1e7c07f01de2d3cd9a94f922e0c2d",
+          "spec_material_hash": "6f68cffa2c74323f89543c5964e80e05806fb8134721c1b30e5dab77df1b6d84"
         },
         {
           "disposition": "updated",
           "path": ".decapod/managed/specs/INTERFACES.md",
-          "reason": "Updated INTERFACES.md for #49 durable correction lifecycle, AdditionalTrackerAdapter plugin contract, DurableDecisionStore history/revocation/read-only inspection, and optional additive ReturnToWorkDigest supervisory sections; fixed test enum and signature references",
-          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
-          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
-          "spec_material_hash": "ce5541c924fd8a0b1d46dd2bff71ec254c42659a4f630e4fb0d385948850e533"
+          "reason": "Documented additive RunModelBinding/ModelCatalogEntry/ProviderStatusSnapshot wire fields, ProviderErrorDisposition ContextLengthExceeded/InvalidOutput, amnion models and provider status/select CLI, ModelSwapRecord, VerifiedUserCorrection, AuthorizedMemoriaContextRef, and PincherHandoffEnvelopeV2 interop",
+          "reviewed_code_fingerprint": "e7d1c428ac2eec5f1ee2525b969236b950795cb7ada571a715d244e548e2db54",
+          "reviewed_diff_fingerprint": "749c2928f9c79e1f98595249084aa89f08e1e7c07f01de2d3cd9a94f922e0c2d",
+          "spec_material_hash": "bfa2f84da21d0da6ac0f334506a5fe2b785712036557710c3c3f042841ae1ea0"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/OPERATIONS.md",
-          "reason": "Verified OPERATIONS.md: Amnion remains a daemonless foreground Rust CLI/library with no new background services or deployment topology changes",
-          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
-          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
-          "spec_material_hash": "4c916a844256c4d1c3b56f1fed1b11b26ef537e44058b17c4acba01a03f8b52d"
+          "reason": "Updated v0.7.0 reviewed_sources_digest inventory reconciliation notes and documented local-only Pincher CLI/timeout operations and offline JSONL replay",
+          "reviewed_code_fingerprint": "e7d1c428ac2eec5f1ee2525b969236b950795cb7ada571a715d244e548e2db54",
+          "reviewed_diff_fingerprint": "749c2928f9c79e1f98595249084aa89f08e1e7c07f01de2d3cd9a94f922e0c2d",
+          "spec_material_hash": "e751ecbf9b221a358b9c4083b11e200fae1ea90cbd113aa94d043e778d6dbf1e"
         },
         {
-          "disposition": "unchanged_with_reason",
+          "disposition": "updated",
           "path": ".decapod/managed/specs/SECURITY.md",
-          "reason": "Verified SECURITY.md: all new #49 persistence uses 0600 exclusive OS file locks without unsafe code, resolves canonical authorization before returning summaries, and preserves secret/marker scrubbing",
-          "reviewed_code_fingerprint": "bb7dadcc5285604e832c8064a7d84c43fe2ddf98d738a9873533de13b65d616f",
-          "reviewed_diff_fingerprint": "70db2da2678fa1e3d2bb44b89f888cc0372e34274637868696fc0bac85258e8c",
-          "spec_material_hash": "36a49be149f2ad64c55f6381ab04d535d78ee42fe0dcfb150d2ebeaf3900e11b"
+          "reason": "Documented fail-closed --local-only loopback/redirect/cloud-tag guards, Pincher handoff SHA-256 digest and deny_unknown_fields enforcement, and AuthorizedMemoriaContextRef isolation boundaries",
+          "reviewed_code_fingerprint": "e7d1c428ac2eec5f1ee2525b969236b950795cb7ada571a715d244e548e2db54",
+          "reviewed_diff_fingerprint": "749c2928f9c79e1f98595249084aa89f08e1e7c07f01de2d3cd9a94f922e0c2d",
+          "spec_material_hash": "bd82baa3b18535b867e70f4f1d02cb50d8270620283650df9c690689a1f0d3c6"
         }
       ],
-      "state": "APPROVED",
+      "state": "DRAFT",
       "stop_conditions": [],
-      "title": "Qualify scheduled and polled signals through durable intent and asynchronous human decisions (#49)",
+      "title": "Qualify local open-weight conversational model projection, swap truthfulness and cold-session continuity (#83)",
       "todo_ids": [
-        "cicd_01mb7njmjr2aws12"
+        "fend_01mb9ve2a3phmgzx"
       ],
       "unknowns": [],
       "unresolved_contradictions": [],
-      "updated_at": "1798777533Z"
+      "updated_at": "1798849649Z"
     },
     "trajectory": {
       "active_boundaries": [
         "Current claimed task and isolated work branch"
       ],
-      "artifact_hash": "sha256:4dd67ddac824dab5d541a4338881320cc77521812a5dcf3d8d786c636e875b39",
+      "artifact_hash": "sha256:5a6125f8315f9ebe7546ae451c8fe0267d3d413974d66fbf173e7184f46859a0",
       "checks": [],
-      "current_phase": "implementation",
+      "current_phase": "intent",
       "custody": {
         "events": [
           {
             "event_id": "event:2",
-            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+            "intent_id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
             "kind": "created",
             "sequence": 2
           },
           {
             "event_id": "event:3",
-            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+            "intent_id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
             "kind": "refined",
             "sequence": 3
           },
           {
-            "detail": "trajectory:branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
+            "detail": "trajectory:branch_01MB9VMF2KT10VTWT77VJGMHY5",
             "event_id": "event:4",
-            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+            "intent_id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
             "kind": "trajectory_step_recorded",
             "sequence": 4
           }
@@ -210,26 +203,42 @@
         "next_sequence": 4,
         "schema_version": "1.1.0",
         "trajectories": {
-          "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV": {
+          "branch_01MB9VMF2KT10VTWT77VJGMHY5": {
             "evidence_only": true,
-            "id": "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
-            "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+            "id": "branch_01MB9VMF2KT10VTWT77VJGMHY5",
+            "intent_id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
             "steps": [
               {
-                "action": "implementation",
+                "action": "trajectory.record",
                 "custody_event_id": "event:4",
                 "observations": [
-                  "src/attention_routing.rs",
+                  "src/events.rs",
+                  "src/pincher_adapter.rs",
+                  "src/actions.rs",
+                  "src/orchestration.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "src/app.rs",
+                  "src/fleet.rs",
+                  "src/decapod_enrichment.rs",
                   "src/unattended_intake.rs",
+                  "src/main.rs",
                   "src/lib.rs",
-                  "tests/decision_store_continuity_49.rs",
-                  "src/attention_routing.rs",
+                  "src/events.rs",
+                  "src/pincher_adapter.rs",
+                  "src/actions.rs",
+                  "src/orchestration.rs",
+                  "src/projection.rs",
+                  "src/ui.rs",
+                  "src/app.rs",
+                  "src/fleet.rs",
+                  "src/decapod_enrichment.rs",
                   "src/unattended_intake.rs",
+                  "src/main.rs",
                   "src/lib.rs",
-                  "tests/attention_recovery_and_intake_49.rs",
-                  ".decapod/managed/specs/ARCHITECTURE.md",
-                  ".decapod/managed/specs/INTERFACES.md",
-                  ".decapod/managed/specs/INTENT.md"
+                  "tests/local_conversational_continuity_83.rs",
+                  "tests/live_decision_resume_cli_61.rs",
+                  ".decapod/config.toml"
                 ],
                 "proof_refs": [],
                 "scope": [
@@ -246,20 +255,36 @@
       "destination": "pull request",
       "evidence": [],
       "inspected_files": [
-        "src/attention_routing.rs",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/fleet.rs",
         "src/lib.rs",
-        "src/unattended_intake.rs",
-        "tests/decision_store_continuity_49.rs"
+        "src/main.rs",
+        "src/orchestration.rs",
+        "src/pincher_adapter.rs",
+        "src/projection.rs",
+        "src/ui.rs",
+        "src/unattended_intake.rs"
       ],
-      "intent_id": "intent:change_01MB7NMY30KM1C60BSRE06RBMK",
+      "intent_id": "intent:change_01MB9VMEWDP5AY3Q77C7MX89ES",
       "modified_files": [
-        ".decapod/managed/specs/ARCHITECTURE.md",
-        ".decapod/managed/specs/INTENT.md",
-        ".decapod/managed/specs/INTERFACES.md",
-        "src/attention_routing.rs",
+        ".decapod/config.toml",
+        "src/actions.rs",
+        "src/app.rs",
+        "src/decapod_enrichment.rs",
+        "src/events.rs",
+        "src/fleet.rs",
         "src/lib.rs",
+        "src/main.rs",
+        "src/orchestration.rs",
+        "src/pincher_adapter.rs",
+        "src/projection.rs",
+        "src/ui.rs",
         "src/unattended_intake.rs",
-        "tests/attention_recovery_and_intake_49.rs"
+        "tests/live_decision_resume_cli_61.rs",
+        "tests/local_conversational_continuity_83.rs"
       ],
       "next_transitions": [
         "Refine plan and declare falsifiable checks"
@@ -267,10 +292,10 @@
       "repo_scope": [
         "root"
       ],
-      "run_id": "branch_01MB7NMYGQ6C3CR2Q5XP8HJ2DV",
+      "run_id": "branch_01MB9VMF2KT10VTWT77VJGMHY5",
       "schema_version": "1.1.0",
       "shortcut_risk_signals": [],
-      "task_id": "cicd_01mb7njmjr2aws12",
+      "task_id": "fend_01mb9ve2a3phmgzx",
       "tool_calls": [],
       "unresolved_assumptions": []
     }

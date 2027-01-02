@@ -238,6 +238,8 @@ fn write_valid_handoff_summary(
         unresolved_obligations: obligations.iter().map(|s| (*s).to_string()).collect(),
         rejected_hypotheses: Vec::new(),
         active_counterexamples: Vec::new(),
+        verified_user_corrections: Vec::new(),
+        memoria_context_refs: Vec::new(),
         contains_raw_transcript: false,
         grants_readiness: false,
         created_at: "2026-12-29T01:00:00Z".to_string(),

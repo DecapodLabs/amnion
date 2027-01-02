@@ -2286,6 +2286,7 @@ pub fn classify_blockage(
         match err {
             ProviderErrorDisposition::RateLimited
             | ProviderErrorDisposition::Timeout
+            | ProviderErrorDisposition::InvalidOutput
             | ProviderErrorDisposition::StreamIncomplete
             | ProviderErrorDisposition::Cancelled => {
                 return BlockageClassification::machine_recoverable(format!(
@@ -2297,6 +2298,7 @@ pub fn classify_blockage(
             | ProviderErrorDisposition::QuotaExhausted
             | ProviderErrorDisposition::ModelUnavailable
             | ProviderErrorDisposition::CapabilityMismatch
+            | ProviderErrorDisposition::ContextLengthExceeded
             | ProviderErrorDisposition::UncertainEffect => {
                 return BlockageClassification::genuine_human(format!(
                     "External prerequisite ({}): {}",
@@ -5347,6 +5349,15 @@ fn validate_handoff_against_decision(
             handoff_value: handoff.lease_generation.to_string(),
             decision_value: caller_gen.to_string(),
         });
+    }
+    for mref in &handoff.memoria_context_refs {
+        if let Err(err) = mref.validate_structural(&decision.subject.repo_id) {
+            return Some(LiveDecisionFailureKind::HandoffProvenanceMismatch {
+                field: format!("memoria_context_refs[{}]", mref.artifact_id),
+                handoff_value: err.to_string(),
+                decision_value: decision.subject.repo_id.clone(),
+            });
+        }
     }
     None
 }
